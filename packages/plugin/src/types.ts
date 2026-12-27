@@ -220,7 +220,8 @@ export interface PluginManifest {
   /**
    * 这个插件要装哪些服务端 npm 包（包名 → semver range）。
    *
-   * 会与插件目录 `package.json` 的 `dependencies` 合并（同名时以 `package.json` 为准），
+   * 不能在 `plugin.json` 里声明：本字段由加载器从插件目录 `package.json` 的
+   * `dependencies` 读出（前端构建期依赖写 `devDependencies`，不会被当作服务端依赖）。
    * 装进**本插件目录**自己的 `node_modules`（非扁平，每个插件独立一份），版本互不顶掉；
    * 卸载插件删掉目录即连依赖一起删除。npm 参数带 `--legacy-peer-deps --omit=dev`，
    * 不装 peer 也不装 devDependencies，缺的 peer 由宿主解析层兜底。

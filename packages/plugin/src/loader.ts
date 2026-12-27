@@ -417,7 +417,7 @@ function parseFileOpeners(
 }
 
 /**
- * 校验 `manifest.dependencies`。
+ * 校验 `package.json` 的 `dependencies`（服务端运行期依赖的唯一声明来源）。
  *
  * 拒绝 `@fizz/*` 是**必须的**，不是洁癖：宿主的 `ctx` 就是 `@fizz/plugin` 的实例，
  * 插件一旦自带另一份，`ctx instanceof Context` 为假、`ctx.set` 写进另一个世界，
@@ -450,11 +450,13 @@ function parseDependencies(raw: unknown): Record<string, string> | undefined {
 }
 
 /**
- * 读取插件目录 `package.json` 的 `dependencies`（服务端依赖与 `plugin.json` 的合并，
- * 同名时以 `package.json` 的版本区间为准）。
+ * 读取插件目录 `package.json` 的 `dependencies`（插件唯一的服务端依赖声明来源）。
  *
- * 校验口径与 `plugin.json` 完全一致：同样禁止 `@fizz/*` 与宿主 alias 包（zod / ai 等），
- * 防止借 `package.json` 绕过检查把宿主的 `ctx` 或 schema 拆成两份。
+ * 前端构建期依赖写同一个 `package.json` 的 `devDependencies`，不在这里读取：
+ * 运行期安装走 `npm install --omit=dev`，天然不会装它们。
+ *
+ * 校验禁止 `@fizz/*` 与宿主 alias 包（zod / ai 等），防止把宿主的 `ctx` 或
+ * schema 拆成两份。
  */
 async function readPackageJsonDependencies(dir: string): Promise<Record<string, string>> {
   let text: string
@@ -631,10 +633,13 @@ export async function readPluginManifest(dir: string): Promise<{
     if (!clientInfo?.isFile()) throw new Error(`client.entry 指向的文件不存在：${clientParsed.clientEntry}`)
     clientFile = abs
   }
-  const manifestDeps = parseDependencies(record.dependencies)
+  if (record.dependencies !== undefined) {
+    throw new Error(
+      'plugin.json 不再支持 dependencies 字段：服务端运行期依赖写到插件目录 package.json 的 dependencies，前端构建期依赖写到 devDependencies'
+    )
+  }
   const packageJsonDeps = await readPackageJsonDependencies(dirAbs)
-  const mergedDeps = { ...manifestDeps, ...packageJsonDeps }
-  const dependencies = Object.keys(mergedDeps).length ? mergedDeps : undefined
+  const dependencies = Object.keys(packageJsonDeps).length ? packageJsonDeps : undefined
   const engines = parseEngines(record.engines)
   let runtime: PluginRuntimeMode = 'process'
   if (record.runtime !== undefined) {

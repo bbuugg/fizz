@@ -28,8 +28,8 @@ import { messages } from '../locales'
  *
  * ## 依赖
  *
- * `alibabacloud-nls` 是插件自己的依赖，同时写在 `plugin.json` 与 `package.json` 里：
- * 走「安装插件」时宿主按 `plugin.json.dependencies` 自动装进插件根的 `node_modules`；
+ * `alibabacloud-nls` 是插件自己的依赖，写在插件根 `package.json` 的 `dependencies` 里：
+ * 走「安装插件」时宿主自动装进本插件目录的 `node_modules`；
  * 本地单独开发时在插件目录 `npm install` 即可。
  */
 

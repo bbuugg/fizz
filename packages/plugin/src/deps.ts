@@ -6,14 +6,15 @@
  * ```
  * <插件根>/
  *   speech-tencent/
- *     package.json          # 作者自带，或由本模块按合并后的 dependencies 生成
+ *     package.json          # 作者自带：dependencies = 服务端运行期依赖；devDependencies = 前端构建期依赖
  *     package-lock.json     # 该插件自己的 lockfile（失败 / 取消时回滚）
  *     node_modules/         # 只装这个插件的 dependencies，跟别的插件互不顶版本
  *     plugin.json
  * ```
  *
- * 依赖来源在 `readPluginManifest` 里合并：`plugin.json` 的 `dependencies` +
- * 插件目录 `package.json` 的 `dependencies`（同名以 `package.json` 为准）。
+ * 依赖来源：`readPluginManifest` 只读插件目录 `package.json` 的 `dependencies`
+ * （`plugin.json` 不再有 `dependencies` 字段）；`devDependencies` 是前端构建依赖，
+ * 不参与运行期安装。
  *
  * 为什么这样能防多版本冲突：服务端插件经 jiti 加载，按 Node 标准解析顺序先找
  * `<本插件目录>/node_modules`，找不到再向上找。两个插件要同一个 SDK 的不同版本，
@@ -22,7 +23,7 @@
  * 为什么三条参数不能少：
  * - `--legacy-peer-deps`：不自动拉 peer、不报 ERESOLVE 冲突。宿主共享包（`@fizz/*`、
  *   `zod` / `ai` 等）由 `loader.ts` 的 alias 表兜底，绝不让 npm 塞进插件自己的目录；
- * - `--omit=dev`：只装运行时 `dependencies`，不把插件作者的构建工具装进服务端运行目录；
+ * - `--omit=dev`：只装运行时 `dependencies`，不装前端构建用的 `devDependencies`；
  * - `--workspaces=false`：防止被上层目录的 npm workspace 吞掉、装到插件目录之外。
  *
  * 代价：每个带依赖的插件各跑一次 `npm install`，磁盘上各存一份依赖；换来的好处是版本隔离。
@@ -32,7 +33,7 @@ import type { ChildProcess } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { join, resolve as resolveFsPath, sep } from 'node:path'
 
-/** 一个插件（及其所在目录）的运行时依赖声明（`manifest.dependencies` 已完成 `plugin.json` + `package.json` 合并） */
+/** 一个插件（及其所在目录）的运行时依赖声明（来自插件目录 `package.json` 的 `dependencies`） */
 export interface DependencyOwner {
   id: string
   /** 插件目录的绝对路径（依赖装进 `<dir>/node_modules`） */
@@ -348,32 +349,6 @@ export function syncRootDependencies(opts: SyncOptions): Promise<SyncResult> {
   return next
 }
 
-/** 给单个插件准备安装用的 `package.json`：作者自带就保留其它字段，没有就生成最小一份 */
-function renderOwnerPackageJson(
-  owner: DependencyOwner,
-  rawText: string | null
-): { text: string; error?: string } {
-  let base: Record<string, unknown> = {}
-  if (rawText !== null) {
-    try {
-      const parsed: unknown = JSON.parse(rawText)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        return { text: '', error: 'package.json 必须是一个对象' }
-      }
-      base = parsed as Record<string, unknown>
-    } catch {
-      return { text: '', error: 'package.json 不是合法 JSON' }
-    }
-  }
-  const next = {
-    ...base,
-    name: typeof base.name === 'string' && base.name ? base.name : `fizz-plugin-${owner.id}`,
-    private: true,
-    dependencies: owner.dependencies ?? {}
-  }
-  return { text: `${JSON.stringify(next, null, 2)}\n` }
-}
-
 async function installOnePlugin(
   rootDir: string,
   owner: DependencyOwner,
@@ -384,30 +359,10 @@ async function installOnePlugin(
   if (dir === rootDir || !dir.startsWith(rootDir + sep)) {
     return { ok: false, output: `插件 ${owner.id} 的目录不在插件根内，拒绝安装：${dir}`, warnings: [], changed: false }
   }
-  await fs.mkdir(dir, { recursive: true })
-  const pkgPath = join(dir, 'package.json')
+  // 依赖声明就在插件自己的 package.json 里，这里不改写它（作者文件保持原样）；
+  // 只回滚 lockfile：失败 / 取消时 npm 可能留下写了一半的 package-lock.json。
   const lockPath = join(dir, 'package-lock.json')
-  const [prevPkg, prevLock] = await Promise.all([
-    fs.readFile(pkgPath, 'utf8').catch(() => null),
-    fs.readFile(lockPath, 'utf8').catch(() => null)
-  ])
-  const rendered = renderOwnerPackageJson(owner, prevPkg)
-  if (rendered.error) {
-    return { ok: false, output: `[插件 ${owner.id}] ${rendered.error}`, warnings: [], changed: false }
-  }
-  // 作者自带 package.json 且 dependencies 已与目标一致时不改写文件：保留原格式，
-  // 避免仓库源码目录（如内置插件 plugins/<id>/package.json）被反复格式化弄脏 git 状态。
-  const existingDeps = prevPkg !== null ? (JSON.parse(prevPkg) as { dependencies?: Record<string, string> }).dependencies : undefined
-  const depsAlreadyMatch =
-    prevPkg !== null &&
-    JSON.stringify(Object.fromEntries(Object.entries(existingDeps ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)))) ===
-      JSON.stringify(Object.fromEntries(Object.entries(owner.dependencies ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))))
-  if (depsAlreadyMatch) {
-    // 仍需让 npm 按当前 package.json 补装缺失的 node_modules（下方照跑 npm install）
-  } else if (rendered.text !== prevPkg) {
-    await fs.writeFile(pkgPath, rendered.text, 'utf8')
-  }
-
+  const prevLock = await fs.readFile(lockPath, 'utf8').catch(() => null)
   log(`[plugin:${owner.id}] 安装 ${Object.keys(owner.dependencies ?? {}).length} 个依赖 → ${dir}`)
   const res = await runCommand(
     NPM_INSTALL_CMD,
@@ -424,9 +379,7 @@ async function installOnePlugin(
     return { ok: true, output: res.output, warnings: [], changed: true }
   }
 
-  // 失败 / 取消：回滚这个插件的 package.json 与 lockfile（依赖装在自己目录，不影响别的插件）
-  if (prevPkg === null) await fs.rm(pkgPath, { force: true }).catch(() => {})
-  else await fs.writeFile(pkgPath, prevPkg, 'utf8').catch(() => {})
+  // 失败 / 取消：只回滚这个插件的 lockfile（依赖装在自己目录，不影响别的插件）
   if (prevLock !== null) await fs.writeFile(lockPath, prevLock, 'utf8').catch(() => {})
   else await fs.rm(lockPath, { force: true }).catch(() => {})
   return {

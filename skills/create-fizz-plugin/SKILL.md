@@ -317,7 +317,7 @@ export default {
 ```text
 redis/
   plugin.json          # entry: index.ts；client.entry: client.js；client.surfaces: [...]
-  package.json         # 可选：第三方前端依赖与构建脚本（node_modules 只在构建期存在）
+  package.json         # 可选：dependencies = 服务端运行期依赖；devDependencies = 前端构建期依赖；scripts.build（node_modules 只在构建期存在）
   node_modules/        # 本地 npm install 产生，不要提交、安装插件时会跳过
   client.js            # 构建产物（npm run build:plugins 生成，留在根目录）
   icon.svg             # 插件图标（静态资产留根）
@@ -354,10 +354,11 @@ redis/
       { "kind": "view", "id": "connections", "title": "连接", "order": 0 },
       { "kind": "view", "id": "keys", "title": "Redis Keys", "order": 10 }
     ]
-  },
-  "dependencies": { "ioredis": "^5.4.1" }
+  }
 }
 ```
+
+`plugin.json` 不声明 npm 依赖：服务端运行期依赖写插件根 `package.json` 的 `dependencies`，前端构建依赖写 `devDependencies`（见 3.7）。
 
 **宿主 UI 展示的静态文案多语言（`plugin.json` 的 `i18n`）**：插件名、描述、面标题、活动栏标题、设置项标题/说明/分组/选项这些由宿主直接渲染的字符串，写在清单顶层的 `i18n` 里（`zh` 可省，缺省用原字段；key 是固定点路径）：
 
@@ -461,7 +462,7 @@ export function dispose() {}
 
 （可直接抄 `assets/client-project-template.tsx`，类型声明见 `assets/client-project.d.ts`。）
 
-- **构建期三方依赖**（`react-activity-calendar` / `three` / `zustand` 等）声明在**插件自己的 `package.json`**（不放仓库根 `package.json`），在插件目录跑 `npm install --workspaces=false --ignore-scripts` 装进插件自己的 `node_modules`（`--workspaces=false` 避免 npm 把上级 monorepo workspace 写进插件 lockfile），构建时从插件根 `node_modules` 解析并打进 `client.js`；**`node_modules` 只在构建期存在**，不提交、不随安装复制（服务端安装插件库与前端上传安装都会跳过隐藏文件与 `node_modules`；前端上传安装包总量上限 20MB、文件数 400）。安装后前端跑的是预构建的 `client.js`，用户机器不需要装前端依赖。
+- **构建期三方依赖**（`react-activity-calendar` / `three` / `zustand` 等）和构建工具声明在**插件自己的 `package.json` 的 `devDependencies`**（不放仓库根 `package.json`，也不要写进 `dependencies`——那是服务端运行期依赖），在插件目录跑 `npm install --workspaces=false --ignore-scripts`（**不要带 `--omit=dev`**，否则 devDependencies 不会装）装进插件自己的 `node_modules`（`--workspaces=false` 避免 npm 把上级 monorepo workspace 写进插件 lockfile），构建时从插件根 `node_modules` 解析并打进 `client.js`；**`node_modules` 只在构建期存在**，不提交、不随安装复制（服务端安装插件库与前端上传安装都会跳过隐藏文件与 `node_modules`；前端上传安装包总量上限 20MB、文件数 400）。安装后前端跑的是预构建的 `client.js`，用户机器不需要装前端依赖。
 - **构建期映射到宿主**（Vite 插件自动做，不用装包、也不打进产物）：`react` / `react/jsx-runtime` / `react/jsx-dev-runtime` / `react-dom` → 宿主那一份（双 React 会直接让 hooks 报错）；整个 `@fizz/ui`（根入口 `import { Button } from '@fizz/ui'` 与任意子路径 `@fizz/ui/button` 都可以）→ `host.ui`（它是 `@fizz/ui` 根入口的完整命名空间，**没有逐组件映射表**；`packages/ui/src/index.ts` 导出的原语都能直接用）；`lucide-react` → `host.icons`（完整图标命名空间，`import { AnyIcon } from 'lucide-react'` 直接用，不用装包也不限制图标白名单）；`recharts` → `host.Recharts`（宿主已装的图表库，直接 `import { Bar, Line, PieChart } from 'recharts'`，图表外层配 `ChartContainer`）；`@fizz/agent-kit/shared/lib/utils` 的 `cn` → `host.lib.cn`；分段切换（同文件面板「预览 / 编辑」开关）直接 `import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'` → `host.SegmentedToggle`，`value` 是单个字符串（非数组），`options` 为 `{ value, label, icon? }[]`（传 `icon` 是 24px 纯图标格，不传 `icon` 是文字胶囊格，`onChange(next)` 直接拿新值）。注意 `@fizz/ui/toggle-group` 是 Base UI 实现，`value` 为数组（单选也传 `value={[v]}`、`onValueChange={(v) => setV(v[0])}`），没有 `type="single"`；`@fizz/ui/select` 也是 Base UI，`<SelectValue />` 不传函数子节点且 `Select` 没传 `items` 时会直接显示原始 value，应写 `<SelectValue>{(v) => labelOf(String(v))}</SelectValue>`。第三方日历热力图可用 `react-activity-calendar`（打进插件 bundle，热力格颜色配 `theme` 用固定色值）。
 - **CSS**：`client.tsx` 里 `import './styles.css'`（或任何被 import 的样式）会在构建时抽出并自动注入为 `host.injectStyle('<css>')`；插件停用 / 卸载 / 热更新时宿主按 `data-fizz-plugin` 整段摘掉。**Tailwind 注意**：web / desktop / extension 的宿主 CSS 已用 `@source` 扫描仓库内 `plugins/` 目录，插件的 Tailwind 类会直接生成；但**仓库外的用户安装插件**不在宿主扫描范围内，宿主没生成过的类（尤其任意值类）要自己编译 CSS import 或用内联 style，颜色优先用 `var(--foreground)` / `var(--muted)` 等宿主令牌。
 - **资源**：构建脚本把图片 / 字体 / SVG 内联成 data URI（`assetsInlineLimit` 已拉满），保持产物是单文件；过大的资源会报"有资源没能内联进单文件"，改用 data URI 或经 RPC 返回内容。
@@ -496,7 +497,7 @@ export function dispose() {}
 4. **弹窗**用 `import { Dialog, ... } from '@fizz/ui/dialog'`（或 `host.ui` 的 `Dialog*`）那一套：`Dialog` / `DialogContent` / `DialogHeader` / `DialogTitle` / `DialogDescription` / `DialogFooter` / `DialogClose`，别自绘遮罩（focus trap、Esc、滚动锁都在原语里）。
 5. **头部（含顶栏按钮）由插件自己画**：宿主不替它渲染顶栏，`PluginTabContent` 往下整块都是插件的，宿主只画标签条。
 6. **样式**：`injectStyle(css)`（项目模式由构建脚本自动调用；原始契约里手动调）按插件打 `data-fizz-plugin` 标记，停用 / 热更新时整段摘掉；别往 `document.head` 裸插 `<style>`。不认识的组件自己写原生元素 + 类名即可。
-7. **`dependencies`（服务端）与前端 `package.json` 是两套**：`plugin.json.dependencies` 是服务端 `index.ts` 的 npm 包，合成**插件根目录共享 `node_modules`**（pnpm + hoisted，全进程只有一个 `@fizz/plugin` 实例；冲突按插件 id 字典序先到先得；禁止写 `@fizz/*`），走「安装插件」时服务端自动装，失败会**撤回插件**；手工拷进目录的插件点设置页的「安装依赖」。前端依赖走插件根 `package.json`，只在构建期存在并打进 `client.js`。
+7. **npm 依赖按标准语义写插件根 `package.json`（`plugin.json` 不再有 `dependencies` 字段）**：`dependencies` 是服务端 `index.ts` 的运行期 npm 包，装进**本插件目录**自己的 `node_modules`（非扁平，每个插件独立一份；禁止写 `@fizz/*`、`zod`/`ai`/`ws`），走「安装插件」时服务端执行 `npm install --omit=dev` 自动装，失败会**撤回插件**；手工拷进目录的插件点设置页的「安装依赖」。`devDependencies` 是前端构建期依赖与工具，只用于本地构建并打进 `client.js`，运行期安装（`--omit=dev`）不会装它们。
 
 ## 4. import 解析
 
@@ -506,7 +507,7 @@ export function dispose() {}
 | --- | --- |
 | `zod`、`ai`、`ws` | ✅ 都行（宿主别名，版本与宿主一致）—— 带参数的工具 / 插件自建 WebSocket 服务因此可以放在**任意位置** |
 | `@fizz/*`（仓库内部包） | 只在「沿目录树能命中仓库」时可用（`<仓库>/.fizz/plugins`），别指望 |
-| 其它第三方包 | 先写进 `plugin.json` 的 `dependencies`（见 3.7），装好后由插件根的 `node_modules` 解析；没声明就是 `Cannot find module 'x'` |
+| 其它第三方包 | 先写进插件根 `package.json` 的 `dependencies`（见 3.7），装好后由插件目录的 `node_modules` 解析；没声明就是 `Cannot find module 'x'` |
 
 所以：**带参数的工具就用 `zod`**（`inputSchema: z.object({...})`），它现在不挑插件位置。写 `import { z } from 'zod'` / `import { tool } from 'ai'` 都行；只想要最少的依赖面，就别用 `tool()` 包装，直接给 `{ description, inputSchema, execute }`（两者都对，见 3.1 的形态表）。
 

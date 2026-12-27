@@ -4,7 +4,7 @@
 
 ## 安装
 
-把整个 `speech-aliyun` 目录（或它的 zip 压缩包）通过 Fizz 的「设置 → 插件 → 安装插件 / 安装压缩包」安装即可。插件根目录的 `plugin.json` 与 `package.json` 都声明了 `alibabacloud-nls` 依赖，安装时宿主会自动装进插件根的 `node_modules`。
+把整个 `speech-aliyun` 目录（或它的 zip 压缩包）通过 Fizz 的「设置 → 插件 → 安装插件 / 安装压缩包」安装即可。插件根目录的 `package.json` 声明了 `alibabacloud-nls` 依赖（`dependencies`），安装时宿主会自动装进本插件目录的 `node_modules`。
 
 ## 配置
 

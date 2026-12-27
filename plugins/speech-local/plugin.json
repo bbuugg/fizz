@@ -8,10 +8,6 @@
   "settings": [],
   "description": "使用本机 GGUF 与 sherpa-onnx 模型进行离线语音识别；模型按需下载，不随 Fizz 安装包分发",
   "icon": "icon.svg",
-  "dependencies": {
-    "transcribe-cpp": "0.5.2",
-    "sherpa-onnx-node": "2.0.4"
-  },
   "client": {
     "entry": "client.js",
     "surfaces": [

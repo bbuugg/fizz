@@ -21,7 +21,7 @@ import { messages } from '../locales'
  *
  * ## 依赖
  *
- * 不依赖任何 npm 包（用 Node 内置的 `fetch`），所以 `plugin.json` 没有 `dependencies`，
+ * 不依赖任何 npm 包（用 Node 内置的 `fetch`），所以 `package.json` 没有 `dependencies`，
  * 装进用户级插件目录即可直接用。
  *
  * ## 配置从哪来

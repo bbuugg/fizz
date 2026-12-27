@@ -206,7 +206,8 @@ describe('tts-local plugin contract', () => {
 
   it('declares rate setting and ships the built client bundle', () => {
     const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
-    expect(manifest.dependencies['sherpa-onnx-node']).toBe('2.0.4')
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    expect(pkg.dependencies['sherpa-onnx-node']).toBe('2.0.4')
     expect(manifest.runtime).toBe('process')
     expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', placement: 'settings', title: '本地合成模型', order: 0 }])
     expect(manifest.settings.map((item: any) => item.id)).toEqual(['rate'])

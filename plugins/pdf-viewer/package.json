@@ -4,7 +4,7 @@
   "scripts": {
     "build": "vite build"
   },
-  "dependencies": {
+  "devDependencies": {
     "pdfjs-dist": "4.10.38"
   }
 }

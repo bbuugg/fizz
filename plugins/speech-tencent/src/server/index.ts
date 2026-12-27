@@ -27,7 +27,7 @@ import { messages } from '../locales'
  *
  * ## 依赖
  *
- * `tencentcloud-sdk-nodejs-asr` 是插件自己的依赖，写在 `plugin.json` 的 `dependencies` 里，
+ * `tencentcloud-sdk-nodejs-asr` 是插件自己的依赖，写在插件根 `package.json` 的 `dependencies` 里，
  * 用户在面板里手动安装本插件时，由服务端装进用户级插件目录下本插件的 `node_modules`
  * （非扁平 npm），jiti 从插件文件往上找即可解析；宿主
  * （server / desktop）不替插件背这个依赖。

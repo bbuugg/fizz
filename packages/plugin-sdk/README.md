@@ -10,7 +10,7 @@ npm run typecheck
 npm run build
 ```
 
-在 Fizz 设置 → 插件 → 安装插件中选择项目目录。不要只复制 `client.js`：模板的 `index.ts` 还会加载 `src/server/index.ts`。发布到 Git 仓库时一并提交构建后的 `client.js`；`npm pack` 可以制作分发归档，新增图标等静态资源时同步更新 `package.json.files`。插件运行时依赖放 `plugin.json.dependencies`，SDK 等开发工具留在 `devDependencies`。
+在 Fizz 设置 → 插件 → 安装插件中选择项目目录。不要只复制 `client.js`：模板的 `index.ts` 还会加载 `src/server/index.ts`。发布到 Git 仓库时一并提交构建后的 `client.js`；`npm pack` 可以制作分发归档，新增图标等静态资源时同步更新 `package.json.files`。插件运行时（服务端）依赖放 `package.json` 的 `dependencies`，前端构建依赖与 SDK 等开发工具留在 `devDependencies`。
 
 ## 迁移已有插件
 

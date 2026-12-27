@@ -34,7 +34,7 @@ vi.mock('node:child_process', () => ({
 
 let rootDir: string
 const owner = (id: string) => ({ id, dir: join(rootDir, id), dependencies: { foo: '^1' } })
-const original = '{"name":"author","dependencies":{}}'
+const original = '{"name":"author",  "dependencies":{"foo":"^1"}}\n'
 beforeEach(async () => {
   vi.resetAllMocks()
   rootDir = await fs.mkdtemp(join(tmpdir(), 'fizz-deps-'))
@@ -70,12 +70,8 @@ it('仅全量成功后才删除共享依赖；无依赖的单插件安装也不�
   for (const [, command] of npm.install.mock.calls) expect(command).toContain('install --legacy-peer-deps --omit=dev --workspaces=false')
   for (const name of ['node_modules', 'package.json', 'pnpm-lock.yaml']) expect(existsSync(join(rootDir, name))).toBe(false)
   expect(await fs.readFile(join(rootDir, '.npmrc'), 'utf8')).toBe('audit=false')
-  const path = join(owner('a').dir, 'package.json')
-  expect(JSON.parse(await fs.readFile(path, 'utf8'))).toMatchObject({ name: 'author', dependencies: { foo: '^1' } })
-  const custom = '{"name":"author","dependencies":{"foo":"^1"}}\n'
-  await fs.writeFile(path, custom)
-  await syncRootDependencies({ rootDir, owners: [owner('a')] })
-  expect(await fs.readFile(path, 'utf8')).toBe(custom)
+  // 依赖声明就是 package.json 本身：安装器不改写它（连原格式都保持原样）
+  expect(await fs.readFile(join(owner('a').dir, 'package.json'), 'utf8')).toBe(original)
 })
 
 it('失败只回滚当前插件，不影响先前安装', async () => {

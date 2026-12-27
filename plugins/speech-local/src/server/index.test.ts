@@ -154,8 +154,9 @@ describe('speech-local plugin contract', () => {
       }
     }
     const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
-    expect(manifest.dependencies['transcribe-cpp']).toBe('0.5.2')
-    expect(manifest.dependencies['sherpa-onnx-node']).toBe('2.0.4')
+    const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+    expect(pkg.dependencies['transcribe-cpp']).toBe('0.5.2')
+    expect(pkg.dependencies['sherpa-onnx-node']).toBe('2.0.4')
     expect(manifest.client.surfaces).toEqual([{ kind: 'view', id: 'models', placement: 'settings', title: '本地语音模型', order: 0 }])
   })
 })

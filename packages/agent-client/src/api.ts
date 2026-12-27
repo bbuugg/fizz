@@ -2342,7 +2342,7 @@ export function createApi(
       }),
 
     /**
-     * 同步一个插件根的 npm 依赖（`plugin.json` 的 `dependencies`）。
+     * 同步一个插件根的 npm 依赖（各插件目录 `package.json` 的 `dependencies`）。
      *
      * 走「安装插件」装的会自动装，这个接口只服务**手工拷进去**的插件：点了设置页那颗
      * 「安装依赖」才跑。`changed: false` = 这个根里没有任何插件声明依赖，什么都没做。

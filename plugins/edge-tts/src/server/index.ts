@@ -10,7 +10,7 @@ import { messages } from '../locales'
  * 通过 `ctx.tts.register()` 往宿主注入一个语音合成 provider。Edge TTS 走微软公开的
  * 在线语音服务，**不需要 API Key**；插件设置只提供常用音色、语速、音调、音量与输出格式。
  *
- * 依赖 `@andresaya/edge-tts` 写在 `plugin.json` 的 `dependencies` 里，由
+ * 依赖 `@andresaya/edge-tts` 写在插件根 `package.json` 的 `dependencies` 里，由
  * 用户手动安装本插件时，由服务端装进本插件目录的 `node_modules`。
  */
 import { createRequire } from 'node:module'

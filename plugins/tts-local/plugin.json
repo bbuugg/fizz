@@ -7,9 +7,6 @@
   "runtime": "process",
   "icon": "icon.svg",
   "description": "使用本机 ONNX 模型进行离线语音合成（Kokoro / MeloTTS / VITS 中文）；模型按需下载，不随 Fizz 安装包分发",
-  "dependencies": {
-    "sherpa-onnx-node": "2.0.4"
-  },
   "settings": [
     {
       "id": "rate",
