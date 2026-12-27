@@ -1,7 +1,7 @@
 {
   "id": "magpie",
   "name": "Magpie 网关",
-  "version": "1.5.4",
+  "version": "1.5.6",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -49,18 +49,25 @@
       "title": "Web 界面访问密钥",
       "type": "string",
       "secret": true,
-      "description": "可选，至少 16 位字母数字或 -._~，固定 Web 登录密钥（MAGPIE_WEB_KEY）。"
+      "description": "托管 Web 界面开启时必填：至少 16 位字母、数字或 -._~。使用此固定密钥登录；仅经 MAGPIE_WEB_KEY 传给子进程，不显示在地址或日志中。"
     },
     {
       "id": "binaryPath",
       "title": "自定义二进制路径",
       "type": "path",
-      "description": "可选。留空时使用插件数据目录 bin/（手动下载安装，更新插件不会删除），或查找系统 PATH。"
+      "description": "可选。填写后必须指向可执行文件，无效时会报错，不回退其他路径。留空使用插件数据目录 bin/，或系统 PATH。"
     }
   ],
   "client": {
     "entry": "client.js",
     "surfaces": [
+      {
+        "kind": "view",
+        "id": "status",
+        "title": "Magpie 状态",
+        "placement": "statusBar",
+        "statusBarSide": "right"
+      },
       {
         "kind": "view",
         "id": "main",
@@ -74,6 +81,7 @@
     "en": {
       "name": "Magpie Gateway",
       "description": "Hosts the magpie gateway and registers its /v1/models as a model provider; supports update checks and manual download with SHA-256 verification of the binary for this platform.",
+      "surface.status.title": "Magpie Status",
       "surface.main.title": "Magpie Gateway",
       "settings.enabled.title": "Start and host Magpie",
       "settings.enabled.description": "When enabled, the plugin launches and supervises the magpie gateway; when disabled, it only connects to an already running gateway.",
@@ -82,9 +90,9 @@
       "settings.webUi.title": "Enable web UI",
       "settings.webUi.description": "On serves the magpie web management page from the same process; off runs the gateway only.",
       "settings.webKey.title": "Web UI access key",
-      "settings.webKey.description": "Optional, 16+ letters, digits or -._~; fixes the web sign-in key (MAGPIE_WEB_KEY).",
+      "settings.webKey.description": "Required for the managed web UI: at least 16 letters, digits or -._~ characters. Sign in with this fixed key; it is passed only to the child process via MAGPIE_WEB_KEY, never included in addresses or logs.",
       "settings.binaryPath.title": "Custom binary path",
-      "settings.binaryPath.description": "Optional. When empty, uses bin/ under the plugin data directory (manual download, preserved across plugin updates) or the one in PATH.",
+      "settings.binaryPath.description": "Optional. When provided, must point to an executable; invalid paths fail rather than falling back. When empty, uses bin/ under the plugin data directory or PATH.",
       "settings.webPort.title": "Web UI port",
       "settings.webPort.description": "Local port for the magpie web UI, separate from the gateway port (default 3430)."
     }

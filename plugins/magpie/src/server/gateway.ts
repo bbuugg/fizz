@@ -1,4 +1,5 @@
 /** 从 magpie 网关的 /v1/models 拉取模型清单并映射成 Fizz 的模型条目。 */
+import { setTimeout as delay } from 'node:timers/promises'
 import type { AiModelEntry } from '@fizz/contracts'
 
 interface GatewayModel {
@@ -60,18 +61,20 @@ export async function fetchGatewayModels(baseURL: string, signal?: AbortSignal):
   return models
 }
 
-/** 网关刚启动时轮询等待就绪，超时不阻塞插件挂载。 */
+/** 总预算、单次请求超时和外部取消同时生效（退避等待也可取消）。 */
 export async function waitForGateway(baseURL: string, timeoutMs = 8_000, signal?: AbortSignal): Promise<AiModelEntry[]> {
-  const deadline = Date.now() + timeoutMs
-  let lastError: unknown
-  for (;;) {
-    if (signal?.aborted) throw signal.reason
-    try {
-      return await fetchGatewayModels(baseURL, signal ?? AbortSignal.timeout(2_000))
-    } catch (error) {
-      lastError = error
-      if (Date.now() >= deadline) throw error
-      await new Promise(resolve => setTimeout(resolve, 250))
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('等待 Magpie 网关就绪超时')), timeoutMs)
+  const budget = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+  try {
+    for (;;) {
+      budget.throwIfAborted()
+      try {
+        return await fetchGatewayModels(baseURL, AbortSignal.any([budget, AbortSignal.timeout(2_000)]))
+      } catch (error) {
+        budget.throwIfAborted()
+        await delay(250, undefined, { signal: budget }).catch(error => { budget.throwIfAborted(); throw error })
+      }
     }
-  }
+  } finally { clearTimeout(timer) }
 }

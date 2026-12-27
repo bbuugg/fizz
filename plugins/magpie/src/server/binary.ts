@@ -54,7 +54,7 @@ async function isExecutable(path: string): Promise<boolean> {
 }
 
 async function findInPath(): Promise<string | null> {
-  const names = process.platform === 'win32' ? ['magpie.exe', 'magpie.cmd', 'magpie'] : ['magpie']
+  const names = process.platform === 'win32' ? ['magpie.exe', 'magpie'] : ['magpie']
   const dirs = (process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':').filter(Boolean)
   for (const dir of dirs) {
     for (const name of names) {
@@ -70,6 +70,7 @@ export async function resolveBinary(storageDir: string, customPath?: string): Pr
   if (customPath?.trim()) {
     const candidate = customPath.trim()
     if (await isExecutable(candidate)) return { path: candidate, source: 'setting' }
+    throw new Error(`自定义 Magpie 二进制路径不存在或不可执行：${candidate}`)
   }
   const data = expectedDataBinary(storageDir)
   if (data && await isExecutable(data)) return { path: data, source: 'data' }
@@ -82,6 +83,8 @@ export async function binaryVersion(path: string, signal?: AbortSignal): Promise
   try {
     const { stdout, stderr } = await execFileAsync(path, ['--version'], {
       timeout: 8_000,
+      windowsHide: true,
+      maxBuffer: 65_536,
       ...(signal ? { signal } : {})
     })
     const match = `${stdout}\n${stderr}`.match(/\b(\d+\.\d+\.\d+)\b/)
@@ -113,7 +116,7 @@ export interface ReleaseInfo {
 /** 查询 magpie-releases 最新发行版，取当前平台 CLI 资产。 */
 export async function latestRelease(signal?: AbortSignal): Promise<ReleaseInfo> {
   const response = await fetch(RELEASES_API, {
-    signal: signal ?? AbortSignal.timeout(12_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12_000)]) : AbortSignal.timeout(12_000),
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'fizz-magpie-plugin' }
   })
   if (!response.ok) throw new Error(`GitHub API ${response.status} ${response.statusText}`)

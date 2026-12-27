@@ -41,6 +41,8 @@ export interface StatusInfo {
   webUi: boolean
   /** 托管 Web 管理界面地址；未开启 webUi 时为 null */
   webURL: string | null
+  /** 仅返回配置状态，绝不回传明文或带密钥的登录链接 */
+  webKeyConfigured: boolean
   managed: boolean
   modelCount: number
   models: string[]
@@ -52,7 +54,7 @@ export interface StatusInfo {
 export interface Methods {
   status: { input: void; output: StatusInfo }
   checkUpdate: { input: void; output: UpdateInfo }
-  install: { input: void; output: { started: boolean } }
+  install: { input: { id: string }; output: { started: boolean } }
   cancelInstall: { input: void; output: { canceled: boolean } }
   start: { input: void; output: StatusInfo }
   stop: { input: void; output: StatusInfo }

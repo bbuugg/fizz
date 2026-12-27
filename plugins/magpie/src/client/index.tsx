@@ -1,5 +1,7 @@
 export { messages } from '../locales'
 
+import { StatusBar } from './status-bar'
+
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
@@ -48,7 +50,7 @@ function IconAction({
   )
 }
 
-function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
+function Main({ rpc, notify, i18n, subscribe, openPluginSettings }: PluginClientRenderContext) {
   const t = i18n.t
   const call = rpc as RpcClient<Methods>
   const [status, setStatus] = useState<StatusInfo | null>(null)
@@ -71,11 +73,16 @@ function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
     try {
       const next = await call('status')
       setStatus(next)
-      if (next.installProgress) setProgress(next.installProgress)
+      setProgress(next.installProgress)
     } catch { /* 首次加载静默 */ }
   }, [call])
 
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    void reload()
+    // 进程可能在面板打开后退出；状态不能永远停在首次读取的“运行中”。
+    const timer = setInterval(() => { void reload() }, 5_000)
+    return () => clearInterval(timer)
+  }, [reload])
 
   useEffect(() => subscribe('download', (data) => {
     const item = data as InstallProgress
@@ -109,7 +116,8 @@ function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
 
   const install = () => run('install', async () => {
     setProgress(null)
-    await call('install')
+    await call('install', { id: crypto.randomUUID() })
+    await reload()
   })
 
   const cancelDownload = () => run('cancel', async () => {
@@ -178,7 +186,7 @@ function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
                 )}
                 <IconAction
                   label={t('重启')}
-                  disabled={!!busy || installing}
+                  disabled={!!busy || installing || (!!status?.running && !status.managed)}
                   onClick={() => void control('restart', 'restart', startedLabel)}
                 >
                   <RotateCcw className={busy === 'restart' ? 'size-3.5 animate-spin motion-reduce:animate-none' : 'size-3.5'} />
@@ -215,6 +223,9 @@ function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
             <SettingsRow
               title={t('Web 管理地址')}
               value={<span className="font-mono">{status.webURL}</span>}
+              description={status.managed || !status.running
+                ? t('使用插件设置中的固定访问密钥登录；密钥不会显示在地址或日志中。')
+                : t('非托管网关的 Web 地址及登录密钥由原进程决定，插件设置不会修改它。')}
               trailing={
                 <IconAction
                   label={status.running ? t('打开 Web 管理界面') : t('启动后可打开 Web 管理界面')}
@@ -224,6 +235,18 @@ function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
                   <ExternalLink className="size-3.5" />
                 </IconAction>
               }
+            />
+          )}
+          {status?.webUi && (
+            <SettingsRow
+              title={t('Web 界面访问密钥')}
+              value={status.webKeyConfigured ? t('已配置') : t('未配置')}
+              description={t('开启托管 Web 界面前需配置至少 16 位字母、数字或 -._~ 的固定密钥。')}
+              trailing={(
+                <Button variant="outline" size="sm" onClick={() => openPluginSettings()}>
+                  {t('配置密钥')}
+                </Button>
+              )}
             />
           )}
           {status?.lastError && (
@@ -305,5 +328,6 @@ function Main({ rpc, notify, i18n, subscribe }: PluginClientRenderContext) {
 }
 
 export function render(surfaceId: string, ctx: PluginClientRenderContext) {
+  if (surfaceId === 'status') return <StatusBar {...ctx} />
   return surfaceId === 'main' ? <Main {...ctx} /> : null
 }

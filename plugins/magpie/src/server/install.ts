@@ -1,7 +1,7 @@
 /** 下载当前平台的 magpie CLI 二进制，用同 release 的 SHA256SUMS 校验后原子安装。 */
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { chmod, mkdir, rename, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -22,7 +22,7 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60_000
 
 async function expectedHash(release: ReleaseInfo, asset: string, signal?: AbortSignal): Promise<string | null> {
   const url = `https://github.com/yetone/magpie-releases/releases/download/${encodeURIComponent(release.tag)}/SHA256SUMS`
-  const response = await fetch(url, { signal: signal ?? AbortSignal.timeout(15_000) })
+  const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000) })
   if (!response.ok) return null
   const text = await response.text()
   for (const line of text.split('\n')) {
@@ -50,9 +50,12 @@ export async function installRelease(opts: {
     onProgress({ phase, version: release.latestVersion, asset, bytes, total, ...(message ? { message } : {}) })
 
   let hash: string | null = null
+  signal?.throwIfAborted()
   try {
     report('downloading', 0, 0)
-    const response = await fetch(url, { signal: signal ?? AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
+    const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
+    const downloadSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const response = await fetch(url, { signal: downloadSignal })
     if (!response.ok || !response.body) throw new Error(`下载失败：HTTP ${response.status} ${response.statusText}`)
     const total = Number.parseInt(response.headers.get('content-length') ?? '0', 10) || 0
     const sha = createHash('sha256')
@@ -72,7 +75,7 @@ export async function installRelease(opts: {
         }
         yield buf
       }
-    }, sink)
+    }, sink, { signal: downloadSignal })
 
     signal?.throwIfAborted()
     report('verifying', bytes, total)
@@ -85,8 +88,27 @@ export async function installRelease(opts: {
     report('installing', bytes, total)
     if (process.platform !== 'win32') await chmod(tmp, 0o755)
     signal?.throwIfAborted()
-    if (await stat(target).catch(() => null)) await rm(target, { force: true })
-    await rename(tmp, target)
+    if (process.platform === 'win32') {
+      // Windows 上先移到同目录备份，替换失败则恢复；不能先 rm 唯一可运行的旧版本。
+      const backup = `${tmp}.bak`
+      let backedUp = false
+      try { await rename(target, backup); backedUp = true }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+      try {
+        signal?.throwIfAborted()
+        await rename(tmp, target)
+      } catch (error) {
+        if (backedUp) {
+          try { await rename(backup, target) }
+          catch { throw new Error(`安装失败且恢复失败，旧二进制保留在 ${backup}`, { cause: error }) }
+        }
+        throw error
+      }
+      if (backedUp) await rm(backup, { force: true }).catch(() => undefined)
+    } else {
+      // POSIX rename 原子替换；失败时旧文件仍完整存在。
+      await rename(tmp, target)
+    }
     report('done', bytes, total)
     return target
   } catch (error) {
