@@ -113,14 +113,16 @@ function zeroLive(): LiveValues {
   }
 }
 
-export function createMonitor() {
+type ErrorLog = { error: (...args: unknown[]) => void }
+
+export function createMonitor(logger: ErrorLog = console) {
   const s: MonitorState = {
     timer: null, started: true, intervalMs: SAMPLE_INTERVAL_MS,
     staticInfo: null, live: zeroLive(), history: [], cpuPrev: null, netPrev: null
   }
-  collectStatic(s)
-  void tick(s).finally(() => {
-    if (s.started) schedule(s)
+  collectStatic(s, logger)
+  void tick(s, logger).finally(() => {
+    if (s.started) schedule(s, logger)
   })
   return {
     metrics: (detail: boolean) => getSystemMetrics(s, detail),
@@ -181,11 +183,11 @@ function readCoreTimes(): { times: CoreTimes[]; brand: string; speedGHz: number 
 // ---------------------------------------------------------------------------
 
 /** 递归 setTimeout：等上一帧真的采完才排下一帧 —— 避免某帧变慢时并发 */
-function schedule(s: MonitorState): void {
+function schedule(s: MonitorState, logger: ErrorLog): void {
   const timer = setTimeout(() => {
-    void tick(s).finally(() => {
+    void tick(s, logger).finally(() => {
       // 等采样完成再排下一轮，避免慢帧重叠；这段时间被 stop 了就不再续排。
-      if (s.started) schedule(s)
+      if (s.started) schedule(s, logger)
       else s.timer = null
     })
   }, s.intervalMs)
@@ -194,7 +196,7 @@ function schedule(s: MonitorState): void {
   s.timer = timer
 }
 
-function collectStatic(s: MonitorState): void {
+function collectStatic(s: MonitorState, logger: ErrorLog): void {
   try {
     const { brand, speedGHz } = readCoreTimes()
     s.staticInfo = {
@@ -210,13 +212,13 @@ function collectStatic(s: MonitorState): void {
       cpuSpeedGHz: speedGHz
     }
   } catch (err) {
-    console.error('[system-monitor] 读取静态信息失败（用缺省值续跑）：', err)
+    logger.error('[system-monitor] 读取静态信息失败（用缺省值续跑）：', err)
     s.staticInfo = fallbackStatic()
   }
 }
 
 /** 采一帧：CPU 占用（两次采样 delta）+ 内存，写进 live 并推一条历史点 */
-async function tick(s: MonitorState): Promise<void> {
+async function tick(s: MonitorState, logger: ErrorLog): Promise<void> {
   const now = Date.now()
   try {
     const { times } = readCoreTimes()
@@ -281,7 +283,7 @@ async function tick(s: MonitorState): Promise<void> {
     }
   } catch (err) {
     // 一帧失败不该打断采样：保留上一帧的 live，下帧再来
-    console.error('[system-monitor] 采样失败（沿用上一帧）：', err)
+    logger.error('[system-monitor] 采样失败（沿用上一帧）：', err)
   }
 }
 

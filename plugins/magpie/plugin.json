@@ -1,7 +1,7 @@
 {
   "id": "magpie",
   "name": "Magpie 网关",
-  "version": "1.2.0",
+  "version": "1.5.4",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -25,14 +25,24 @@
       "min": 1024,
       "max": 65535,
       "integer": true,
-      "description": "magpie 网关与 Web 界面监听的本地端口。"
+      "description": "magpie 网关（OpenAI 兼容接口 /v1）监听的本地端口，与 Web 管理端口分开。"
+    },
+    {
+      "id": "webPort",
+      "title": "Web 管理端口",
+      "type": "number",
+      "default": 3430,
+      "min": 1024,
+      "max": 65535,
+      "integer": true,
+      "description": "magpie Web 管理界面监听的本地端口，与网关端口分开（默认 3430）。"
     },
     {
       "id": "webUi",
       "title": "开启 Web 管理界面",
       "type": "boolean",
       "default": false,
-      "description": "关闭时以 --gateway 纯网关模式运行；开启时同时提供 magpie 的 Web 管理页面。"
+      "description": "开启时由同一进程同时提供 magpie 的 Web 管理页面；关闭时只运行纯网关。"
     },
     {
       "id": "webKey",
@@ -68,13 +78,15 @@
       "settings.enabled.title": "Start and host Magpie",
       "settings.enabled.description": "When enabled, the plugin launches and supervises the magpie gateway; when disabled, it only connects to an already running gateway.",
       "settings.port.title": "Gateway port",
-      "settings.port.description": "Local port for the magpie gateway and web UI.",
+      "settings.port.description": "Local port for the magpie gateway (OpenAI-compatible /v1), separate from the web UI port.",
       "settings.webUi.title": "Enable web UI",
-      "settings.webUi.description": "Off runs in --gateway-only mode; on also serves the magpie web management page.",
+      "settings.webUi.description": "On serves the magpie web management page from the same process; off runs the gateway only.",
       "settings.webKey.title": "Web UI access key",
       "settings.webKey.description": "Optional, 16+ letters, digits or -._~; fixes the web sign-in key (MAGPIE_WEB_KEY).",
       "settings.binaryPath.title": "Custom binary path",
-      "settings.binaryPath.description": "Optional. When empty, uses bin/ under the plugin data directory (manual download, preserved across plugin updates) or the one in PATH."
+      "settings.binaryPath.description": "Optional. When empty, uses bin/ under the plugin data directory (manual download, preserved across plugin updates) or the one in PATH.",
+      "settings.webPort.title": "Web UI port",
+      "settings.webPort.description": "Local port for the magpie web UI, separate from the gateway port (default 3430)."
     }
   }
 }

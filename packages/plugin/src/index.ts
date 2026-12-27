@@ -38,6 +38,14 @@ export type { WorkspaceInfo } from './services/workspace'
 export { RpcService } from './services/rpc'
 export type { RpcCallContext, RpcHandler, RpcHandleOptions } from './services/rpc'
 export { PluginStorageService } from './services/storage'
+export { PluginDataTransferService } from './services/data-transfer'
+export type {
+  PluginDataTransferEntry,
+  PluginDataTransferExportResult,
+  PluginDataTransferHandler,
+  PluginDataTransferImportContext,
+  PluginDataTransferImportResult
+} from './services/data-transfer'
 export { PluginStreamService } from './services/stream'
 export type { PluginStreamEmitter } from './services/stream'
 export { PluginWsService } from './services/ws'

@@ -84,6 +84,7 @@ export async function handlePluginWsUpgrade(
     rejectUpgrade(socket, '404 Not Found')
     return
   }
+  const log = runtime.ctx.logger
 
   const query: Record<string, string> = {}
   url.searchParams.forEach((value, key) => {
@@ -147,7 +148,7 @@ export async function handlePluginWsUpgrade(
         try {
           withPluginCallContext(callContext, () => cb(data))
         } catch (err) {
-          console.warn(`[plugin-ws] ${pluginId} 消息处理器抛错：`, err)
+          log.warn(`[plugin-ws] ${pluginId} 消息处理器抛错：`, err)
         }
       }
     })
@@ -195,7 +196,7 @@ export async function handlePluginWsUpgrade(
         }
       })
       .catch((err: unknown) => {
-        console.warn(`[plugin-ws] ${pluginId} 处理器失败：`, err)
+        log.warn(`[plugin-ws] ${pluginId} 处理器失败：`, err)
         try {
           ws.close(1011, '插件 WS 处理器失败')
         } catch {

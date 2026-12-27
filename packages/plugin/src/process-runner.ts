@@ -6,6 +6,7 @@ import { ModelsService } from './services/models'
 import { PromptService } from './services/prompt'
 import { RpcService } from './services/rpc'
 import { PluginStorageService } from './services/storage'
+import { PluginDataTransferService, type PluginDataTransferImportContext } from './services/data-transfer'
 import { PluginStreamService } from './services/stream'
 import { SpeechService } from './services/speech'
 import { TtsService } from './services/tts'
@@ -71,6 +72,7 @@ wire.expose(async (input: any) => {
       case 'speech': ctx.set(name, new SpeechService(ctx, () => wire.event({ kind: 'speech-refresh' }))); break
       case 'tts': ctx.set(name, new TtsService(ctx, () => wire.event({ kind: 'tts-refresh' }))); break
       case 'storage': ctx.set(name, new PluginStorageService(ctx, input.storageDir)); break
+      case 'dataTransfer': ctx.set(name, new PluginDataTransferService(ctx, input.dataTransfer)); break
       case 'stream': ctx.set(name, new PluginStreamService(ctx, (event, data) => wire.event({ kind: 'stream', event, data }))); break
       case 'workspace': ctx.set(name, new WorkspaceService(ctx)); break
       case 'locale': ctx.set(name, new LocaleService(ctx)); break
@@ -131,6 +133,11 @@ wire.expose(async (input: any) => {
     rpc: ctx.has('rpc') ? ctx.rpc.methods().map(method => ({ method, timeoutMs: ctx.rpc.timeoutMsOf(method),
       invoke: (payload: unknown, call: any) => ctx.rpc.invoke(method, payload, call) })) : [],
     ws: ctx.has('ws') ? ctx.ws.getHandler() : null,
+    dataTransfer: ctx.has('dataTransfer') ? ctx.dataTransfer.list().map(entry => ({
+      id: entry.id,
+      ...(entry.canExport ? { export: () => ctx.dataTransfer.exportDataset(entry.id) } : {}),
+      ...(entry.canImport ? { import: (data: unknown, context: unknown) => ctx.dataTransfer.importDataset(entry.id, data, context as PluginDataTransferImportContext) } : {})
+    })) : [],
     dispose: () => ctx.dispose()
   }
 })

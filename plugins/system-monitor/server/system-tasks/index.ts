@@ -75,9 +75,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+type WarnLog = { warn: (...args: unknown[]) => void }
+
 /** 取一帧原始数据（按平台分派） */
-function readRaw(): Promise<RawSnapshot> {
-  return process.platform === 'win32' ? collectWindows() : collectPosix()
+function readRaw(logger?: WarnLog): Promise<RawSnapshot> {
+  return process.platform === 'win32' ? collectWindows(logger) : collectPosix()
 }
 
 // ---------------------------------------------------------------------------
@@ -89,22 +91,22 @@ function readRaw(): Promise<RawSnapshot> {
  *
  * 并发安全：同一时刻只有一个采集在跑，其余调用直接复用它的 promise。
  */
-export function listSystemTasks(): Promise<SystemTaskList> {
+export function listSystemTasks(logger?: WarnLog): Promise<SystemTaskList> {
   if (state.last && Date.now() - state.last.at < CACHE_MS) {
     return Promise.resolve(state.last.result)
   }
   if (state.inflight) return state.inflight
-  state.inflight = collect(state).finally(() => {
+  state.inflight = collect(state, logger).finally(() => {
     state.inflight = null
   })
   return state.inflight
 }
 
-async function collect(state: TaskState): Promise<SystemTaskList> {
+async function collect(state: TaskState, logger?: WarnLog): Promise<SystemTaskList> {
   const memTotal = totalmem()
   const cores = cpus().length || availableParallelism()
 
-  let current = await readRaw()
+  let current = await readRaw(logger)
   let base = state.prev
   const age = base ? current.at - base.at : Number.POSITIVE_INFINITY
 
@@ -112,7 +114,7 @@ async function collect(state: TaskState): Promise<SystemTaskList> {
   if (!base || age > MAX_BASE_AGE_MS || age < 50) {
     await sleep(PRIME_GAP_MS)
     base = current
-    current = await readRaw()
+    current = await readRaw(logger)
   }
 
   const result = build(current, base, memTotal, cores)

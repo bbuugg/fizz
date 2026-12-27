@@ -2248,6 +2248,30 @@ export function createApi(
       request<{ taskId: string }>("/api/plugins/restart", {
         method: "POST", body: JSON.stringify({ pluginId, taskId }),
       }),
+    /** 导出插件选中的数据集（单文件 JSON，base64）；数据集必须已在 plugin.json 声明 */
+    exportPluginData: (pluginId: string, datasets: string[]) =>
+      request<import("@fizz/contracts").PluginDataExportResult>(
+        `/api/plugins/${encodeURIComponent(pluginId)}/transfer/export`,
+        { method: "POST", body: JSON.stringify({ datasets }) },
+      ),
+    /** 预览插件数据包（只解析信封，不执行插件代码） */
+    inspectPluginData: (
+      pluginId: string,
+      input: { dataBase64: string; fileName?: string },
+    ) =>
+      request<import("@fizz/contracts").PluginDataInspectResult>(
+        `/api/plugins/${encodeURIComponent(pluginId)}/transfer/inspect`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
+    /** 把选中的数据集导入当前插件；逐数据集回报结果 */
+    applyPluginData: (
+      pluginId: string,
+      input: { dataBase64: string; datasets: string[] },
+    ) =>
+      request<import("@fizz/contracts").PluginDataImportResult>(
+        `/api/plugins/${encodeURIComponent(pluginId)}/transfer/apply`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
     /** 全量保存全局插件偏好（`disabled` / `hiddenActivities` 都是完整清单） */
     saveGlobalPlugins: (settings: PluginSettings) =>
       request<PluginsResponse>("/api/plugins", {

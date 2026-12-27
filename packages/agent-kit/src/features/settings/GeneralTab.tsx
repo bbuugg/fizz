@@ -1,9 +1,9 @@
 /**
- * 通用设置：界面语言 + 屏幕常亮。
+ * 通用设置：界面语言 + 屏幕常亮 + 默认打开方式。
  *
  * 通知、存储路径、远程访问与安全、软件更新都已经各自独立成页（见
  * `NotificationsTab` / `StorageTab` / `RemoteAccessTab` / `AboutTab`），
- * 这里只留日常交互偏好，按手机系统设置的「分组列表」呈现。
+ * 默认打开方式也从独立的设置项收进这一页；其余只留日常交互偏好，按手机系统设置的「分组列表」呈现。
  */
 import { Languages, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
@@ -21,6 +21,7 @@ import {
   type WakeLockMode
 } from '@fizz/agent-kit/shared/lib/wake-lock'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
+import { DefaultFileOpenersTab } from '@fizz/agent-kit/features/settings/DefaultFileOpenersTab'
 
 const WAKE_LOCK_OPTIONS: ReadonlyArray<{ value: WakeLockMode; label: string }> = [
   { value: 'off', label: '关闭' },
@@ -87,6 +88,15 @@ export function GeneralTab({ app }: { app: AgentApp }) {
             description={tr('浏览器不支持唤醒锁，可改用系统设置')}
           />
         )}
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={tr('默认打开方式')}
+        description={tr('仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。')}
+      >
+        <div className="px-3.5 py-3">
+          <DefaultFileOpenersTab />
+        </div>
       </SettingsGroup>
     </SettingsPage>
   )

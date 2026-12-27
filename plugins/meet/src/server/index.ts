@@ -55,6 +55,7 @@ function normalizeListenPort(raw: unknown): number {
 export default {
   name: '视频会议',
   apply(ctx: any, config: any) {
+    const logger = ctx.logger ?? console
     const iceServers = buildIceServers(config)
     const maxRoomSize = clampRoomSize(config?.maxRoomSize)
     const rawSignalingUrl = typeof config?.signalingUrl === 'string' ? config.signalingUrl.trim() : ''
@@ -82,7 +83,8 @@ export default {
         iceServers: listenIceServers,
         maxRoomSize: listenMaxRoomSize,
         maxRooms: listenMaxRooms,
-        roomListEnabled: listenRoomListEnabled
+        roomListEnabled: listenRoomListEnabled,
+        logger
       })
         .then((server) => {
           if (disposed) {
@@ -94,7 +96,7 @@ export default {
         .catch((err) => {
           if (disposed) return
           embeddedError = err instanceof Error ? err.message : String(err)
-          console.warn(`[meet] 内置信令服务启动失败（${embeddedHost}:${embeddedPort}）：${embeddedError}`)
+          logger.warn(`[meet] 内置信令服务启动失败（${embeddedHost}:${embeddedPort}）：${embeddedError}`)
         })
     }
 

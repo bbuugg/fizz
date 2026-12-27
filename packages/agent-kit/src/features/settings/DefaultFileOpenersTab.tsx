@@ -11,8 +11,7 @@ export function DefaultFileOpenersTab() {
   const defaults = useFileOpenerDefaults()
   const openers = useFileOpeners()
   const entries = Object.entries(defaults).sort(([a], [b]) => a.localeCompare(b))
-  return <div className="space-y-4">
-    <p className="text-sm text-muted-foreground">{t('仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。')}</p>
+  return <div className="space-y-3">
     {!entries.length && <p className="text-sm text-muted-foreground">{t('尚未设置默认打开方式。请在文件菜单的“打开方式”中选择并设为默认。')}</p>}
     {entries.map(([ext, pref]) => {
       const candidates = matchingFileOpeners(`file.${ext}`, openers)

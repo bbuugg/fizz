@@ -3,12 +3,13 @@
 export interface MagpieSettings {
   enabled?: boolean
   port?: number
+  webPort?: number
   webUi?: boolean
   webKey?: string
   binaryPath?: string
 }
 
-export type InstallPhase = 'downloading' | 'verifying' | 'installing' | 'done' | 'error'
+export type InstallPhase = 'downloading' | 'verifying' | 'installing' | 'done' | 'canceled' | 'error'
 
 export interface InstallProgress {
   phase: InstallPhase
@@ -38,19 +39,21 @@ export interface StatusInfo {
   port: number
   baseURL: string
   webUi: boolean
+  /** 托管 Web 管理界面地址；未开启 webUi 时为 null */
+  webURL: string | null
   managed: boolean
   modelCount: number
   models: string[]
   installing: boolean
   installProgress: InstallProgress | null
   lastError: string | null
-  logs: string[]
 }
 
 export interface Methods {
   status: { input: void; output: StatusInfo }
   checkUpdate: { input: void; output: UpdateInfo }
   install: { input: void; output: { started: boolean } }
+  cancelInstall: { input: void; output: { canceled: boolean } }
   start: { input: void; output: StatusInfo }
   stop: { input: void; output: StatusInfo }
   restart: { input: void; output: StatusInfo }

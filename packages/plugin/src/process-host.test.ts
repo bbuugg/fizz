@@ -3,13 +3,14 @@ import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppContext } from './context'
 import { RpcService } from './services/rpc'
+import { PluginDataTransferService } from './services/data-transfer'
 import { ProcessWire } from './process-wire'
 import type { PluginDescriptor } from './types'
 
 const state = vi.hoisted(() => ({
   children: [] as any[],
   killers: [] as Array<{ command: string; args: string[] }>,
-  rpc: false, hangMount: false
+  rpc: false, hangMount: false, transfer: false
 }))
 vi.mock('node:child_process', () => ({
   fork: vi.fn(() => {
@@ -21,6 +22,11 @@ vi.mock('node:child_process', () => ({
     remote.expose(() => state.hangMount ? new Promise(() => {}) : ({
       tools: [], hooks: [], speech: [], prompt: [], models: [], rpc: state.rpc ? [{ method: 'wait', timeoutMs: 0, invoke: (payload: unknown, call: { signal: AbortSignal }) =>
         payload === 'fast' ? 'ok' : new Promise(resolve => call.signal.addEventListener('abort', () => resolve('cancelled'))) }] : [], ws: null,
+      dataTransfer: state.transfer ? [{
+        id: 'items',
+        export: async () => ({ data: { list: [1, 2] }, itemCount: 2 }),
+        import: async (data: unknown) => ({ added: Array.isArray(data) ? data.length : 0 })
+      }] : [],
       dispose: () => {}
     }))
     child.send = (message: any, callback: any) => { void remote.receive(message); callback?.() }
@@ -41,7 +47,7 @@ import { pluginBreaker } from './resilience'
 const descriptor = (id: string) => ({ id, name: id, file: '/fake/index.ts', source: 'user' }) as PluginDescriptor
 
 beforeEach(() => {
-  state.children = []; state.killers = []; state.rpc = false; state.hangMount = false; pluginBreaker.reset()
+  state.children = []; state.killers = []; state.rpc = false; state.hangMount = false; state.transfer = false; pluginBreaker.reset()
   vi.spyOn(process, 'kill').mockReturnValue(true)
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -143,6 +149,20 @@ describe('plugin process supervisor', () => {
     for (let i = 0; i < 20; i++) await Promise.resolve()
     expect(pluginBreaker.status()).toEqual([])
     expect(second.ctx.disposed).toBe(false)
+    await root.dispose()
+  })
+  it('隔离插件的数据集处理器经 ProcessWire 代理回宿主并保留导入上下文', async () => {
+    state.transfer = true
+    const root = createAppContext()
+    root.set('dataTransfer', new PluginDataTransferService(root, [{ id: 'items', title: '条目', direction: 'both' }]))
+    await root.plugin(isolatedPlugin(descriptor('transfer'), 'v1')).ready
+    expect(await root.dataTransfer.exportDataset('items')).toEqual({ data: { list: [1, 2] }, itemCount: 2 })
+    expect(await root.dataTransfer.importDataset('items', [1, 2, 3], {
+      pluginId: 'transfer',
+      datasetId: 'items',
+      packageVersion: 1,
+      exportedAt: 1
+    })).toEqual({ added: 3 })
     await root.dispose()
   })
   it('停用 / 卸载先关闭 IPC 后，effect 回收不再向已关闭的插件进程发 dispose，也不打印回收失败告警', async () => {

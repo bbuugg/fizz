@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReleaseInfo } from './binary'
 
-export type InstallPhase = 'downloading' | 'verifying' | 'installing' | 'done' | 'error'
+export type InstallPhase = 'downloading' | 'verifying' | 'installing' | 'done' | 'canceled' | 'error'
 
 export interface InstallProgress {
   phase: InstallPhase
@@ -74,21 +74,25 @@ export async function installRelease(opts: {
       }
     }, sink)
 
+    signal?.throwIfAborted()
     report('verifying', bytes, total)
     hash = await expectedHash(release, asset, signal)
     if (hash && sha.digest('hex') !== hash) throw new Error('SHA-256 校验不通过，已放弃安装')
     // 校验和不可用时不放行：宁可报错也不能装一个未校验的二进制。
     if (!hash) throw new Error('无法获取 SHA256SUMS，已放弃安装')
 
+    signal?.throwIfAborted()
     report('installing', bytes, total)
     if (process.platform !== 'win32') await chmod(tmp, 0o755)
+    signal?.throwIfAborted()
     if (await stat(target).catch(() => null)) await rm(target, { force: true })
     await rename(tmp, target)
     report('done', bytes, total)
     return target
   } catch (error) {
     await rm(tmp, { force: true }).catch(() => undefined)
-    report('error', 0, 0, error instanceof Error ? error.message : String(error))
+    // 取消由调用方统一上报 canceled；这里只上报真正的失败，避免重复终态。
+    if (!signal?.aborted) report('error', 0, 0, error instanceof Error ? error.message : String(error))
     throw error
   }
 }

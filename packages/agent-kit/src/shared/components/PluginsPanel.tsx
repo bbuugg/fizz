@@ -118,6 +118,7 @@ import { ttsPreviewPluginOptions } from '@fizz/agent-kit/shared/lib/tts-preview'
 import type { SpeechProviderInfo, TtsProviderInfo } from '@fizz/contracts'
 import { PluginClearDataDialog } from '@fizz/agent-kit/features/plugins/PluginClearDataDialog'
 import { PluginDiagnosticsPanel } from '@fizz/agent-kit/features/plugins/PluginDiagnosticsPanel'
+import { PluginDataTransferSection } from '@fizz/agent-kit/features/plugins/PluginDataTransferSection'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { fileToBase64, type PluginRuntimeStatus, type PluginsResponse } from '@fizz/agent-client/api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
@@ -2684,6 +2685,9 @@ export function PluginsPanel({
                 <span className="break-words">
                   {pluginNameOf(configPlugin.manifest.i18n, configPlugin.name)}
                 </span>
+                <span className="shrink-0 font-mono text-xs font-normal text-muted-foreground">
+                  v{configPlugin.manifest.version}
+                </span>
                 {configFromConfig && (
                   <Badge variant="outline" className="h-5 shrink-0 px-1.5 text-[0.625rem] text-muted-foreground">
                     {tr('plugins.yml 停用')}
@@ -2762,6 +2766,17 @@ export function PluginsPanel({
             ))}
           </SettingsGroup>
         )}
+
+        {api && configPlugin.manifest.dataTransfer?.length ? (
+          <PluginDataTransferSection
+            key={`transfer:${configPlugin.id}`}
+            api={api}
+            pluginId={configPlugin.id}
+            pluginEnabled={configPlugin.enabled}
+            declarations={configPlugin.manifest.dataTransfer}
+            i18n={configPlugin.manifest.i18n}
+          />
+        ) : null}
 
         <SettingsGroup title={tr('存储与卸载')}>
           <SettingsRow
@@ -3286,6 +3301,9 @@ export function PluginsPanel({
                   <div className="flex min-w-0 items-center gap-1.5">
                     <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
                       {pluginName}
+                    </span>
+                    <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
+                      v{plugin.manifest.version}
                     </span>
                     {fromConfig && (
                       <Badge

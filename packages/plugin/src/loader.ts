@@ -15,7 +15,7 @@
  * 加载：用 jiti **直接跑 TS/JS 源码**（`moduleCache:false`，缓存由本模块自己管），
  * 入口归一化成 Core 的 `Plugin`（默认导出：函数 / 类 / `{ apply }` 对象）。
  */
-import { parsePluginPalette } from '@fizz/contracts'
+import { parsePluginDataTransferDeclarations, parsePluginPalette } from '@fizz/contracts'
 import { promises as fs, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -73,7 +73,8 @@ const MANIFEST_FIELDS = new Set([
   'activationEvents',
   'idleTimeoutMs',
   'supportsRemote',
-  'containerPrompt'
+  'containerPrompt',
+  'dataTransfer'
 ])
 const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const ICON_MIME_BY_EXT: Record<string, string> = {
@@ -748,6 +749,11 @@ export async function readPluginManifest(dir: string): Promise<{
     if (!Array.isArray(record.settings) || record.settings.length > 128) throw new Error('settings 必须是最多 128 项的数组')
     settings = validateSettingItems(record.settings)
   }
+  let dataTransfer: PluginManifest['dataTransfer']
+  if (record.dataTransfer !== undefined) {
+    const parsed = parsePluginDataTransferDeclarations(record.dataTransfer)
+    if (parsed.length) dataTransfer = parsed
+  }
 
   for (const command of clientParsed?.client.commands ?? []) {
     if (command.enabledSetting && !settings?.some(item => item.id === command.enabledSetting && item.type === 'boolean')) {
@@ -771,6 +777,7 @@ export async function readPluginManifest(dir: string): Promise<{
       ...(engines ? { engines } : {}),
       runtime,
       ...(settings ? { settings } : {}),
+      ...(dataTransfer ? { dataTransfer } : {}),
       ...activationPolicy(record, runtime),
       ...(record.supportsRemote === true ? { supportsRemote: true } : {}),
       ...(record.containerPrompt === true || Array.isArray(record.containerPrompt) ? { containerPrompt: record.containerPrompt as true | string[] } : {})

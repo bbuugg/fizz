@@ -1,6 +1,6 @@
 import type { PluginActivation, PluginManifest, PluginRequirement, PluginRuntimeMode } from './types'
 
-export const processServices = ['tools', 'prompt', 'models', 'rpc', 'speech', 'tts', 'storage', 'stream', 'workspace', 'locale', 'i18n', 'hooks', 'ws', 'sessions', 'trace'] as const satisfies readonly PluginRequirement[]
+export const processServices = ['tools', 'prompt', 'models', 'rpc', 'speech', 'tts', 'storage', 'stream', 'workspace', 'locale', 'i18n', 'hooks', 'ws', 'sessions', 'trace', 'dataTransfer'] as const satisfies readonly PluginRequirement[]
 const hostOnly = ['tasks', 'turns', 'syncHooks', 'toolDecorators'] as const satisfies readonly PluginRequirement[]
 const events: PluginActivation[] = ['onAgentTurn', 'onConversation', 'onModelDiscovery', 'onSpeech', 'onTts', 'onStartup', 'onRpc', 'onWs']
 

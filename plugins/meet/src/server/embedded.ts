@@ -29,6 +29,7 @@ export interface EmbeddedSignalingOptions {
   maxRooms?: number
   /** 是否允许无 room 参数连接通过 list-rooms 查询房间列表（默认 true） */
   roomListEnabled?: boolean
+  logger?: { warn: (...args: unknown[]) => void }
 }
 
 export interface EmbeddedSignalingHandle {
@@ -245,7 +246,7 @@ export async function startEmbeddedSignalingServer(
     throw err
   }
   httpServer.on('error', (err) => {
-    console.warn('[meet] 内置信令服务运行错误：', err)
+    (options.logger ?? console).warn('[meet] 内置信令服务运行错误：', err)
   })
 
   const address = httpServer.address()

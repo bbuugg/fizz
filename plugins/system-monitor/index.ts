@@ -10,9 +10,9 @@ export default {
   apply(ctx: Context, config: Record<string, unknown> = {}) {
     ctx.inject(['rpc'], c => {
       const refreshIntervalMs = refreshInterval(config.refreshIntervalMs)
-      const monitor = createMonitor()
+      const monitor = createMonitor(c.logger)
       c.rpc.handle('metrics', async detail => ({ ...await monitor.metrics(detail === true), refreshIntervalMs }))
-      c.rpc.handle('tasks', () => listSystemTasks())
+      c.rpc.handle('tasks', () => listSystemTasks(c.logger))
       c.rpc.handle('kill', payload => {
         const input = payload as Partial<SystemTaskKillInput> | null
         if (!input || typeof input.pid !== 'number' || !Number.isSafeInteger(input.pid)) throw new Error('无效的 PID')

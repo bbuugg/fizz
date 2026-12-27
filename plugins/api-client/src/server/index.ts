@@ -8,6 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { executeHttp } from './http'
+import { registerApiTransfer } from './transfer'
 import type {
   ApiData,
   ApiFormField,
@@ -253,7 +254,7 @@ async function connectTarget(
 
 export default {
   name: '接口调试',
-  inject: ['rpc', 'ws', 'storage', 'stream'],
+  inject: ['rpc', 'ws', 'storage', 'stream', 'dataTransfer'],
   apply(ctx: any) {
     let data: ApiData | null = null
     let writeChain: Promise<void> = Promise.resolve()
@@ -280,6 +281,8 @@ export default {
         // 事件通道不可用不影响数据操作
       }
     }
+
+    registerApiTransfer(ctx, { load, persist, emitChanged, historyLimit: HISTORY_LIMIT })
 
     // ---------- 数据 RPC ----------
 

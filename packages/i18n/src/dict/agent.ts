@@ -959,4 +959,45 @@ export const AGENT: Record<string, string> = {
   '插件库中没有可安装的插件': 'No plugins available in the library',
   '插件监听服务': 'Plugin listening services',
   '复制连接地址': 'Copy connection address',
+  '数据导入导出': 'Data import & export',
+  '仅包含插件声明的数据，不自动导出设置值与密钥；插件停用时请先启用。':
+    'Includes only the data declared by the plugin. Settings and secrets are not exported automatically. Enable the plugin first if it is disabled.',
+  '导出数据…': 'Export data…',
+  '选择可导出的数据集，下载为本插件的 JSON 数据文件。':
+    'Select datasets to export and download them as this plugin’s JSON data file.',
+  '导入数据…': 'Import data…',
+  '选择本插件导出的数据文件，预览后导入所选数据集。':
+    'Choose a data file exported by this plugin, preview it, and import the selected datasets.',
+  '导出插件数据': 'Export plugin data',
+  '导入插件数据': 'Import plugin data',
+  '勾选要导出的数据集，下载为本插件的 JSON 数据文件。':
+    'Select datasets to export and download them as this plugin’s JSON data file.',
+  '选择之前导出的插件数据文件，预览后勾选要导入的数据集。':
+    'Choose a previously exported plugin data file, then select the datasets to import.',
+  '选择要导出的数据集': 'Select datasets to export',
+  '这个插件没有可导出的数据集': 'This plugin has no datasets available for export',
+  '选择一个 .json 数据文件。只接受当前插件导出的数据包。':
+    'Choose a .json data file. Only packages exported by this plugin are accepted.',
+  '选择数据包…': 'Choose data file…',
+  '数据包：{name}': 'Data file: {name}',
+  '选择要导入的数据集': 'Select datasets to import',
+  '{count} 条': '{count} items',
+  '当前插件不支持导入此数据集': 'This plugin does not support importing this dataset',
+  '当前插件未声明此数据集': 'This plugin does not declare this dataset',
+  '重新选择数据包…': 'Choose another data file…',
+  '正在导出…': 'Exporting…',
+  '正在处理…': 'Processing…',
+  '正在读取…': 'Reading…',
+  '导出所选数据': 'Export selected data',
+  '导入所选数据': 'Import selected data',
+  '已导出数据：{items}': 'Exported: {items}',
+  '导出失败：{message}': 'Export failed: {message}',
+  '读取数据包失败：{message}': 'Failed to read data file: {message}',
+  '部分数据集导入失败：{summary}': 'Some datasets failed to import: {summary}',
+  '导入完成：{summary}': 'Import completed: {summary}',
+  '导入失败：{message}': 'Import failed: {message}',
+  '新增': 'Added',
+  '覆盖': 'Updated',
+  '跳过': 'Skipped',
+  '已完成': 'Done'
 }

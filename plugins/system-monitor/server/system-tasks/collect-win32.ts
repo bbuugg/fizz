@@ -143,8 +143,10 @@ export function parseTasklistCsv(stdout: string): RawProcess[] {
   return out
 }
 
+type WarnLog = { warn: (...args: unknown[]) => void }
+
 /** 一次 PowerShell + CIM 采集；PowerShell 起不来就返回 null（交给降级通路） */
-async function collectViaCim(): Promise<RawSnapshot | null> {
+async function collectViaCim(logger?: WarnLog): Promise<RawSnapshot | null> {
   const result = await runCapture('powershell', PS_ARGS, 15_000)
   const procs = parseCimProcesses(result.stdout)
   if (procs.length > 0) {
@@ -152,14 +154,14 @@ async function collectViaCim(): Promise<RawSnapshot | null> {
   }
   // 有输出但解析不出东西 = 查询确实跑挂了；没有输出 = PowerShell 根本起不来。两种都降级
   if (result.stderr.trim()) {
-    console.warn('[system-tasks] PowerShell 采集失败，降级到 tasklist：', result.stderr.slice(0, 400))
+    (logger ?? console).warn('[system-tasks] PowerShell 采集失败，降级到 tasklist：', result.stderr.slice(0, 400))
   }
   return null
 }
 
 /** 采一帧 Windows 的进程表（网卡速率在 Windows 上读不到，恒为 null） */
-export async function collectWindows(): Promise<RawSnapshot> {
-  const viaCim = await collectViaCim()
+export async function collectWindows(logger?: WarnLog): Promise<RawSnapshot> {
+  const viaCim = await collectViaCim(logger)
   if (viaCim) return viaCim
 
   const result = await runCapture('tasklist', ['/FO', 'CSV', '/NH'])

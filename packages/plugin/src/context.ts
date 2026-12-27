@@ -39,6 +39,7 @@ import type { SessionsService } from './services/sessions'
 import type { TraceService } from './services/trace'
 import type { PluginTasksService } from './services/tasks'
 import type { PluginTurnsService } from './services/turns'
+import type { PluginDataTransferService } from './services/data-transfer'
 import { HooksService } from './hooks'
 import type { Dispose, Listener, Plugin, PluginFunction, PluginObject } from './types'
 
@@ -280,6 +281,16 @@ export class Context {
   get storage(): PluginStorageService {
     const s = this.get<PluginStorageService>('storage')
     if (!s) throw new Error('storage 服务未提供：这个 context 没有插件存储目录（请用 inject: ["storage"] 声明依赖）')
+    return s
+  }
+
+  /**
+   * 插件数据导入 / 导出（`ctx.dataTransfer`）：按 plugin.json 的 `dataTransfer` 声明
+   * 注册 `export` / `import` 处理器。只挂在长驻 runtime 上。
+   */
+  get dataTransfer(): PluginDataTransferService {
+    const s = this.get<PluginDataTransferService>('dataTransfer')
+    if (!s) throw new Error('dataTransfer 服务未提供：这个 context 没有插件数据导入导出能力')
     return s
   }
 

@@ -9,6 +9,8 @@
  *
  * 纯模块、零重依赖（不 import `@fizz/i18n`）：测试与轻量入口可直接引用。
  */
+import type { PluginDataTransferDeclaration } from '@fizz/contracts'
+
 export type PluginClientLanguage = 'zh' | 'en'
 
 /** 插件自己的词典：按语言分桶，key 只要求插件内部唯一 */
@@ -100,6 +102,29 @@ export function localizePluginSettings<T extends LocalizablePluginSetting>(
       ...(section !== undefined ? { section } : {}),
       ...(actionLabel !== undefined ? { actionLabel } : {}),
       ...(options !== undefined ? { options } : {})
+    }
+  })
+}
+
+
+/**
+ * 本地化插件声明的数据集标题 / 说明：按 `dataTransfer.<id>.title` / `.description`
+ * 取译文，缺省回落清单原字段（空说明回落空串）。
+ */
+export function localizePluginDataTransfer(
+  declarations: readonly PluginDataTransferDeclaration[],
+  i18n: PluginMessages | undefined,
+  language: PluginClientLanguage
+): PluginDataTransferDeclaration[] {
+  if (!i18n) return [...declarations]
+  return declarations.map((item) => {
+    const prefix = `dataTransfer.${item.id}`
+    const title = localizePluginText(i18n, language, `${prefix}.title`, item.title)
+    const description = localizePluginText(i18n, language, `${prefix}.description`, item.description ?? '')
+    return {
+      ...item,
+      title,
+      ...(description ? { description } : {})
     }
   })
 }

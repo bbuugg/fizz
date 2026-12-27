@@ -120,7 +120,6 @@ function allSettingsGroups(app: AgentApp): SettingsGroup[] {
       title: t('基础'),
       items: [
         { id: 'general', label: t('通用'), icon: SlidersHorizontal },
-        { id: 'default-file-openers', label: t('默认打开方式'), icon: Puzzle },
         // 外观（配色主题 / 明暗 / 强调色）是**内置**分组，不再由各宿主自己拼：
         // 手机版原来把它塞在 extraGroups 里、web / desktop 藏在左下角菜单，同一个功能两套入口。
         { id: 'appearance', label: t('外观'), icon: Palette },

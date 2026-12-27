@@ -2,6 +2,7 @@
  * 插件框架的公共类型（纯类型，无运行时）。
  */
 import type { Context } from './context'
+import type { PluginDataTransferDeclaration } from '@fizz/contracts'
 import type { UiSettingItem } from './services/ui'
 export type { PaletteAction, PaletteItem, PaletteQuery, PaletteResult, PaletteResultItem, PluginPaletteDeclaration } from '@fizz/contracts'
 
@@ -208,6 +209,7 @@ export interface PluginClientManifest {
  *
  * key 是固定点路径：`name`、`description`、`surface.<id>.title`、`activity.title`、
  * `settings.<id>.title`、`settings.<id>.description`、`settings.<id>.section`、
+ * `dataTransfer.<id>.title`、`dataTransfer.<id>.description`、
  * `settings.<id>.actionLabel`、`settings.<id>.options.<value>`、`palette.<id>.title` / `.description`、
  * `palette.<id>.item.<用 / 连接的完整路径>.title` / `.description`；`zh` 可省（缺省用清单原字段）。
  * 运行时插件界面文案不放这里，放插件源码 `locales/*.ts`（经 `ctx.i18n.t` 使用）。
@@ -215,7 +217,7 @@ export interface PluginClientManifest {
 export type PluginManifestI18n = Partial<Record<'zh' | 'en', Record<string, string>>>
 
 export type PluginActivation = 'onAgentTurn' | 'onConversation' | 'onModelDiscovery' | 'onSpeech' | 'onTts' | 'onStartup' | 'onRpc' | 'onWs'
-export type PluginRequirement = 'tools' | 'prompt' | 'models' | 'rpc' | 'speech' | 'tts' | 'storage' | 'stream' | 'workspace' | 'locale' | 'i18n' | 'hooks' | 'ws' | 'sessions' | 'trace' | 'tasks' | 'turns' | 'syncHooks' | 'toolDecorators'
+export type PluginRequirement = 'tools' | 'prompt' | 'models' | 'rpc' | 'speech' | 'tts' | 'storage' | 'stream' | 'workspace' | 'locale' | 'i18n' | 'hooks' | 'ws' | 'sessions' | 'trace' | 'tasks' | 'turns' | 'dataTransfer' | 'syncHooks' | 'toolDecorators'
 
 export interface PluginManifest {
   /** 未声明时沿用旧版全量发现。显式 RPC/WS 入口始终可以按需激活。 */
@@ -275,6 +277,12 @@ export interface PluginManifest {
   runtime?: PluginRuntimeMode
   /** 静态设置声明。提供（包括 []）后，列表和配置校验不执行插件 apply。 */
   settings?: UiSettingItem[]
+  /**
+   * 可导入 / 导出的插件数据集声明（插件设置页的「数据导入导出」分组据此列出）。
+   * 插件在 apply 里用 `ctx.dataTransfer.provide(id, { export, import })` 注册对应处理器；
+   * 标题 / 说明可用 i18n 的 `dataTransfer.<id>.title` / `.description` 覆盖。
+   */
+  dataTransfer?: PluginDataTransferDeclaration[]
   /**
    * 是否需要在后台服务启动时即挂载长驻运行时（缺省 false，首次 RPC / 对话轮再按需挂载）。
    * 适用于被动订阅追踪或会话事件、不希望漏掉首条事件的插件。停用或改配置后由宿主按同一声明重挂。

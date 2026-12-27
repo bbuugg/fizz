@@ -11,6 +11,10 @@ function setup(initial: string | null = null) {
   const emitted: unknown[] = []
   const writes: string[] = []
   const warn = vi.fn()
+  const transfer: Record<string, {
+    export?: () => Promise<unknown>
+    import?: (data: unknown) => Promise<unknown>
+  }> = {}
   const services = {
     storage: {
       readText: async () => saved,
@@ -29,7 +33,10 @@ function setup(initial: string | null = null) {
         handler = fn
       }
     },
-    logger: { warn }
+    logger: { warn },
+    dataTransfer: {
+      provide: (id: string, handler: typeof transfer[string]) => { transfer[id] = handler }
+    }
   }
   // inject 回调里拿到的就是带完整服务的 ctx（与运行时一致）
   const ctx = {
@@ -43,6 +50,7 @@ function setup(initial: string | null = null) {
     emitted,
     writes,
     warn,
+    transfer,
     get saved() {
       return saved
     }
@@ -90,6 +98,43 @@ describe('todo server', () => {
     expect(() => app.call(null)).toThrow('Invalid todo action')
     expect(() => app.call({ type: 'dropTable' })).toThrow('Invalid todo action')
     expect(app.writes).toEqual([])
+  })
+
+  it('exports and imports todos by id, skipping invalid / duplicate / unchanged entries', async () => {
+    const app = setup(JSON.stringify({
+      revision: 2,
+      items: [
+        { id: 'a', text: 'Old', done: false, createdAt: 1 },
+        { id: 'b', text: 'Done', done: true, createdAt: 2, doneAt: 3 }
+      ]
+    }))
+    const exported = await app.transfer.todos!.export!() as {
+      itemCount: number
+      data: { items: Array<{ id: string }> }
+    }
+    expect(exported.itemCount).toBe(2)
+    expect(exported.data.items.map(item => item.id)).toEqual(['a', 'b'])
+    const result = await app.transfer.todos!.import!({
+      items: [
+        { id: 'a', text: 'Updated', done: true, createdAt: 1, doneAt: 10 },
+        { id: 'c', text: 'New', done: false, createdAt: 5 },
+        { id: 'c', text: 'Duplicate', done: false },
+        { id: 'b', text: 'Done', done: true, createdAt: 2, doneAt: 3 },
+        { id: 'bad', text: '   ' },
+        { id: 'long', text: 'x'.repeat(501) }
+      ]
+    })
+    expect(result).toMatchObject({ added: 1, updated: 1, skipped: 4 })
+    const saved = JSON.parse(app.saved!) as {
+      revision: number
+      items: Array<{ id: string; text: string; done: boolean; doneAt?: number }>
+    }
+    expect(saved.revision).toBe(3)
+    expect(saved.items.find(item => item.id === 'a')).toMatchObject({ text: 'Updated', done: true, doneAt: 10 })
+    expect(saved.items.find(item => item.id === 'c')).toMatchObject({ text: 'New', done: false })
+    expect(saved.items).toHaveLength(3)
+    expect(app.emitted).toHaveLength(1)
+    await expect(app.transfer.todos!.import!({})).rejects.toThrow('数据格式无效')
   })
 
   it('recovers from corrupt storage and sanitizes saved data', async () => {

@@ -18,6 +18,7 @@ import {
   I18nService,
   LocaleService,
   ModelsService,
+  PluginDataTransferService,
   PluginStorageService,
   PluginStreamService,
   PluginWsService,
@@ -60,6 +61,7 @@ export interface PluginRuntime {
   prompt: PromptService
   hooks: HooksService
   models: ModelsService
+  dataTransfer: PluginDataTransferService
   rpc: RpcService
   ws: PluginWsService
   speech: SpeechService
@@ -203,6 +205,8 @@ async function mountRuntime(
   const ws = new PluginWsService(ctx)
   ctx.set('ws', ws)
   ctx.set('storage', new PluginStorageService(ctx, pluginDataDir(descriptor.id)))
+  const dataTransfer = new PluginDataTransferService(ctx, descriptor.manifest.dataTransfer ?? [])
+  ctx.set('dataTransfer', dataTransfer)
   ctx.set(
     'stream',
     new PluginStreamService(ctx, (event, data) => {
@@ -258,7 +262,8 @@ async function mountRuntime(
     speech,
     tts,
     tasks,
-    turns
+    turns,
+    dataTransfer
   }
 }
 

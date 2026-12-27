@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createPluginTranslator,
+  localizePluginDataTransfer,
   localizePluginSettings,
   localizePluginText
 } from './plugin-i18n'
@@ -80,5 +81,27 @@ describe('localizePluginSettings', () => {
     })
     expect(localized[1]).toEqual({ id: 'plain', title: '纯标题' })
     expect(localizePluginSettings(settings, undefined, 'en')).toBe(settings)
+  })
+})
+
+
+describe('localizePluginDataTransfer', () => {
+  it('按 dataTransfer.<id>.* 本地化标题与说明，缺翻译回落声明原文', () => {
+    const declarations = [
+      { id: 'items', title: '条目', description: '原说明', direction: 'both' as const },
+      { id: 'logs', title: '日志', direction: 'export' as const }
+    ]
+    const i18n = {
+      en: {
+        'dataTransfer.items.title': 'Items',
+        'dataTransfer.items.description': 'Translated description',
+        'dataTransfer.logs.title': 'Logs'
+      }
+    }
+    expect(localizePluginDataTransfer(declarations, i18n, 'en')).toEqual([
+      { id: 'items', title: 'Items', description: 'Translated description', direction: 'both' },
+      { id: 'logs', title: 'Logs', direction: 'export' }
+    ])
+    expect(localizePluginDataTransfer(declarations, undefined, 'en')).toEqual(declarations)
   })
 })

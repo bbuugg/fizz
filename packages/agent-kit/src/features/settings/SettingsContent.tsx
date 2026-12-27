@@ -13,7 +13,6 @@ import { AiPreferencesTab } from '@fizz/agent-kit/features/settings/AiPreference
 import { AppearanceTab } from '@fizz/agent-kit/features/settings/AppearanceTab'
 import { ContainerTab } from '@fizz/agent-kit/features/settings/ContainerTab'
 import { DataTab } from '@fizz/agent-kit/features/settings/DataTab'
-import { DefaultFileOpenersTab } from '@fizz/agent-kit/features/settings/DefaultFileOpenersTab'
 import { GeneralTab } from '@fizz/agent-kit/features/settings/GeneralTab'
 import { HistoryTab } from '@fizz/agent-kit/features/settings/HistoryTab'
 import { McpTab } from '@fizz/agent-kit/features/settings/McpTab'
@@ -51,7 +50,6 @@ export function SettingsContent({
 
   return (
     <>
-      {tab === 'default-file-openers' && <DefaultFileOpenersTab />}
       {tab === 'general' && <GeneralTab app={app} />}
       {tab === 'notifications' && <NotificationsTab />}
       {tab === 'history' && <HistoryTab app={app} />}

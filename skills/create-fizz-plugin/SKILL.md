@@ -84,7 +84,7 @@ export default function myPlugin(ctx) {
 
 **多轮长任务（仅 `runtime: "host"`）**：`ctx.inject(['tasks', 'rpc'], c => { ... })` 内调用 `c.tasks.define({ kind, limits, parse, prepare, decide })`，同插件的 `kind` 唯一。`parse` 校验 JSON 数据；`prepare(task, checkpoint, log)` 返回 `{ text, plugin? }`，本轮工具可 `await checkpoint(current => next)`；`decide(beforeData, task)` 返回 `{ status: 'continue' | 'paused' | 'waiting' | 'completed', reason?, data? }`。使用返回对象的 `start`、`get(conversationId)`、`control` 接 RPC；启动和恢复需用户明确授权。宿主按 `maxRounds`、`maxDurationMs`、`maxTokens` 控制续轮，保留 `tasks.json` 作为插件内各任务共享的检查点文件，重启只恢复为暂停。前端用 `composer` 槽位，订阅插件 `task` 事件按 `conversationId` 重读。示例见 `plugins/goal/src/server/index.ts`。普通一次性后台作业仍用 `ctx.tasks.start`。
 
-另外：`ctx.on` / `ctx.emit`（Context 自带事件方法）、`ctx.logger`（`info` / `warn` / `error` / `extend`）、`ctx.get(name)`（读任意已提供的服务）。长驻插件运行时（`plugin-runtime`）还提供 `ctx.storage` / `ctx.rpc` / `ctx.stream` / `ctx.ws` / `ctx.tts` / `ctx.speech` 以及两个通用只读服务：`ctx.sessions`（工作区 / 会话摘要 / 单会话详情 / `listMessageFacts` 逐条消息用量事实，全返回 Promise，不做任何聚合）与 `ctx.trace`（`subscribe(listener, mode?)` 订阅诊断追踪批次、`sanitize(value, mode)` 脱敏清洗；插件卸载或子进程退出时自动退订）。被动采集类插件可在 `plugin.json` 声明 `"eager": true`，让宿主启动时提前挂载（不要写死等用户打开页面才采集）。详见 `docs/plugin-isolation.md`。
+另外：`ctx.on` / `ctx.emit`（Context 自带事件方法）、`ctx.logger`（`info` / `warn` / `error` / `extend`）、`ctx.get(name)`（读任意已提供的服务）。长驻插件运行时（`plugin-runtime`）还提供 `ctx.storage` / `ctx.rpc` / `ctx.stream` / `ctx.ws` / `ctx.tts` / `ctx.speech` 以及两个通用只读服务：`ctx.sessions`（工作区 / 会话摘要 / 单会话详情 / `listMessageFacts` 逐条消息用量事实，全返回 Promise，不做任何聚合）与 `ctx.trace`（`subscribe(listener, mode?)` 订阅诊断追踪批次、`sanitize(value, mode)` 脱敏清洗；插件卸载或子进程退出时自动退订）。被动采集类插件可在 `plugin.json` 声明 `"eager": true`，让宿主启动时提前挂载（不要写死等用户打开页面才采集）。详见 `docs/plugin-isolation.md`。 **日志一律走 `ctx.logger.info/warn/error`**（会进入该插件详情页的「日志与错误诊断 → 运行日志」以及应用日志的 `plugin` 分组）；不要直接写 `console.*`（打包后的桌面端没有控制台，process 插件 stdout 被忽略），`ctx.logger.debug` 只留在 console、不进界面日志。外部子进程的 stdout/stderr 需要自己转发给 `ctx.logger`，不要另起一套日志栏。
 
 ### 3.1 注册工具（`ctx.tools`）
 
@@ -225,6 +225,38 @@ export default {
 | **默认值** | `default` 只是**界面上的初值**，不会自动进 `config` —— 插件要自己处理「没配过」的情况 |
 | **图标** | 写在 `plugin.json` 的 `icon`：可以是插件目录内的图片文件相对路径（如 `"icon": "icon.svg"`），也可以是 `data:image/*` 的 data URI。静态声明，不需要在 `apply()` 里调用任何 API，停用后图标也不会丢。**优先给矢量 SVG**（几百字节、任何尺寸都清晰、可 diff）；给位图就按 96×96 以上准备。非正方形（横版 logo）也能用，前端 `object-contain` 不拉伸 |
 
+
+### 3.3.1 声明可导入导出的数据（`dataTransfer`）
+
+插件可以在**自己的设置详情页**里提供数据导入 / 导出（宿主统一渲染组与弹窗）：
+
+1. `plugin.json` 声明数据集（`title` / `description` 可用 i18n 键 `dataTransfer.<id>.title` / `.description` 覆盖）：
+
+```json
+{
+  "dataTransfer": [
+    { "id": "collections", "title": "请求集合", "description": "不含环境变量与密钥", "direction": "both" },
+    { "id": "history", "title": "请求历史", "direction": "export" }
+  ]
+}
+```
+
+`id` 匹配 `[A-Za-z0-9][A-Za-z0-9._-]*`（最长 64，插件内唯一）；`direction` 缺省 `both`，可选 `export` / `import`。
+
+2. 在 `apply(ctx)` 里按 id 注册处理器（长驻 runtime，`host` / `process` 两种运行方式都由宿主代调）：
+
+```ts
+ctx.dataTransfer.provide('collections', {
+  export: async () => ({ data: { items: [] }, itemCount: 0, summary: '' }),
+  import: async (data, context) => ({ added: 1, updated: 0, skipped: 0, message: '' })
+})
+```
+
+- 只能注册声明过的 id，方向必须与声明一致；声明了却没注册时设置页会明确报错「没有注册导出/导入处理」。
+- `export` 返回 `{ data, itemCount?, summary? }`，`data` 必须可 JSON 序列化；`import` 收到 `(data, { pluginId, datasetId, packageVersion, pluginVersion?, exportedAt })`，返回 `{ added?, updated?, skipped?, message? }`（可省略）。
+- 宿主负责打包单文件 JSON 信封（`kind: "plugin-data"`，只属于当前插件）、预览、逐数据集结果与错误隔离；单包上限 8 MiB、单次处理器超时 30s。
+- **不要导出凭据 / 密钥 / 本机绝对路径**：是否包含设置值由插件自己决定，宿主不自动打包 `ctx.storage`、设置值或密钥。
+- 插件停用或安全模式下不能导入导出；导入时 `pluginId` 不一致或数据包结构不合法会直接拒绝。
 
 对话附件由内置上传接口以 JSON + base64 接收，发往模型时内联字节；插件不提供附件上传源。
 需要分享工作区产出物时，可以参考 `plugins/oss/index.ts`，用 `ctx.tools.register` 注册独立的

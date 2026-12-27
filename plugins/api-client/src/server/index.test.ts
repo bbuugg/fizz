@@ -10,7 +10,8 @@ describe('请求元数据编辑', () => {
     plugin.apply({
       storage: { readJson: vi.fn().mockResolvedValue({}), writeJson },
       rpc: { handle: (key: string, handler: typeof handlers[string]) => { handlers[key] = handler } },
-      ws: { handle: vi.fn() }, stream: { emit }
+      ws: { handle: vi.fn() }, stream: { emit },
+      dataTransfer: { provide: vi.fn() }
     })
     const [group] = await handlers['group.save']({ name: 'A' })
     const content = { method: 'POST', url: 'http://api.ac.localhost', headers: [{ key: 'X-Test', value: '1' }], body: 'original' }

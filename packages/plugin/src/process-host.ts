@@ -152,7 +152,8 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
         }
         const snapshot = await wire.call(1, [{ id: descriptor.id, file: descriptor.file, config,
           services: available, language: ctx.has('locale') ? ctx.locale.language : undefined,
-          storageDir: ctx.has('storage') ? ctx.storage.dir : undefined, hostBridge }], START_TIMEOUT_MS)
+          storageDir: ctx.has('storage') ? ctx.storage.dir : undefined,
+          dataTransfer: descriptor.manifest?.dataTransfer ?? [], hostBridge }], START_TIMEOUT_MS)
         if (stopped || ctx.disposed) throw new Error('插件挂载已取消')
         // 启动期间由 START_TIMEOUT_MS 监督，挂载成功后再计运行期心跳。
         lastHeartbeat = Date.now()
@@ -211,6 +212,12 @@ function installSnapshot(ctx: Context, snapshot: any, fail: (error: Error) => vo
     }
   })
   if (snapshot.tts) for (const reg of snapshot.tts) ctx.tts.register(reg)
+  for (const entry of snapshot.dataTransfer ?? []) {
+    ctx.dataTransfer.provide(entry.id, {
+      ...(typeof entry.export === 'function' ? { export: () => entry.export() } : {}),
+      ...(typeof entry.import === 'function' ? { import: (data: unknown, context: unknown) => entry.import(data, context) } : {})
+    })
+  }
   for (const rpc of snapshot.rpc) ctx.rpc.handle(rpc.method, async (payload, call) => {
     call.signal?.throwIfAborted()
     // ProcessWire 转发 AbortSignal。仅在处理器未能协作退出时升级为进程故障。
