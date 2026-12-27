@@ -71,7 +71,7 @@ describe('speech-local plugin contract', () => {
   })
 
   it('pins every model by immutable revision, exact size, digest, and license', () => {
-    expect(MODELS).toHaveLength(2)
+    expect(MODELS).toHaveLength(5)
     for (const model of MODELS) {
       expect(model.url).toMatch(/resolve\/[a-f0-9]{40}\//)
       expect(model.sha256).toMatch(/^[a-f0-9]{64}$/)

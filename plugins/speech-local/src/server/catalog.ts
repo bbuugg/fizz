@@ -25,6 +25,45 @@ export const MODELS = [
     recommended: false,
     languages: ['af', 'am', 'ar', 'as', 'az', 'ba', 'be', 'bg', 'bn', 'bo', 'br', 'bs', 'ca', 'cs', 'cy', 'da', 'de', 'el', 'en', 'es', 'et', 'eu', 'fa', 'fi', 'fo', 'fr', 'gl', 'gu', 'haw', 'ha', 'he', 'hi', 'hr', 'ht', 'hu', 'hy', 'id', 'is', 'it', 'ja', 'jw', 'ka', 'kk', 'km', 'kn', 'ko', 'la', 'lb', 'ln', 'lo', 'lt', 'lv', 'mg', 'mi', 'mk', 'ml', 'mn', 'mr', 'ms', 'mt', 'my', 'ne', 'nl', 'nn', 'no', 'oc', 'pa', 'pl', 'ps', 'pt', 'ro', 'ru', 'sa', 'sd', 'si', 'sk', 'sl', 'sn', 'so', 'sq', 'sr', 'su', 'sv', 'sw', 'ta', 'te', 'tg', 'th', 'tk', 'tl', 'tr', 'tt', 'uk', 'ur', 'uz', 'vi', 'yi', 'yo', 'zh'],
     streaming: false
+  },
+  {
+    id: 'qwen3-asr-0.6b-q8',
+    name: 'Qwen3-ASR 0.6B · Q8',
+    description: '中文与方言准确率高，自动识别 30 种语言；无实时中间结果',
+    filename: 'Qwen3-ASR-0.6B-Q8_0.gguf',
+    url: 'https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/7e7c69a577fa2725dfedbe34b5e999336e30a19b/Qwen3-ASR-0.6B-Q8_0.gguf',
+    bytes: 850423456,
+    sha256: 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8',
+    license: 'apache-2.0',
+    recommended: false,
+    languages: ['zh', 'en', 'yue', 'ar', 'de', 'fr', 'es', 'pt', 'id', 'it', 'ko', 'ru', 'th', 'vi', 'ja', 'tr', 'hi', 'ms', 'nl', 'sv', 'da', 'fi', 'pl', 'cs', 'fil', 'fa', 'el', 'ro', 'hu', 'mk'],
+    streaming: false
+  },
+  {
+    id: 'qwen3-asr-1.7b-q8',
+    name: 'Qwen3-ASR 1.7B · Q8',
+    description: '精度更高，自动识别 30 种语言；体积与资源占用较大，无实时中间结果',
+    filename: 'Qwen3-ASR-1.7B-Q8_0.gguf',
+    url: 'https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f/Qwen3-ASR-1.7B-Q8_0.gguf',
+    bytes: 2185030624,
+    sha256: '9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7',
+    license: 'apache-2.0',
+    recommended: false,
+    languages: ['zh', 'en', 'yue', 'ar', 'de', 'fr', 'es', 'pt', 'id', 'it', 'ko', 'ru', 'th', 'vi', 'ja', 'tr', 'hi', 'ms', 'nl', 'sv', 'da', 'fi', 'pl', 'cs', 'fil', 'fa', 'el', 'ro', 'hu', 'mk'],
+    streaming: false
+  },
+  {
+    id: 'fun-asr-nano-2512-q8',
+    name: 'Fun-ASR-Nano 2512 · Q8',
+    description: '中英日与中文方言、口音识别；无实时中间结果',
+    filename: 'Fun-ASR-Nano-2512-Q8_0.gguf',
+    url: 'https://huggingface.co/handy-computer/Fun-ASR-Nano-2512-gguf/resolve/3f66330195d91d51e9a70703bd21e570bdb19d75/Fun-ASR-Nano-2512-Q8_0.gguf',
+    bytes: 891271072,
+    sha256: 'ae53d84740fafc1ed5ab1703a3dde994926a2be3ea8bf0ec40588dfea44a245f',
+    license: 'other',
+    recommended: false,
+    languages: ['zh', 'en', 'ja'],
+    streaming: false
   }
 ] as const
 
