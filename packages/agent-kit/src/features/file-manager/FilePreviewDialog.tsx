@@ -24,7 +24,7 @@
  */
 import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FileArchive, Loader2, Pencil } from 'lucide-react'
+import { Loader2, Pencil } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -34,7 +34,8 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
-import type { FmArchiveEntry } from '@fizz/contracts/agent-api'
+import type { FmArchiveResult } from '@fizz/contracts/agent-api'
+import { ArchivePreview, type ArchiveExtract } from './ArchivePreview'
 import type { BrowserEntry, BrowserPreviewSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -58,8 +59,12 @@ export function FilePreviewDialog({
   entry,
   source,
   onClose,
-  onEdit
+  onEdit,
+  onExtract,
+  onPickDirectory
 }: {
+  onExtract?: ArchiveExtract
+  onPickDirectory?: () => Promise<string | null>
   selectedOpener?: PluginFileOpenerView
   entry: BrowserEntry | null
   /** 缺省使用本地文件 API；远端传独立数据源，绝不把远端路径交给本地 API。 */
@@ -95,7 +100,7 @@ export function FilePreviewDialog({
 
   const [mediaUrl, setMediaUrl] = useState<string | null>(null)
   const [text, setText] = useState<string | null>(null)
-  const [archive, setArchive] = useState<FmArchiveEntry[] | null>(null)
+  const [archive, setArchive] = useState<Pick<FmArchiveResult, 'entries' | 'truncated'> | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   /** HTML 相对资源也绑定这一份读取生命周期，切文件后旧回调不能借用新 signal。 */
@@ -148,7 +153,7 @@ export function FilePreviewDialog({
         if (kind === 'archive') {
           if (source && !source.archive) return
           const result = await (source ? source.archive!(path) : files().archive(path))
-          if (!cancelled) setArchive(result.entries)
+          if (!cancelled) setArchive(result)
           return
         }
         if (editable) {
@@ -200,23 +205,9 @@ export function FilePreviewDialog({
             </div>
           ) : kind === 'pdf' && mediaUrl && !pluginPreview ? (
             <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} allow="fullscreen *" allowFullScreen className="h-full w-full" />
-          ) : archive ? (
-            <div className="h-full w-full overflow-auto p-2">
-              <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
-                <FileArchive className="size-3.5" />
-                共 {archive.length} 项（名称 / 解压后大小）
-              </div>
-              <ul className="space-y-0.5 font-mono text-xs">
-                {archive.map((item) => (
-                  <li key={item.name} className="flex items-center gap-3 px-1 py-0.5">
-                    <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                    <span className="shrink-0 text-muted-foreground">
-                      {item.isDir ? '-' : formatSize(item.size)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+          ) : archive && entry ? (
+            <ArchivePreview key={entry.path} entry={entry} entries={archive.entries} truncated={archive.truncated}
+              onExtract={onExtract} onPickDirectory={onPickDirectory} />
           ) : hasContent ? (
             <FileContentView
               selectedOpener={pluginPreview}

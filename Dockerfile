@@ -143,6 +143,7 @@ RUN mkdir -p /data /workspace
 #   lrzsz           —— 终端面板里的 **rz / sz**（web 端「终端」标签 = 容器里的 shell，
 #                      在容器里敲 rz 才能把宿主的文件传进来；不装就只会 command not found）。
 #                      终端 UI 认 ZMODEM 协议头是自动的，缺的只是被连那一侧的这两个程序。
+#   xz-utils/bzip2  —— 文件管理器的 XZ 编解码与 BZIP2 解压（ZIP/TAR/GZIP 由 Node 处理）。
 # 合计约 +80MB；DEBIAN_FRONTEND 非交互，免得 apt 在构建时弹 debconf 提问卡住。
 ENV DEBIAN_FRONTEND=noninteractive
 # 默认 deb.debian.org 在境内很慢，整段替换为阿里云镜像（同时覆盖主源与 security 源）
@@ -158,6 +159,8 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debia
         procps \
         gosu \
         lrzsz \
+        xz-utils \
+        bzip2 \
     && rm -rf /var/lib/apt/lists/*
 
 # ⚠️ 这条不能省：工作区是从宿主机 bind mount 进来的，属主通常是宿主机的用户，而容器里是 root。

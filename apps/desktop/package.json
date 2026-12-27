@@ -46,12 +46,15 @@
     "minimatch": "^10.2.6",
     "node-pty": "^1.1.0",
     "otpauth": "^9.6.0",
-    "semver": "^7.8.6",
     "playwright": "^1.56.0",
+    "semver": "^7.8.6",
     "simple-git": "^4.0.2",
     "ssh2": "^1.17.0",
+    "tar-stream": "^3.3.0",
     "turndown": "^7.2.0",
     "ws": "^8.22.0",
+    "yauzl": "^3.4.0",
+    "yazl": "^3.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -33,6 +33,12 @@ describe('本地后台文件动作适配', () => {
     expect(mocks.op).not.toHaveBeenCalled()
     expect(mocks.success).not.toHaveBeenCalled()
   })
+  it('包内选择项与前缀剥离选项原样进入后台任务，不退回前台解压', async () => {
+    const options = { files: ['folder/a.txt', 'folder/sub'], stripPrefix: 'folder' }
+    await expect(source().extract!('/a.tar.gz', '/out', options)).resolves.toBe(true)
+    expect(mocks.start).toHaveBeenCalledExactlyOnceWith({ taskId: 'op-id', operations: [{ op: 'extract', path: '/a.tar.gz', to: '/out', ...options }] })
+    expect(mocks.op).not.toHaveBeenCalled()
+  })
   it('提交失败不弹已加入提示，不伪造已完成', async () => {
     mocks.start.mockRejectedValueOnce(new Error('未连接'))
     await expect(source().enqueueOperation!({ op: 'delete', paths: ['/a'] })).rejects.toThrow('未连接')

@@ -7,6 +7,7 @@ import { basename } from 'node:path'
 import type { FmOperationTaskInput, FmOpInput, FmTaskOperation } from '@fizz/contracts/agent-api'
 import { getBackgroundTask, startBackgroundTask } from '../background-tasks'
 import { runOp } from './ops'
+import { validateExtractOptions } from './archive-paths'
 import { assertEntryName } from './paths'
 
 const labels: Record<FmTaskOperation['op'], string> = {
@@ -30,7 +31,11 @@ export function validateFileOperationTask(value: unknown): FmOperationTaskInput 
     const op = raw as Record<string, unknown>
     let valid = false
     switch (op.op) {
-      case 'copy': case 'move': case 'extract': valid = text(op.path) && text(op.to); break
+      case 'copy': case 'move': valid = text(op.path) && text(op.to); break
+      case 'extract':
+        valid = text(op.path) && text(op.to)
+        validateExtractOptions({ files: op.files as string[] | undefined, stripPrefix: op.stripPrefix as string | undefined })
+        break
       case 'trash': case 'delete': valid = text(op.path); break
       case 'restore': case 'deleteTrash': valid = text(op.id); break
       case 'batchRename': valid = paths(op.paths) && text(op.base); break
@@ -74,7 +79,7 @@ export function startFileOperationTask(input: FmOperationTaskInput) {
     title,
     detail: 'path' in first ? first.path : 'paths' in first ? first.paths[0] : undefined,
     run: async (signal, log, report) => {
-      log(`${title}：取消会等待当前项结束，再停止后续项；已完成的操作不会回滚。`)
+      log(`${title}：取消会等待当前操作清理后结束；已完成的操作不会回滚。`)
       signal.throwIfAborted()
       const operations = expandOperations(input.operations)
       let ok = 0
@@ -86,11 +91,12 @@ export function startFileOperationTask(input: FmOperationTaskInput) {
         const target = 'path' in op ? op.path : 'paths' in op ? op.paths.join('、') : 'id' in op ? op.id : ''
         log(`[${index + 1}/${operations.length}] ${op.op} ${target}${'to' in op ? ` → ${op.to}` : ''}`)
         try {
-          const result = await runOp(op)
+          const result = await runOp(op, { signal, log })
           ok++
           if (result.skipped) log(`跳过 ${result.skipped} 项：太大或超数量上限`, 'warn')
           if (result.message) log(result.message)
         } catch (err) {
+          if (signal.aborted) break
           const message = err instanceof Error ? err.message : String(err)
           failed++
           firstError ||= message

@@ -34,10 +34,12 @@ import {
   FileEditorDialog,
   type FileEditorTarget
 } from '@fizz/agent-kit/features/file-manager/FileEditorDialog'
+import { useDirectoryPicker } from '@fizz/agent-kit/shared/hooks/use-directory-picker'
 import { dirOf, trimSep } from '@fizz/agent-kit/features/file-browser/paths'
 
 export function FileManagerPanel(): React.JSX.Element {
   const { app, terminalShellId } = useAppContext()
+  const directoryPicker = useDirectoryPicker(app)
   /** 最新 api 的 ref（`app` 每次渲染都是新对象，绝不进依赖数组） */
   const apiRef = useRef(app.api)
   apiRef.current = app.api
@@ -83,6 +85,7 @@ export function FileManagerPanel(): React.JSX.Element {
     <>
       <FileBrowser
         browser={browser}
+        onPickDirectory={directoryPicker.pick}
         uploadDisabled={browser.loading}
         onOpenFile={(entry, selectedOpener) => setPreviewEntry({ ...entry, selectedOpener })}
         onEdit={(entry) => setEditorTarget({ kind: 'file', entry })}
@@ -112,7 +115,10 @@ export function FileManagerPanel(): React.JSX.Element {
         }
       />
 
+      {directoryPicker.node}
       <FilePreviewDialog
+        onExtract={browser.extract}
+        onPickDirectory={directoryPicker.pick}
         selectedOpener={previewEntry?.selectedOpener}
         entry={previewEntry}
         onClose={() => setPreviewEntry(null)}

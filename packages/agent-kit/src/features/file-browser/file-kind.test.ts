@@ -28,6 +28,13 @@ describe('canEditText', () => {
     expect(canEdit('Makefile')).toBe(true)
   })
 
+  it('TAR 别名进入归档预览而非文本编辑，防止二进制被写坏', () => {
+    expect(kindOf('backup.txz', false)).toBe('archive')
+    expect(kindOf('backup.tbz', false)).toBe('archive')
+    expect(kindOf('backup.TBZ2', false)).toBe('archive')
+    expect(canEdit('backup.txz')).toBe(false)
+  })
+
   it('图片 / 压缩包 / 可执行文件不可编辑', () => {
     expect(canEdit('a.png')).toBe(false)
     expect(canEdit('a.zip')).toBe(false)

@@ -1,8 +1,8 @@
 /**
- * `GET /api/files/archive?path=` —— 列压缩包里的条目（zip / tar / tar.gz / gz）。
+ * `GET /api/files/archive?path=` —— 列压缩包条目（ZIP / TAR 家族 / GZIP / XZ / BZIP2）。
  *
- * 只读中央目录 / tar 头，**不解压**，所以看一个 500MB 的包也很快。真正的解压是
- * `POST /api/files/op` 的 `extract`。
+ * ZIP 随机读取中央目录，TAR 家族按流扫描（压缩过的 TAR 仍需解码，但不写盘）。
+ * 单流只返回合成条目。真正的解压由文件操作后台任务执行。
  */
 import { describeError, jsonError } from '@/app/api/_lib/auth'
 import { listArchive } from '@/lib/server/file-manager/archive'

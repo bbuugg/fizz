@@ -21,6 +21,7 @@ describe('目录压缩下载确认链路', () => {
     expect(browser).toContain('requestDownload(selectedEntries)')
     expect(browser).toContain('items.some((item) => item.isDir)')
     expect(browser).toContain('if (!accepted) return')
-    expect(read('../file-browser/browser-dialogs.tsx')).toContain('压缩会包含所选目录中的隐藏文件')
+    // 安全接线检查：包含隐藏文件的确认提示属于压缩弹窗，拆分后仍必须保留。
+    expect(read('../file-browser/archive-dialogs.tsx')).toContain('压缩会包含所选目录中的隐藏文件')
   })
 })
