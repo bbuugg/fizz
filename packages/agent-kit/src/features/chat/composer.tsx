@@ -1163,10 +1163,6 @@ export function Composer({
             </div>
 
             <VoiceStatus voice={voice} disabled={!!disabled} />
-            {/* 关麦后保留临时文本，最终结果由会话队列按序插入。 */}
-            {voice.interim && (
-              <div className="px-3 pb-1 text-xs text-muted-foreground italic">{voice.interim}</div>
-            )}
 
             {/*
               操作行：左 `leading`（附件）、右 `trailing`（模型 / ACP 模式）+ 语音 + 发送 / 停止。

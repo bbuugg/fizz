@@ -3,6 +3,9 @@
    竖图左右留出大片空白。 */
 [data-message-image] {
   position: relative;
+  /* 加载画布与效果只准画在图片框内，不能盖住后续正文。 */
+  overflow: clip;
+  border-radius: 0.5rem;
   display: inline-block;
   flex-shrink: 0;
   vertical-align: top;
