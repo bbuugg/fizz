@@ -434,6 +434,10 @@ export function FileHtmlPreview({
       title="HTML 预览"
       srcDoc={srcDoc}
       sandbox="allow-scripts allow-popups allow-forms"
+      // 沙箱 iframe 默认继承最严的权限策略，桌面端 file:// 下又是不透明源；
+      // 显式用 * 委派全屏 / 自动播放 / 手柄，否则预览里的页面请求这些能力会被权限策略拒绝。
+      allow="autoplay *; fullscreen *; gamepad *"
+      allowFullScreen
       className={cn('h-full w-full border-0 bg-background', className)}
     />
   )

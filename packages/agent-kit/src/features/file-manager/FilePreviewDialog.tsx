@@ -204,7 +204,7 @@ export function FilePreviewDialog({
               <p className="text-center text-sm text-destructive">{error}</p>
             </div>
           ) : kind === 'pdf' && mediaUrl && !pluginPreview ? (
-            <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} className="h-full w-full" />
+            <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} allow="fullscreen *" allowFullScreen className="h-full w-full" />
           ) : archive && entry ? (
             <ArchivePreview key={entry.path} entry={entry} entries={archive.entries} truncated={archive.truncated}
               onExtract={onExtract} onPickDirectory={onPickDirectory} />

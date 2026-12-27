@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
 import { Gamepad2, FolderOpen, Library, Maximize2, Minimize2, RotateCcw } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { getEmulatorHtml } from './emulator-html'
+import { acceptsEmulatorOrigin, getEmulatorHtml } from './emulator-html'
 import { bytesToBase64, validateRomFile } from './rom'
 import { RomLibrary } from './library'
 import { messages, type MessageKey } from './messages'
@@ -44,15 +44,17 @@ function NesEmulator({ ctx }: { ctx: Context }) {
     let sent = false
     const listener = (event: MessageEvent) => {
       // srcdoc 使用同源以支持核心 worker / IndexedDB，同时锁定具体窗口与消息协议。
-      if (event.source !== frameRef.current?.contentWindow || event.origin === 'null' || event.origin !== window.location.origin) return
+      // 桌面端是 file:// 页面，事件 origin 可能是 "null" 或 "file://"，按宿主来源判断。
+      if (event.source !== frameRef.current?.contentWindow || !acceptsEmulatorOrigin(event.origin, window.location.origin)) return
       const data = event.data
       if (!data || data.source !== 'nes-emulator-frame') return
       if (data.type === 'frame-ready' && !sent) {
         sent = true
+        const hostOrigin = window.location.origin
         frameRef.current?.contentWindow?.postMessage({
           source: 'nes-emulator-parent', type: 'boot', rom: rom.bytes, name: rom.name,
           language: ctx.i18n.language
-        }, window.location.origin)
+        }, hostOrigin === 'null' || hostOrigin === 'file://' ? '*' : hostOrigin)
       } else if (data.type === 'error') {
         setError(typeof data.message === 'string' ? data.message.slice(0, 1000) : 'Emulator error')
       }
@@ -133,7 +135,7 @@ function NesEmulator({ ctx }: { ctx: Context }) {
       }}>
         {rom ? <iframe key={replay} ref={frameRef} title={tr('FC 模拟器')} srcDoc={getEmulatorHtml()}
           sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
-          allow="autoplay; fullscreen; gamepad" allowFullScreen /> : (
+          allow="autoplay *; fullscreen *; gamepad *" allowFullScreen /> : (
           <div className="nes-emulator-empty">
             <div className="nes-emulator-home-header">
               <div className="min-w-0 space-y-1 text-left">

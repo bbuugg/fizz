@@ -18,7 +18,7 @@
 
 - 模拟器脚本、样式、解压 worker、语言包和压缩 WASM 核心全部内联到 `client.js`，无 CDN 运行依赖。
 - 游戏在 `srcdoc` iframe 中运行。为了支持 Blob worker 和 IndexedDB，iframe 允许同源；这不是执行不可信 JS 的安全隔离。仅内联固定的模拟器代码，ROM 作为字节数据传入。
-- 父子窗口通信校验具体窗口与同源身份；`srcdoc` 用 `window.origin` 读取继承的安全源，不能用值为 `"null"` 的 `location.origin`。ROM 在父页面通过插件 RPC 保存或载入，再作为字节数据发送至游戏 iframe。游戏 iframe 的页面 CSP 阻止外部网络连接，自动更新检查由插件适配层禁用。
+- 父子窗口通信校验具体窗口与同源身份；`srcdoc` 用 `window.origin` 读取继承的安全源，不能用值为 `"null"` 的 `location.origin`。桌面端 `file://` 下宿主与消息事件的来源可能分别为 `file://` / `null`（与 office-viewer 同一口径），按宿主来源兼容这两种不透明来源。ROM 在父页面通过插件 RPC 保存或载入，再作为字节数据发送至游戏 iframe。游戏 iframe 的页面 CSP 阻止外部网络连接，自动更新检查由插件适配层禁用。
 - 游戏运行中若浏览器拒绝保持屏幕常亮，只记录警告，不会遮住正常游戏；其它运行错误仍报告失败。
 - EmulatorJS 使用 GPL-3.0，许可见 `licenses/emulatorjs.LICENSE` 和 `vendor/emulatorjs/LICENSE`。其 JS 源码已随插件保留。
 - WASM 核心来自 EmulatorJS 的 fceumm 构建；上游源码及构建入口：<https://github.com/EmulatorJS/EmulatorJS>、<https://github.com/EmulatorJS/build>、<https://github.com/libretro/libretro-fceumm>。构建报告见 `vendor/emulatorjs/reports/fceumm.json`；核心自身许可由 EmulatorJS 的核心信息菜单显示。

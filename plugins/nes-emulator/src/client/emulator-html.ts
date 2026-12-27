@@ -26,6 +26,13 @@ function escapeJsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c')
 }
 
+export function acceptsEmulatorOrigin(eventOrigin: string, hostOrigin: string): boolean {
+  if (hostOrigin === 'file://' || hostOrigin === 'null') {
+    return eventOrigin === 'null' || (hostOrigin === 'file://' && eventOrigin === 'file://')
+  }
+  return eventOrigin === hostOrigin
+}
+
 let cachedHtml: string | null = null
 
 /** 构造一次后缓存：去掉 ROM 数据前的 iframe 文档最大也就 ~4MB，父组件重渲染不重复拼。 */
@@ -52,6 +59,21 @@ export function getEmulatorHtml(): string {
   var CONFIG = __CONFIG__;
   var state = { started: false };
 
+  // 权限策略可能拒绝 gamepad（srcdoc 沙箱 / file:// 宿主），navigator.getGamepads() 会抛 SecurityError；
+  // EmulatorJS 构造 GamepadHandler 时同步轮询手柄，一处抛出会让整个游戏启动失败。兜底为无手柄。
+  (function () {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+    var original = navigator.getGamepads.bind(navigator);
+    try {
+      Object.defineProperty(navigator, 'getGamepads', {
+        configurable: true,
+        value: function () {
+          try { return original(); } catch (e) { return []; }
+        }
+      });
+    } catch (e) {}
+  })();
+
   function post(type, payload) {
     try {
       parent.postMessage(Object.assign({ source: 'nes-emulator-frame', type: type }, payload || {}), '*');
@@ -63,10 +85,17 @@ export function getEmulatorHtml(): string {
   });
   window.addEventListener('unhandledrejection', function (event) {
     var reason = event && event.reason;
+    var message = (reason && reason.message) || '';
     // WASM 核心会尝试保持屏幕常亮；嵌入页权限被拒绝不代表游戏启动失败。
-    if (state.started && reason && reason.name === 'NotAllowedError' && /wake[ -]?lock/i.test(reason.message || '')) {
+    if (state.started && reason && reason.name === 'NotAllowedError' && /wake[ -]?lock/i.test(message)) {
       event.preventDefault();
-      post('warning', { message: reason.message });
+      post('warning', { message: message });
+      return;
+    }
+    // 宿主权限策略拒绝全屏时 EJS 的内置按钮会留下未处理的 Promise 拒绝，降级为警告避免盖住游戏。
+    if (state.started && /permissions policy/i.test(message) && /fullscreen|全屏/i.test(message)) {
+      event.preventDefault();
+      post('warning', { message: message });
       return;
     }
     post('error', { message: reason && reason.message ? reason.message : String(reason || 'Unknown error') });
@@ -142,9 +171,17 @@ export function getEmulatorHtml(): string {
     }
   }
 
+  function acceptsHostOrigin(eventOrigin, hostOrigin) {
+    // 桌面端 file:// 下 location.origin 与 MessageEvent.origin 可能分别为 "file://" 与 "null"。
+    if (hostOrigin === 'file://' || hostOrigin === 'null') {
+      return eventOrigin === 'null' || (hostOrigin === 'file://' && eventOrigin === 'file://');
+    }
+    return eventOrigin === hostOrigin;
+  }
+
   window.addEventListener('message', function onMessage(event) {
     // srcdoc 的 location.origin 是 "null"，安全源通过 window.origin 继承宿主。
-    if (event.source !== parent || event.origin === 'null' || event.origin !== window.origin) return;
+    if (event.source !== parent || !acceptsHostOrigin(event.origin, window.origin)) return;
     var data = event.data;
     if (!data || data.source !== 'nes-emulator-parent' || data.type !== 'boot') return;
     window.removeEventListener('message', onMessage);
