@@ -19,7 +19,7 @@ interface FakeRecognition {
   abort: ReturnType<typeof vi.fn>
 }
 
-function installFakeRecognition() {
+function installFakeRecognition(userAgent = 'Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36') {
   const rec: FakeRecognition = {
     continuous: false,
     interimResults: false,
@@ -44,6 +44,7 @@ function installFakeRecognition() {
   })
   vi.stubGlobal('navigator', {
     language: 'zh-CN',
+    userAgent,
     permissions: { query: vi.fn().mockRejectedValue(new Error('unsupported')) }
   })
   return rec
@@ -71,6 +72,13 @@ describe('browser voice adapter', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+
+  it('Electron 渲染进程即使暴露 webkitSpeechRecognition 也判为不支持', () => {
+    installFakeRecognition('Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36 Electron/44.9.3')
+    const adapter = createBrowserVoiceAdapter()
+    expect(adapter.isSupported()).toBe(false)
+    expect(adapter.start({}, makeCallbacks())).toBeNull()
   })
 
   it('最终结果回调；取消后不回填迟到文本、不续听，再次开启仍可用', () => {

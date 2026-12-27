@@ -106,8 +106,16 @@ const LANG_TAGS: Record<string, string> = {
   ko: 'ko-KR'
 }
 
+/**
+ * Electron 渲染进程虽然暴露了 `webkitSpeechRecognition`，但构建里没有 Chromium 识别依赖的
+ * 云服务凭据：`start()` 可以调用，却永远收不到音频（或直接报 network），不能当作可用。
+ */
+function isElectronRenderer(): boolean {
+  return typeof navigator !== 'undefined' && /\bElectron\//i.test(navigator.userAgent ?? '')
+}
+
 function resolveRecognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null
+  if (typeof window === 'undefined' || isElectronRenderer()) return null
   const win = window as unknown as {
     SpeechRecognition?: SpeechRecognitionCtor
     webkitSpeechRecognition?: SpeechRecognitionCtor
