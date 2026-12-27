@@ -33,10 +33,12 @@ import {
 } from '@fizz/ui/select'
 import {
   DEFAULT_MAX_ROOM_SIZE,
+  MAX_ROOM_PASSWORD_CHARS,
   buildSignalingSocketUrl,
   normalizeRoomId,
   normalizeSignalingUrl,
-  type IceServerConfig
+  type IceServerConfig,
+  type RoomSummary
 } from '../shared/protocol'
 import {
   MeshMeetingClient,
@@ -44,7 +46,7 @@ import {
   type MeetingSnapshot,
   type PeerSnapshot
 } from '../shared/rtc-client'
-import { createBrowserMeetingSocket, fetchSignalingRooms } from './signaling'
+import { createBrowserMeetingSocket, watchSignalingRooms } from './signaling'
 import './meeting.css'
 
 interface EmbeddedServerStatus {
@@ -73,6 +75,8 @@ const FALLBACK_CONFIG: MeetingConfig = {
 }
 
 const NAME_STORAGE_KEY = 'fizz.meet.displayName'
+/** 本地画面在舞台内全屏里的占位 id（远端 peer id 是服务端分配的 hex，不会撞） */
+const LOCAL_TILE_ID = '__local__'
 
 function loadSavedName(): string {
   try {
@@ -165,7 +169,7 @@ function LobbyView({
 }: {
   ctx: any
   config: MeetingConfig
-  onEnter: (room: string, name: string) => void
+  onEnter: (room: string, name: string, password: string) => void
 }) {
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
@@ -175,31 +179,31 @@ function LobbyView({
   const [joinOpen, setJoinOpen] = useState(false)
   const [name, setName] = useState(() => loadSavedName())
   const [room, setRoom] = useState('')
+  const [password, setPassword] = useState('')
   const [roomInvalid, setRoomInvalid] = useState(false)
-  const [rooms, setRooms] = useState<Array<{ id: string; count: number; startedAt: number }>>([])
+  const [rooms, setRooms] = useState<RoomSummary[]>([])
   const [capacity, setCapacity] = useState(Infinity)
   const [loadingRooms, setLoadingRooms] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
+  const watchRef = useRef<ReturnType<typeof watchSignalingRooms> | null>(null)
+  const watchFailedRef = useRef(false)
 
   const refreshRooms = async (): Promise<void> => {
     setLoadingRooms(true)
     setLoadFailed(false)
+    const cfg = configRef.current
+    if (cfg.signalingUrl) {
+      // 外部信令模式：订阅连接保持不断开，刷新只是重新请求一次（未就绪时立即重连）
+      const watch = watchRef.current
+      if (watch) watch.refresh()
+      else setLoadingRooms(false)
+      return
+    }
     try {
-      const cfg = configRef.current
-      if (cfg.signalingUrl) {
-        // 外部信令模式：房间列表来自外部服务器（不支持时按失败处理，允许手动输房间号加入）
-        const listUrl = buildSignalingSocketUrl(cfg.signalingUrl, {
-          token: cfg.signalingToken || undefined
-        })
-        const res = await fetchSignalingRooms(listUrl)
-        setRooms(res.rooms)
-        setCapacity(res.maxRoomSize ?? cfg.maxRoomSize)
-      } else {
-        const res = await ctxRef.current.rpc('listRooms')
-        if (!Array.isArray(res?.rooms)) throw new Error('Invalid listRooms response')
-        setRooms(res.rooms)
-        setCapacity(res.maxRoomSize ?? Infinity)
-      }
+      const res = await ctxRef.current.rpc('listRooms')
+      if (!Array.isArray(res?.rooms)) throw new Error('Invalid listRooms response')
+      setRooms(res.rooms)
+      setCapacity(res.maxRoomSize ?? Infinity)
     } catch {
       setLoadFailed(true)
       ctxRef.current.notify?.error?.(t('房间列表加载失败，请刷新重试。'))
@@ -209,7 +213,39 @@ function LobbyView({
   }
 
   useEffect(() => {
-    void refreshRooms()
+    const cfg = configRef.current
+    if (!cfg.signalingUrl) {
+      void refreshRooms()
+      return
+    }
+    // 外部信令模式：保持一份房间列表订阅，房间新建 / 人数变化 / 回收由服务器主动推送
+    const url = buildSignalingSocketUrl(cfg.signalingUrl, {
+      token: cfg.signalingToken || undefined
+    })
+    const watch = watchSignalingRooms(url, {
+      onRooms: (res) => {
+        watchFailedRef.current = false
+        setLoadFailed(false)
+        setLoadingRooms(false)
+        setRooms(res.rooms)
+        setCapacity(res.maxRoomSize ?? cfg.maxRoomSize)
+      },
+      onError: () => {
+        setLoadingRooms(false)
+        setLoadFailed(true)
+        if (!watchFailedRef.current) {
+          watchFailedRef.current = true
+          ctxRef.current.notify?.error?.(
+            ctxRef.current.i18n.t('房间列表加载失败，请刷新重试。')
+          )
+        }
+      }
+    })
+    watchRef.current = watch
+    return () => {
+      watch.close()
+      if (watchRef.current === watch) watchRef.current = null
+    }
   }, [])
 
   const updateRoom = (id: string): void => {
@@ -219,6 +255,7 @@ function LobbyView({
 
   const openJoin = (id = ''): void => {
     updateRoom(id)
+    setPassword('')
     setJoinOpen(true)
     if (insecureHttp) ctx.notify?.error?.(t('请使用 HTTPS、localhost 或桌面端访问，以启用摄像头和麦克风。'))
   }
@@ -230,9 +267,13 @@ function LobbyView({
       ctx.notify?.error?.(t('房间号需为 1–64 位、不含空格的字符（如 team-01）'))
       return
     }
+    if (password.length > MAX_ROOM_PASSWORD_CHARS) {
+      ctx.notify?.error?.(t('房间密码最多 64 个字符'))
+      return
+    }
     const nick = name.trim() || t('成员')
     saveName(nick)
-    onEnter(id, nick)
+    onEnter(id, nick, password)
   }
 
   const insecureHttp =
@@ -265,7 +306,10 @@ function LobbyView({
                   </header>
                   <h3 className="fm-truncate" title={item.id}>{item.id}</h3>
                   <footer className="fm-section-head">
-                    <span className="fm-hint">{t('{time} 开始', { time: formatTime(item.startedAt) })}</span>
+                    <span className="fm-hint">
+                      {item.hasPassword ? `${t('需要密码')} · ` : ''}
+                      {t('{time} 开始', { time: formatTime(item.startedAt) })}
+                    </span>
                     <Button size="sm" variant="secondary" disabled={full} aria-label={`${t(full ? '已满员' : '加入')} ${item.id}`}
                       onClick={() => openJoin(item.id)}>{t(full ? t("已满员") : t("加入"))}</Button>
                   </footer>
@@ -320,6 +364,20 @@ function LobbyView({
                 onChange={e => updateRoom(e.target.value)}
               />
             </div>
+            <div className="fm-field">
+              <label className="fm-label" htmlFor="fm-password">{t('房间密码（可选）')}</label>
+              <Input
+                id="fm-password"
+                variant="muted"
+                type="password"
+                value={password}
+                maxLength={MAX_ROOM_PASSWORD_CHARS}
+                autoComplete="new-password"
+                placeholder={t('留空则无需密码')}
+                onChange={e => setPassword(e.target.value)}
+              />
+              <p className="fm-hint">{t('创建新房间时填写即启用加密；加入已有加密房间需输入相同密码。')}</p>
+            </div>
             <DialogFooter>
               <Button type="button" data-dialog-dismiss variant="ghost" onClick={() => setJoinOpen(false)}>{t('取消')}</Button>
               <Button type="submit">{t('进入会议')}</Button>
@@ -338,6 +396,7 @@ function LobbyView({
 interface RoomParams {
   room: string
   name: string
+  password: string
   ctx: any
   config: MeetingConfig
   onBackToLobby: () => void
@@ -354,6 +413,8 @@ function VideoTile({
   connState,
   isLocal,
   sinkId,
+  fullscreen,
+  onToggleFullscreen,
   t
 }: {
   t: (key: string, vars?: Record<string, string | number>) => string
@@ -367,10 +428,11 @@ function VideoTile({
   connState?: string
   isLocal?: boolean
   sinkId?: string
+  /** 会议舞台内放大：隐藏其他参会者画面，只保留这一格 */
+  fullscreen?: boolean
+  onToggleFullscreen?: () => void
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
-  const tileRef = useRef<HTMLDivElement | null>(null)
-  const [isFullscreen, setIsFullscreen] = useState(false)
 
   useEffect(() => {
     const el = videoRef.current
@@ -386,29 +448,9 @@ function VideoTile({
     void el.setSinkId(sinkId).catch(() => undefined)
   }, [sinkId, stream])
 
-  useEffect(() => {
-    const sync = (): void => setIsFullscreen(document.fullscreenElement === tileRef.current)
-    document.addEventListener('fullscreenchange', sync)
-    return () => document.removeEventListener('fullscreenchange', sync)
-  }, [])
-
+  const isFullscreen = Boolean(fullscreen)
   const toggleFullscreen = (): void => {
-    const tile = tileRef.current as (HTMLDivElement & { requestFullscreen?: () => Promise<void> }) | null
-    const videoEl = videoRef.current as
-      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
-      | null
-    if (document.fullscreenElement === tile) {
-      void document.exitFullscreen?.().catch(() => undefined)
-      return
-    }
-    if (tile?.requestFullscreen) {
-      void tile.requestFullscreen().catch(() => {
-        // 个别 WebView / iOS 不支持元素全屏：退回 video 原生全屏
-        videoEl?.webkitEnterFullscreen?.()
-      })
-      return
-    }
-    videoEl?.webkitEnterFullscreen?.()
+    onToggleFullscreen?.()
   }
 
   const hasPicture = video || screen
@@ -416,7 +458,6 @@ function VideoTile({
 
   return (
     <div
-      ref={tileRef}
       className="fm-tile"
       data-picture={hasPicture}
       data-fullscreen={isFullscreen}
@@ -611,7 +652,7 @@ function DeviceDialog({
   )
 }
 
-function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
+function RoomView({ room, name, password, ctx, config, onBackToLobby }: RoomParams) {
   const t = ctx.i18n.t
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
@@ -620,6 +661,8 @@ function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
   const [epoch, setEpoch] = useState(0)
   const [left, setLeft] = useState(false)
   const [deviceOpen, setDeviceOpen] = useState(false)
+  /** 舞台内全屏的画面（`local` 或 peer id）；其他参会者画面隐藏 */
+  const [focusedTile, setFocusedTile] = useState<string | null>(null)
   const [chatOpen, setChatOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 900)
   const [draft, setDraft] = useState('')
   const [unread, setUnread] = useState(0)
@@ -632,6 +675,7 @@ function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
     const client = new MeshMeetingClient({
       room,
       name,
+      password,
       iceServers: config.iceServers,
       openSocket: (query) =>
         external
@@ -651,7 +695,7 @@ function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
       client.leave()
       if (clientRef.current === client) clientRef.current = null
     }
-  }, [room, name, epoch, config])
+  }, [room, name, password, epoch, config])
 
   const msgCount = snap?.messages.length ?? 0
   const lastMsgKey = snap?.messages[msgCount - 1]?.id
@@ -701,6 +745,21 @@ function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
   }
 
   const peers: PeerSnapshot[] = useMemo(() => snap?.peers ?? [], [snap?.peers])
+
+  // 被全屏的成员离开后自动退出舞台内全屏；按 Esc 也退出
+  useEffect(() => {
+    if (!focusedTile || focusedTile === LOCAL_TILE_ID) return
+    if (!peers.some((peer) => peer.id === focusedTile)) setFocusedTile(null)
+  }, [focusedTile, peers])
+
+  useEffect(() => {
+    if (!focusedTile) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setFocusedTile(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [focusedTile])
 
   if (left || !snap) {
     return (
@@ -764,34 +823,43 @@ function RoomView({ room, name, ctx, config, onBackToLobby }: RoomParams) {
               </div>
             </div>
           )}
-          {!closed && <div className="fm-grid">
-            <VideoTile
-              t={t}
-              stream={snap.localStream}
-              name={t("{name}（我）", { name: name })}
-              audio={snap.localAudio}
-              video={snap.localVideo && !snap.localScreen}
-              screen={snap.localScreen}
-              muted
-              mirror={!snap.localScreen}
-              isLocal
-            />
-            {peers.map((peer: PeerSnapshot) => (
+          {!closed && (
+            <div className="fm-grid" data-fullscreen={focusedTile !== null || undefined}>
               <VideoTile
                 t={t}
-              t={t}
-                key={peer.id}
-                stream={peer.stream}
-                name={peer.name}
-                audio={peer.audio}
-                video={peer.video}
-                screen={peer.screen}
-                muted={false}
-                connState={peer.connState}
-                sinkId={snap.selectedSinkId || undefined}
+                stream={snap.localStream}
+                name={t("{name}（我）", { name: name })}
+                audio={snap.localAudio}
+                video={snap.localVideo && !snap.localScreen}
+                screen={snap.localScreen}
+                muted
+                mirror={!snap.localScreen}
+                isLocal
+                fullscreen={focusedTile === LOCAL_TILE_ID}
+                onToggleFullscreen={() =>
+                  setFocusedTile((current) => (current === LOCAL_TILE_ID ? null : LOCAL_TILE_ID))
+                }
               />
-            ))}
-          </div>}
+              {peers.map((peer: PeerSnapshot) => (
+                <VideoTile
+                  t={t}
+                  key={peer.id}
+                  stream={peer.stream}
+                  name={peer.name}
+                  audio={peer.audio}
+                  video={peer.video}
+                  screen={peer.screen}
+                  muted={false}
+                  connState={peer.connState}
+                  sinkId={snap.selectedSinkId || undefined}
+                  fullscreen={focusedTile === peer.id}
+                  onToggleFullscreen={() =>
+                    setFocusedTile((current) => (current === peer.id ? null : peer.id))
+                  }
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         {chatOpen && (
@@ -922,7 +990,7 @@ function MeetView({ ctx }: { ctx: any }) {
   const t = ctx.i18n.t
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
-  const [session, setSession] = useState<{ room: string; name: string } | null>(null)
+  const [session, setSession] = useState<{ room: string; name: string; password: string } | null>(null)
   const [config, setConfig] = useState<MeetingConfig | null>(null)
 
   useEffect(() => {
@@ -984,13 +1052,20 @@ function MeetView({ ctx }: { ctx: any }) {
   }
 
   if (!session) {
-    return <LobbyView ctx={ctx} config={config} onEnter={(room, name) => setSession({ room, name })} />
+    return (
+      <LobbyView
+        ctx={ctx}
+        config={config}
+        onEnter={(room, name, password) => setSession({ room, name, password })}
+      />
+    )
   }
   return (
     <RoomView
       key={`${session.room}:${session.name}`}
       room={session.room}
       name={session.name}
+      password={session.password}
       ctx={ctx}
       config={config}
       onBackToLobby={() => setSession(null)}

@@ -3,9 +3,9 @@
  *
  * - `createBrowserMeetingSocket`：把原生 `WebSocket` 包装成 `rtc-client` 需要的最小
  *   `MeetingSocket` 接口，供外部模式替代宿主 `ctx.openSocket`；
- * - `fetchSignalingRooms`：在大厅查外部服务器的房间列表。协议是连接后发一条
- *   `{ type: 'list-rooms' }`（见 `shared/protocol.ts`），服务器不支持或超时则拒绝，
- *   由调用方降级为提示手动输入房间号。
+ * - `watchSignalingRooms`：在大厅查询外部服务器的房间列表并持续订阅推送。协议是连接后发一条
+ *   `{ type: 'list-rooms' }`（见 `shared/protocol.ts`），服务器回 `rooms` 后保持连接，
+ *   房间新建 / 人数变化 / 回收都会继续推送 `rooms`；不支持或断线时回调错误并按间隔重连。
  */
 import type { MeetingSocket } from '../shared/rtc-client'
 import {
@@ -54,51 +54,132 @@ export interface ExternalRoomList {
   maxRoomSize?: number
 }
 
-export function fetchSignalingRooms(url: string, timeoutMs = 5000): Promise<ExternalRoomList> {
-  return new Promise((resolve, reject) => {
-    let settled = false
-    let ws: WebSocket | null = null
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const finish = (err: Error | null, data?: ExternalRoomList): void => {
-      if (settled) return
-      settled = true
-      if (timer !== null) clearTimeout(timer)
-      try {
-        ws?.close()
-      } catch {
-        // 已关闭
-      }
-      if (err) reject(err)
-      else resolve(data!)
+export interface WatchSignalingRoomsOptions {
+  onRooms: (data: ExternalRoomList) => void
+  onError?: (message: string) => void
+  /** 断线重连间隔（毫秒），默认 3000 */
+  reconnectMs?: number
+}
+
+export interface SignalingRoomsWatch {
+  /** 立刻重新请求一次房间列表（连接未就绪时立即重连） */
+  refresh(): void
+  close(): void
+}
+
+/**
+ * 订阅外部信令服务器的房间列表：保持一条无 `room` 参数的 WS 连接，先发 `list-rooms`
+ * 拿到当前列表，之后接收服务器主动推送的 `rooms`（房间新建 / 人数变化 / 回收）。
+ * 连接断开后自动重连（重连成功会重新请求一次列表）。
+ */
+export function watchSignalingRooms(
+  url: string,
+  options: WatchSignalingRoomsOptions
+): SignalingRoomsWatch {
+  const reconnectMs = options.reconnectMs ?? 3000
+  let closed = false
+  let socket: WebSocket | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearReconnect = (): void => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
     }
+  }
+
+  const scheduleReconnect = (): void => {
+    if (closed || reconnectTimer !== null) return
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      connect()
+    }, reconnectMs)
+  }
+
+  const connect = (): void => {
+    if (closed) return
+    clearReconnect()
+    let ws: WebSocket
     try {
       ws = new WebSocket(url)
     } catch (err) {
-      reject(err instanceof Error ? err : new Error(String(err)))
+      options.onError?.(err instanceof Error ? err.message : String(err))
+      scheduleReconnect()
       return
     }
-    const socket = ws
-    socket.binaryType = 'arraybuffer'
-    timer = setTimeout(() => finish(new Error('房间列表请求超时')), timeoutMs)
-    socket.addEventListener('open', () => {
+    socket = ws
+    ws.binaryType = 'arraybuffer'
+    let errorReported = false
+    const report = (message: string): void => {
+      if (errorReported) return
+      errorReported = true
+      options.onError?.(message)
+    }
+    const request = (): void => {
       try {
-        socket.send(JSON.stringify({ type: LIST_ROOMS_REQUEST }))
+        ws.send(JSON.stringify({ type: LIST_ROOMS_REQUEST }))
       } catch {
-        finish(new Error('房间列表请求发送失败'))
+        report('房间列表请求发送失败')
       }
+    }
+    ws.addEventListener('open', () => {
+      if (closed || socket !== ws) return
+      request()
     })
-    socket.addEventListener('message', (event) => {
+    ws.addEventListener('message', (event) => {
+      if (closed || socket !== ws) return
       if (typeof event.data !== 'string') return
       const msg = parseJsonObject(event.data)
       if (!msg) return
       if (msg.type === 'error') {
-        finish(new Error(typeof msg.message === 'string' ? msg.message : '服务器拒绝请求'))
+        report(typeof msg.message === 'string' ? msg.message : '服务器拒绝请求')
         return
       }
       const parsed = parseRoomListResponse(msg)
-      if (parsed) finish(null, parsed)
+      if (parsed) options.onRooms(parsed)
     })
-    socket.addEventListener('error', () => finish(new Error('无法连接信令服务器')))
-    socket.addEventListener('close', () => finish(new Error('信令连接已关闭')))
-  })
+    ws.addEventListener('error', () => {
+      if (closed || socket !== ws) return
+      report('无法连接信令服务器')
+    })
+    ws.addEventListener('close', () => {
+      if (closed || socket !== ws) return
+      socket = null
+      report('信令连接已断开')
+      scheduleReconnect()
+    })
+  }
+
+  const refresh = (): void => {
+    if (closed) return
+    const ws = socket
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: LIST_ROOMS_REQUEST }))
+      } catch {
+        // 连接正在关闭：等 close 事件重连
+      }
+      return
+    }
+    if (ws && ws.readyState === WebSocket.CONNECTING) return
+    connect()
+  }
+
+  const close = (): void => {
+    if (closed) return
+    closed = true
+    clearReconnect()
+    const ws = socket
+    socket = null
+    if (ws) {
+      try {
+        ws.close()
+      } catch {
+        // 已关闭
+      }
+    }
+  }
+
+  connect()
+  return { refresh, close }
 }

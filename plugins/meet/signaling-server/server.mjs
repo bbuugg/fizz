@@ -8,20 +8,22 @@
  * `signalingListenEnabled`），不想单独部署时直接开启插件设置即可；改动协议时两边要一起改。
  * 协议定义见 `plugins/meet/src/shared/protocol.ts` 顶部注释，这里再列一遍便于独立部署：
  *
- * 连接：`ws(s)://<host>:<port>/ws?room=<房间号>&name=<昵称>&token=<可选令牌>`
+ * 连接：`ws(s)://<host>:<port>/ws?room=<房间号>&name=<昵称>&password=<可选房间密码>&token=<可选令牌>`
  *
  * 上行（客户端 → 服务器）：
  * - `{ type: 'signal', to, data }`  定向转发 WebRTC 信令，`data.kind` 为 `offer | answer | ice`
  * - `{ type: 'chat-to', to, message: { id, content, timestamp } }`  DataChannel 未建连时的文字兜底
  * - `{ type: 'ping' }`
- * - `{ type: 'list-rooms' }`  查询房间列表（不带 `room` 的连接使用，可被 DISABLE_ROOM_LIST 关闭）
+ * - `{ type: 'list-rooms' }`  查询房间列表并订阅变化推送（不带 `room` 的连接使用，可被
+ *   `DISABLE_ROOM_LIST` 关闭）；订阅后房间新建 / 人数变化 / 回收都会主动推 `rooms`
  *
  * 下行（服务器 → 客户端）：
  * - `welcome { selfId, room, peers, iceServers, maxRoomSize }`
  * - `peer-joined { peer: { id, name } }` / `peer-left { peerId }`
  * - `signal { from, fromName, data }`
  * - `chat-relay { from, name, message }`
- * - `pong { at }` / `error { message }` / `rooms { rooms, maxRoomSize }`
+ * - `pong { at }` / `error { message }`
+ * - `rooms { rooms, maxRoomSize }`  房间列表响应；订阅连接保持不断开即可持续收到推送
  *
  * 环境变量：
  * - `PORT`                  监听端口，默认 8787
@@ -34,12 +36,13 @@
  *
  * 运行：`npm install && npm start`（或 `node server.mjs`）；也可用同目录 Dockerfile 构建镜像。
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { WebSocketServer, WebSocket } from 'ws'
 
 const MAX_SIGNAL_FRAME_BYTES = 1024 * 1024
 const MAX_CHAT_CHARS = 4000
+const MAX_ROOM_PASSWORD_CHARS = 64
 const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }]
 
 const PORT = clampInt(process.env.PORT, 8787, 0, 65535)
@@ -83,6 +86,26 @@ function normalizeRoomId(raw) {
   return id
 }
 
+/** 可选房间密码：未提供 = 空串；超长 / 非字符串 = null（拒绝入房）；不 trim */
+function normalizeRoomPassword(raw) {
+  if (raw === undefined || raw === null) return ''
+  if (typeof raw !== 'string') return null
+  if (raw.length > MAX_ROOM_PASSWORD_CHARS) return null
+  return raw
+}
+
+/** 房间密码只存加盐 SHA-256，内存里不落明文 */
+function hashRoomPassword(password) {
+  const salt = randomBytes(16)
+  const hash = createHash('sha256').update(salt).update(password, 'utf8').digest()
+  return { salt, hash }
+}
+
+function verifyRoomPassword(secret, password) {
+  const got = createHash('sha256').update(secret.salt).update(password, 'utf8').digest()
+  return got.length === secret.hash.length && timingSafeEqual(got, secret.hash)
+}
+
 function normalizePeerName(raw) {
   if (typeof raw !== 'string') return '成员'
   const name = raw.trim().replace(/\s+/g, ' ')
@@ -110,11 +133,24 @@ function sanitizeSignalData(value) {
 
 /** 房间表：只存内存，进程重启即清空（与插件内置 hub 一致） */
 const rooms = new Map()
+/** 发出过 `list-rooms` 的房间列表订阅连接（无 room 参数），房间变化时主动推送 */
+const watchSockets = new Set()
 
 function listRooms() {
   return [...rooms.values()]
-    .map((room) => ({ id: room.id, count: room.clients.size, startedAt: room.startedAt }))
+    .map((room) => ({
+      id: room.id,
+      count: room.clients.size,
+      startedAt: room.startedAt,
+      ...(room.password ? { hasPassword: true } : {})
+    }))
     .sort((a, b) => b.startedAt - a.startedAt)
+}
+
+function broadcastRooms() {
+  if (watchSockets.size === 0) return
+  const payload = { type: 'rooms', rooms: listRooms(), maxRoomSize: MAX_ROOM_SIZE }
+  for (const ws of watchSockets) send(ws, payload)
 }
 
 function send(ws, payload) {
@@ -178,20 +214,15 @@ wss.on('connection', (ws, _req, url) => {
     handleListConnection(ws)
     return
   }
-  handleRoomConnection(ws, roomParam, url.searchParams.get('name') || '')
+  handleRoomConnection(ws, roomParam, url.searchParams.get('name') || '', url.searchParams.get('password'))
 })
 
-/** 仅查询房间列表的连接：不加入房间，收到 list-rooms 后回一条 rooms */
+/** 仅查询房间列表的连接：不加入房间，收到 list-rooms 后回一条 rooms 并持续订阅推送 */
 function handleListConnection(ws) {
-  const idleTimer = setTimeout(() => {
-    try {
-      ws.close(1000, 'idle')
-    } catch {
-      // 忽略
-    }
-  }, 30000)
-  ws.on('close', () => clearTimeout(idleTimer))
   ws.on('error', () => undefined)
+  ws.on('close', () => {
+    watchSockets.delete(ws)
+  })
   ws.on('message', (data) => {
     ws.isAlive = true
     const text = typeof data === 'string' ? data : data.toString('utf8')
@@ -206,6 +237,7 @@ function handleListConnection(ws) {
         send(ws, { type: 'error', message: '房间列表已关闭，请直接输入房间号加入' })
         return
       }
+      watchSockets.add(ws)
       send(ws, { type: 'rooms', rooms: listRooms(), maxRoomSize: MAX_ROOM_SIZE })
       return
     }
@@ -213,18 +245,33 @@ function handleListConnection(ws) {
   })
 }
 
-function handleRoomConnection(ws, rawRoom, rawName) {
+function handleRoomConnection(ws, rawRoom, rawName, rawPassword) {
   const roomId = normalizeRoomId(rawRoom)
   if (!roomId) {
     send(ws, { type: 'error', message: '房间号不合法：1–64 位，不能包含空白或控制字符' })
     ws.close(1008, 'invalid room')
     return
   }
+  const password = normalizeRoomPassword(rawPassword)
+  if (password === null) {
+    send(ws, { type: 'error', message: '房间密码不合法（最多 64 个字符）' })
+    ws.close(1008, 'invalid password')
+    return
+  }
 
   let room = rooms.get(roomId)
   if (!room) {
-    room = { id: roomId, startedAt: Date.now(), clients: new Map() }
+    room = {
+      id: roomId,
+      startedAt: Date.now(),
+      password: password ? hashRoomPassword(password) : null,
+      clients: new Map()
+    }
     rooms.set(roomId, room)
+  } else if (room.password && !verifyRoomPassword(room.password, password)) {
+    send(ws, { type: 'error', message: '房间密码错误' })
+    ws.close(1008, 'wrong password')
+    return
   }
   if (room.clients.size >= MAX_ROOM_SIZE) {
     send(ws, { type: 'error', message: `房间人数已满（最多 ${MAX_ROOM_SIZE} 人）` })
@@ -237,6 +284,7 @@ function handleRoomConnection(ws, rawRoom, rawName) {
   const existingPeers = [...room.clients.values()].map((c) => ({ id: c.id, name: c.name }))
   const client = { id: selfId, name, ws }
   room.clients.set(selfId, client)
+  broadcastRooms()
 
   const currentRoom = room
   let left = false
@@ -258,6 +306,7 @@ function handleRoomConnection(ws, rawRoom, rawName) {
     } else {
       broadcastOthers({ type: 'peer-left', peerId: selfId })
     }
+    broadcastRooms()
   }
 
   send(ws, {

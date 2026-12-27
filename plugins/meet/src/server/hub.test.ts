@@ -167,4 +167,58 @@ describe('MeetingHub 信令房间', () => {
     for (let i = 0; i < 5; i++) unlimited.handleConnection(fakeConn({ room: `u${i}`, name: 'U' }))
     expect(unlimited.listRooms()).toHaveLength(5)
   })
+
+  it('房间密码：建房带密码启用、缺失/错误密码拒绝、正确密码可入；列表只暴露 hasPassword', () => {
+    const hub = new MeetingHub()
+    const owner = fakeConn({ room: 'secret', name: 'A', password: 'p@ss 1' })
+    hub.handleConnection(owner)
+    expect(types(owner, 'welcome')).toHaveLength(1)
+    expect(hub.listRooms()).toEqual([
+      { id: 'secret', count: 1, startedAt: hub.listRooms()[0]!.startedAt, hasPassword: true }
+    ])
+
+    const noPass = fakeConn({ room: 'secret', name: 'B' })
+    hub.handleConnection(noPass)
+    expect(types(noPass, 'error')[0]!.message).toBe('房间密码错误')
+    expect(noPass.closedWith).toContain(1008)
+
+    const wrong = fakeConn({ room: 'secret', name: 'C', password: 'wrong' })
+    hub.handleConnection(wrong)
+    expect(types(wrong, 'error')[0]!.message).toBe('房间密码错误')
+    expect(wrong.closedWith).toContain(1008)
+
+    const ok = fakeConn({ room: 'secret', name: 'D', password: 'p@ss 1' })
+    hub.handleConnection(ok)
+    expect(types(ok, 'welcome')).toHaveLength(1)
+    expect(hub.listRooms()[0]!.count).toBe(2)
+
+    const open = fakeConn({ room: 'open-room', name: 'E' })
+    hub.handleConnection(open)
+    expect(hub.listRooms().find((r) => r.id === 'open-room')?.hasPassword).toBeUndefined()
+
+    // 房间清空回收后密码不残留，重建可重新决定是否加密
+    owner.emitClose()
+    ok.emitClose()
+    expect(hub.listRooms().find((r) => r.id === 'secret')).toBeUndefined()
+    const recreated = fakeConn({ room: 'secret', name: 'F' })
+    hub.handleConnection(recreated)
+    expect(types(recreated, 'welcome')).toHaveLength(1)
+  })
+
+  it('房间新建 / 人数变化 / 回收时回调最新房间列表（供大厅广播）', () => {
+    const snapshots: Array<Array<{ id: string; count: number }>> = []
+    const hub = new MeetingHub({
+      onRoomsChanged: (rooms) => snapshots.push(rooms.map((r) => ({ id: r.id, count: r.count })))
+    })
+    const a = fakeConn({ room: 'watch-room', name: 'A' })
+    const b = fakeConn({ room: 'watch-room', name: 'B' })
+    hub.handleConnection(a)
+    expect(snapshots.at(-1)).toEqual([{ id: 'watch-room', count: 1 }])
+    hub.handleConnection(b)
+    expect(snapshots.at(-1)).toEqual([{ id: 'watch-room', count: 2 }])
+    a.emitClose()
+    expect(snapshots.at(-1)).toEqual([{ id: 'watch-room', count: 1 }])
+    b.emitClose()
+    expect(snapshots.at(-1)).toEqual([])
+  })
 })

@@ -36,6 +36,7 @@ import {
   stopRemoteAccess
 } from '@fizz/agent-host'
 import { listInstalledIdes, openFileManagerAt, openIdeWith, revealInFileManager } from './opener'
+import { installDisplayMediaPicker } from './display-picker'
 import {
   cancelDownload,
   checkForUpdates,
@@ -960,6 +961,8 @@ void app.whenReady().then(() => {
   // 传输桥先注册：窗口一加载就可能发请求
   registerAgentTransportIpc()
   registerWindowIpc()
+  // 屏幕共享：不注册 handler 时 getDisplayMedia 会直接抛 NotSupportedError: Not supported
+  installDisplayMediaPicker({ getParentWindow: () => mainWindow })
   createTray()
   // 后端装配失败不阻塞 UI（渲染端只会看到请求报错），与根应用一致
   void backendManager.start()

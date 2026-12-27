@@ -4,6 +4,14 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const COMMON: Record<string, string> = {
+  '共享屏幕': 'Share screen',
+  '选择要共享的屏幕或窗口，双击可直接共享': 'Choose a screen or window to share. Double-click to share directly.',
+  '没有可用的屏幕或窗口': 'No screen or window available',
+  '共享': 'Share',
+  '共享系统声音': 'Share system audio',
+  '静音本地播放（防回声）': 'Mute local playback (prevent echo)',
+  '麦克风已启用回声消除；外放出现回声时可勾选本地静音（本机将听不到共享的系统声音）。':
+    'Echo cancellation is enabled for the microphone. If echo occurs on speakers, you can mute local playback (you will not hear the shared system audio).',
   '此版本没有图片（新增或删除）': 'No image in this version (added or deleted)',
   '图片超过 8 MB，无法在差异中预览': 'Image exceeds 8 MB and cannot be previewed in the diff',
   '不支持的图片格式': 'Unsupported image format',

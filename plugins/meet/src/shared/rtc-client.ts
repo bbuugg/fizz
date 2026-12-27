@@ -102,6 +102,17 @@ interface IncomingFileState {
   lastReport: number
 }
 
+/** WebAudio 混音图：麦克风（已启用 AEC）与共享系统声音合成为一路发送音轨 */
+interface AudioMixState {
+  ctx: AudioContext
+  dest: MediaStreamAudioDestinationNode
+  micGain: GainNode
+  screenGain: GainNode
+  micSource: MediaStreamAudioSourceNode | null
+  screenSource: MediaStreamAudioSourceNode | null
+  track: MediaStreamTrack
+}
+
 interface PeerSession {
   id: string
   name: string
@@ -124,6 +135,8 @@ interface PeerSession {
 /** `RTCDataChannel.bufferedAmount` 高水位（超过就暂停发块）与低水位 */
 const BUFFER_HIGH_WATER = 8 * 1024 * 1024
 const BUFFER_LOW_WATER = 512 * 1024
+/** 麦克风 + 系统声音混音时每路增益，留余量避免叠加削波 */
+const AUDIO_MIX_GAIN = 0.85
 
 function uuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
@@ -149,6 +162,8 @@ function saveDevicePref(kind: 'audio' | 'video' | 'sink', value: string): void {
 export class MeshMeetingClient {
   private readonly room: string
   private readonly displayName: string
+  /** 房间密码（可选）；只随入房查询串发送，不落盘 */
+  private readonly password: string
   private readonly openSocket: (query?: string) => MeetingSocket
   private readonly onChange: (snapshot: MeetingSnapshot) => void
   private readonly onNotice?: (kind: 'error' | 'success' | 'info', text: string, params?: Record<string, string>) => void
@@ -169,6 +184,8 @@ export class MeshMeetingClient {
   private leftCleanly = false
 
   private audioTrack: MediaStreamTrack | null = null
+  private screenAudioTrack: MediaStreamTrack | null = null
+  private audioMix: AudioMixState | null = null
   private cameraTrack: MediaStreamTrack | null = null
   private screenTrack: MediaStreamTrack | null = null
   private localAudio = false
@@ -191,6 +208,8 @@ export class MeshMeetingClient {
   constructor(opts: {
     room: string
     name: string
+    /** 房间密码（可选）：创建加密房间或加入已有加密房间时带上 */
+    password?: string
     openSocket: (query?: string) => MeetingSocket
     onChange: (snapshot: MeetingSnapshot) => void
     onNotice?: MeshMeetingClient['onNotice']
@@ -199,6 +218,7 @@ export class MeshMeetingClient {
   }) {
     this.room = opts.room
     this.displayName = opts.name
+    this.password = opts.password ?? ''
     this.openSocket = opts.openSocket
     this.onChange = opts.onChange
     this.onNotice = opts.onNotice
@@ -210,7 +230,12 @@ export class MeshMeetingClient {
     this.status = 'connecting'
     this.errorText = null
     this.emit()
-    const query = `room=${encodeURIComponent(this.room)}&name=${encodeURIComponent(this.displayName)}`
+    const parts = [
+      `room=${encodeURIComponent(this.room)}`,
+      `name=${encodeURIComponent(this.displayName)}`
+    ]
+    if (this.password) parts.push(`password=${encodeURIComponent(this.password)}`)
+    const query = parts.join('&')
     let socket: MeetingSocket
     try {
       socket = this.openSocket(query)
@@ -325,7 +350,8 @@ export class MeshMeetingClient {
       const old = this.audioTrack
       this.audioTrack = next
       next.onended = () => this.handleTrackEnded(next, 'audio')
-      for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'audio', next)
+      this.syncAudioMixSources()
+      this.applyAudioSenderToAllPeers()
       old.stop()
       await this.refreshDevices()
       this.emit()
@@ -379,6 +405,126 @@ export class MeshMeetingClient {
     this.emit()
   }
 
+  /** 当前应发给对端的音轨：有共享系统声音时是 WebAudio 混音轨（麦克风 AEC 处理后 + 系统声音） */
+  private audioOutTrack(): MediaStreamTrack | null {
+    if (this.screenAudioTrack) {
+      if (this.audioMix?.track) return this.audioMix.track
+      if (!this.audioTrack) return this.screenAudioTrack
+    }
+    return this.audioTrack
+  }
+
+  private applyAudioSenderToAllPeers(): void {
+    const track = this.audioOutTrack()
+    for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'audio', track)
+  }
+
+  /** 初始化混音图（只有拿到共享系统声音轨后才建） */
+  private buildAudioMix(): void {
+    if (this.audioMix || typeof AudioContext === 'undefined' || typeof MediaStream === 'undefined') {
+      return
+    }
+    try {
+      const ctx = new AudioContext()
+      const dest = ctx.createMediaStreamDestination()
+      const track = dest.stream.getAudioTracks()[0]
+      if (!track) {
+        void ctx.close().catch(() => undefined)
+        return
+      }
+      const micGain = ctx.createGain()
+      const screenGain = ctx.createGain()
+      micGain.gain.value = 0
+      screenGain.gain.value = AUDIO_MIX_GAIN
+      micGain.connect(dest)
+      screenGain.connect(dest)
+      this.audioMix = { ctx, dest, micGain, screenGain, micSource: null, screenSource: null, track }
+    } catch (err) {
+      console.warn('[meet] 初始化系统声音混音失败：', err)
+    }
+  }
+
+  /**
+   * 把麦克风与系统声音接到混音图：麦克风轨本身在 getUserMedia 里已启用
+   * `echoCancellation / noiseSuppression / autoGainControl`，这里只做无损叠加，
+   * 不绕过浏览器 AEC；麦克风静音（`localAudio=false`）时增益归零，系统声音保持可听。
+   */
+  private syncAudioMixSources(): void {
+    const mix = this.audioMix
+    if (!mix) return
+    try {
+      mix.micSource?.disconnect()
+    } catch {
+      // 已断开
+    }
+    mix.micSource = null
+    try {
+      mix.screenSource?.disconnect()
+    } catch {
+      // 已断开
+    }
+    mix.screenSource = null
+    try {
+      if (this.audioTrack) {
+        mix.micSource = mix.ctx.createMediaStreamSource(new MediaStream([this.audioTrack]))
+        mix.micSource.connect(mix.micGain)
+      }
+    } catch (err) {
+      console.warn('[meet] 接入麦克风混音失败：', err)
+    }
+    try {
+      if (this.screenAudioTrack) {
+        mix.screenSource = mix.ctx.createMediaStreamSource(new MediaStream([this.screenAudioTrack]))
+        mix.screenSource.connect(mix.screenGain)
+      }
+    } catch (err) {
+      console.warn('[meet] 接入系统声音混音失败：', err)
+    }
+    mix.micGain.gain.value = this.localAudio && this.audioTrack ? AUDIO_MIX_GAIN : 0
+    mix.screenGain.gain.value = this.screenAudioTrack ? AUDIO_MIX_GAIN : 0
+    void mix.ctx.resume().catch(() => undefined)
+  }
+
+  private disposeAudioMix(): void {
+    const mix = this.audioMix
+    if (!mix) return
+    this.audioMix = null
+    try {
+      mix.micSource?.disconnect()
+      mix.screenSource?.disconnect()
+      mix.micGain.disconnect()
+      mix.screenGain.disconnect()
+      mix.track.stop()
+    } catch {
+      // 已清理
+    }
+    void mix.ctx.close().catch(() => undefined)
+  }
+
+  /** 结束系统声音轨道并释放混音图，把发送音轨切回麦克风 */
+  private stopScreenAudio(): void {
+    const track = this.screenAudioTrack
+    if (!track) return
+    this.screenAudioTrack = null
+    track.onended = null
+    try {
+      track.stop()
+    } catch {
+      // 已结束
+    }
+    this.disposeAudioMix()
+    this.applyAudioSenderToAllPeers()
+  }
+
+  /** 仅 Windows Electron 桌面壳支持系统音频 loopback（Electron 其它平台不提供） */
+  private supportsDesktopSystemAudio(): boolean {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
+    const hasDesktopBridge = Boolean(
+      (window as unknown as { fizzDisplayPicker?: unknown }).fizzDisplayPicker
+    )
+    return hasDesktopBridge && /Windows/i.test(navigator.userAgent || '')
+  }
+
   private handleTrackEnded(track: MediaStreamTrack, kind: 'audio' | 'video'): void {
     // 设备被拔走才触发；只清理「当前正挂在会话上的那一条」，换设备停旧轨不会误清新轨
     if (this.closed) return
@@ -386,7 +532,8 @@ export class MeshMeetingClient {
       if (this.audioTrack !== track) return
       this.audioTrack = null
       this.localAudio = false
-      for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'audio', null)
+      this.syncAudioMixSources()
+      this.applyAudioSenderToAllPeers()
     } else {
       if (this.cameraTrack !== track) return
       this.cameraTrack = null
@@ -427,10 +574,9 @@ export class MeshMeetingClient {
         this.localAudio = !this.localAudio
         this.audioTrack.enabled = this.localAudio
       }
-      if (this.audioTrack) {
-        this.audioTrack.enabled = this.localAudio
-        for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'audio', this.audioTrack)
-      }
+      if (this.audioTrack) this.audioTrack.enabled = this.localAudio
+      this.syncAudioMixSources()
+      this.applyAudioSenderToAllPeers()
       this.syncLocalPreview()
       this.broadcastMediaState()
       this.emit()
@@ -501,26 +647,60 @@ export class MeshMeetingClient {
       if (this.screenTrack) {
         this.stopScreenShare()
       } else {
-        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
-        if (this.closed) return stream.getTracks().forEach(track => track.stop())
+        const includeSystemAudio = this.supportsDesktopSystemAudio()
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: includeSystemAudio
+        })
+        if (this.closed) {
+          stream.getTracks().forEach((item) => item.stop())
+          return
+        }
         const track = stream.getVideoTracks()[0]
-        if (!track || track.readyState === 'ended') return
+        if (!track || track.readyState === 'ended') {
+          stream.getTracks().forEach((item) => item.stop())
+          return
+        }
+        const screenAudio = stream.getAudioTracks?.()[0] ?? null
         this.screenTrack = track
         track.onended = () => {
           if (!this.closed && this.screenTrack === track) this.stopScreenShare()
         }
+        if (screenAudio) {
+          this.screenAudioTrack = screenAudio
+          screenAudio.onended = () => {
+            if (!this.closed && this.screenAudioTrack === screenAudio) this.stopScreenAudio()
+          }
+          this.buildAudioMix()
+          this.syncAudioMixSources()
+        }
         for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'video', this.screenTrack)
+        this.applyAudioSenderToAllPeers()
         this.syncLocalPreview()
         this.broadcastMediaState()
         this.emit()
       }
     } catch (err) {
-      // 用户主动取消屏幕选择器不报错弹 toast
-      if (err && (err as DOMException).name === 'NotAllowedError') return
+      // 用户主动取消屏幕选择器不报错弹 toast；桌面壳 callback(null) 拒绝时
+      // Chromium/Electron 可能落成 "Invalid capture constraints"（不是 NotAllowedError）
+      if (this.isScreenShareCancelled(err)) return
       this.onNotice?.('error', this.mediaErrorText(err, '屏幕共享'))
     } finally {
       this.openingVideo = false
     }
+  }
+
+  /** 屏幕选择被用户取消 / 拒绝：各端形态不统一，统一在这里吞掉，不弹错误 toast */
+  private isScreenShareCancelled(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false
+    const shape = err as { name?: unknown; message?: unknown }
+    if (shape.name === 'NotAllowedError' || shape.name === 'AbortError') return true
+    const message = typeof shape.message === 'string' ? shape.message.toLowerCase() : ''
+    return (
+      message.includes('invalid capture constraints') ||
+      message.includes('permission denied') ||
+      message.includes('not allowed')
+    )
   }
 
   private stopScreenShare(): void {
@@ -533,6 +713,7 @@ export class MeshMeetingClient {
     } catch {
       // 已结束
     }
+    this.stopScreenAudio()
     const restore = this.localVideo && this.cameraTrack?.enabled ? this.cameraTrack : null
     for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'video', restore)
     this.syncLocalPreview()
@@ -741,7 +922,8 @@ export class MeshMeetingClient {
     }
 
     // 加入前本地已开的麦 / 摄像头补挂到对应 sender
-    if (this.audioTrack) void pc.getTransceivers()[0]!.sender.replaceTrack(this.audioTrack).catch(() => undefined)
+    const initialAudio = this.audioOutTrack()
+    if (initialAudio) void pc.getTransceivers()[0]!.sender.replaceTrack(initialAudio).catch(() => undefined)
     const initialVideo = this.screenTrack ?? (this.localVideo ? this.cameraTrack : null)
     if (initialVideo) void pc.getTransceivers()[1]!.sender.replaceTrack(initialVideo).catch(() => undefined)
 
@@ -1197,13 +1379,16 @@ export class MeshMeetingClient {
   }
 
   private stopAllLocalMedia(): void {
-    for (const track of [this.audioTrack, this.cameraTrack, this.screenTrack]) {
+    const screenAudio = this.screenAudioTrack
+    this.screenAudioTrack = null
+    for (const track of [this.audioTrack, this.cameraTrack, this.screenTrack, screenAudio]) {
       try {
         track?.stop()
       } catch {
         // 忽略
       }
     }
+    this.disposeAudioMix()
     this.audioTrack = null
     this.cameraTrack = null
     this.screenTrack = null
