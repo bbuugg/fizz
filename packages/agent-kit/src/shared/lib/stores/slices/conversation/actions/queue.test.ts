@@ -41,6 +41,7 @@ function makeStore() {
     mutateConversationQueue: vi.fn(async (_id: string, _operations: ConversationQueueOperation[]): Promise<ConversationQueueState> => ({ items: [], paused: false, pausedReason: null })),
     getConversationQueue: vi.fn(async (_id: string): Promise<ConversationQueueState> => ({ items: [], paused: false, pausedReason: null })),
     pumpConversationQueue: vi.fn(async () => ({ started: true })),
+    activeRun: vi.fn(async () => ({ run: null as null | { conversationId: string; requestId: string; assistantMessageId?: string } })),
     setConversationTarget: vi.fn(async () => ({ ok: true })),
     abort: vi.fn(async (): Promise<{ aborted?: boolean; ok?: boolean }> => ({ ok: true })),
     removeSteer: vi.fn(async (_conversationId: string, _id: string, _requeue?: boolean): Promise<import('@fizz/contracts/agent-api').SteerRemoveResult> => ({ ok: true, removed: true })),
@@ -202,6 +203,44 @@ describe('pump：服务端按会话派发', () => {
     expect(runRound).not.toHaveBeenCalled()
     expect(api.pumpConversationQueue).toHaveBeenCalledTimes(1)
     expect(api.pumpConversationQueue).toHaveBeenCalledWith(OTHER, { force: undefined })
+  })
+
+  it('force 点击发现本地仍标运行但服务端已空闲：清掉陈旧标记后照常派发', async () => {
+    const { api, state, queueIn, pump } = makeStore()
+    queueIn(OTHER, ['下一条'])
+    state.runningConversations = { [OTHER]: true }
+    api.activeRun.mockResolvedValueOnce({ run: null })
+
+    await pump(OTHER, { force: true })
+
+    expect(api.activeRun).toHaveBeenCalledWith(OTHER)
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(OTHER, { force: true })
+    expect((state.runningConversations as Record<string, boolean>)[OTHER]).toBeUndefined()
+  })
+
+  it('force 点击探测到服务端确实仍在跑：不并开新一轮，保留运行标记', async () => {
+    const { api, state, queueIn, pump } = makeStore()
+    queueIn(OTHER, ['下一条'])
+    state.runningConversations = { [OTHER]: true }
+    api.activeRun.mockResolvedValueOnce({
+      run: { conversationId: OTHER, requestId: 'run-1' }
+    })
+
+    await pump(OTHER, { force: true })
+
+    expect(api.pumpConversationQueue).not.toHaveBeenCalled()
+    expect((state.runningConversations as Record<string, boolean>)[OTHER]).toBe(true)
+  })
+
+  it('派发成功后主动回读权威队列并探测新一轮（不依赖推送事件到达）', async () => {
+    const { api, queueIn, pump } = makeStore()
+    queueIn(FOCUS, ['下一条'])
+
+    await pump(FOCUS, { force: true })
+
+    expect(api.pumpConversationQueue).toHaveBeenCalledWith(FOCUS, { force: true })
+    await vi.waitFor(() => expect(api.getConversationQueue).toHaveBeenCalledWith(FOCUS))
+    await vi.waitFor(() => expect(api.activeRun).toHaveBeenCalledWith(FOCUS))
   })
 })
 

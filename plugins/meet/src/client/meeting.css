@@ -226,13 +226,24 @@
   aspect-ratio: auto;
 }
 
-.fm-tile:is(:fullscreen, :-webkit-full-screen) {
+/* 舞台内全屏：只保留被放大那一格，其余参会者画面隐藏（不是浏览器全屏） */
+.fm-grid[data-fullscreen='true'] {
+  height: 100%;
+  min-height: 0;
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+}
+
+.fm-grid[data-fullscreen='true'] .fm-tile:not([data-fullscreen='true']) {
+  display: none;
+}
+
+.fm-tile[data-fullscreen='true'] {
   aspect-ratio: auto;
   width: 100%;
   height: 100%;
   max-height: none;
-  border-radius: 0;
-  border: none;
   background: #000;
 }
 
@@ -325,7 +336,7 @@
   pointer-events: none;
 }
 
-.fm-tile[data-picture='false']:not(:fullscreen) .fm-tile-bar {
+.fm-tile[data-picture='false']:not([data-fullscreen='true']) .fm-tile-bar {
   background: transparent;
   color: var(--foreground);
 }

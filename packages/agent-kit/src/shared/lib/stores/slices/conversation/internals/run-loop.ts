@@ -1021,6 +1021,36 @@ export function createConversationRunLoop(ctx: ConvCore) {
   };
 
   /**
+   * 服务端已派发下一轮后的主动对账（不把界面更新完全押在一条推送事件上）。
+   *
+   * 桌面端状态推送走主进程 WS → IPC 转发，偶发丢 `conversation:started` /
+   * `queue-changed` 时，会出现「消息发出去了、队列还显示发送下一条、AI 回复不出现，
+   * 切标签/刷新才好」。这里在 `pumpConversationQueue` 返回 `started: true` 后：
+   * 1. 重读一次服务端权威队列（移除已派发条目）；
+   * 2. 主动探一次 activeRun，本端还没订阅这一轮就 `attachRun` 接上直播/回放。
+   * 只接不派发，且 `attachRun` / 状态事件两条路各自去重。
+   */
+  const resyncStartedQueueTurn = (conversationId: string): void => {
+    void refreshConversationQueue(conversationId);
+    if (!get().slices[conversationId]) return;
+    void (async () => {
+      if (get().runningConversations[conversationId]) return;
+      const run = await peekActiveRun(conversationId, 2);
+      if (!run) return;
+      if (get().runningConversations[conversationId]) return;
+      if (readSlice(conversationId).streaming) return;
+      try {
+        await attachRun(conversationId, {
+          requestId: run.requestId,
+          assistantId: run.assistantMessageId,
+        });
+      } catch {
+        // 接流失败不吞掉队列：状态事件或下次恢复还会再接
+      }
+    })();
+  };
+
+  /**
    * 队列泵：这条会话没在跑且队列非空时，弹出第一条开新一轮（`settleRound` 收尾时也会
    * 再调它，形成「一条接一条」的链式执行）。正在跑 / 队列空都不动。
    *
@@ -1033,11 +1063,24 @@ export function createConversationRunLoop(ctx: ConvCore) {
   ): Promise<void> => {
     const conversationId = resolveConvId(scope);
     if (!conversationId) return;
-    if (get().runningConversations[conversationId]) return;
-    if (readSlice(conversationId).preparingSend) return;
-    if (!opts?.force && readSlice(conversationId).queuePaused) return;
     const api = get().getApi();
     if (!api) return;
+    if (get().runningConversations[conversationId]) {
+      if (!opts?.force) return;
+      // 显式点击「发送下一条」：本地仍标运行但界面按空闲处理，可能只是上一轮结束的状态
+      // 没同步到（推送丢失）。以服务端 activeRun 为准，确认未在跑才清掉陈旧标记继续派发。
+      let active: ChatRunSummary | null = null;
+      try {
+        ({ run: active } = await api.activeRun(conversationId));
+      } catch {
+        return;
+      }
+      if (active) return;
+      if (get().getApi() !== api) return;
+      markRunning(conversationId, false);
+    }
+    if (readSlice(conversationId).preparingSend) return;
+    if (!opts?.force && readSlice(conversationId).queuePaused) return;
     try {
       do {
         await flushQueueWrites(conversationId);
@@ -1046,7 +1089,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
       if (get().getApi() !== api || get().runningConversations[conversationId] || readSlice(conversationId).preparingSend) return;
       if (!opts?.force && readSlice(conversationId).queuePaused) return;
       // 客户端只请求服务端派发；浏览器断开后队列仍由服务端在自然收尾时续发。
-      await api.pumpConversationQueue(conversationId, { force: opts?.force });
+      const result = await api.pumpConversationQueue(conversationId, { force: opts?.force });
+      if (result.started) resyncStartedQueueTurn(conversationId);
     } catch (err) {
       get().setError(errorMessage(err));
     }
@@ -1697,6 +1741,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
     peekActiveRun,
     pump,
     reconcileDroppedRound,
+    resyncStartedQueueTurn,
     runRound,
     settleRound,
   };

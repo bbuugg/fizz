@@ -9,7 +9,19 @@ import { defineConfig } from 'vite'
  * `SyntaxError: Named export 'x' not found`（`cron-parser` 实测如此，server 端已踩过）。
  * 与 `apps/server/vite.config.ts` 共用同一份清单，别只改一边。
  */
-const BUNDLED_DEPS = ['cron-parser', 'luxon', '@xterm/headless', '@xterm/addon-serialize']
+const BUNDLED_DEPS = [
+  'cron-parser',
+  'luxon',
+  '@xterm/headless',
+  '@xterm/addon-serialize',
+  /*
+   * Vite 8 / rolldown 的 oxc transform 遇到带标签模板（如 `String.raw`）会注入
+   * `import ... from "@oxc-project/runtime/helpers/..."`。它不是生产依赖，
+   * 留成 external 会让打包后的主进程启动即报 ERR_MODULE_NOT_FOUND；
+   * 必须交给 rolldown 内联（它的内置 runtime 会提供这些 helper）。
+   */
+  '@oxc-project/runtime'
+]
 
 /**
  * desktop 主进程构建：ESM（Electron 28+ 原生支持）。

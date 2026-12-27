@@ -30,6 +30,7 @@ export function createQueueActions(
     hasPendingQueueWrites,
     beginQueueTransition,
     runRound,
+    resyncStartedQueueTurn,
     resolveConvId,
     scopedSettingsOf,
   } = ctx;
@@ -222,6 +223,7 @@ export function createQueueActions(
               conversationId,
               readSlice(conversationId).queuedMessages.filter((m) => m.id !== id),
             );
+            resyncStartedQueueTurn(conversationId);
             return true;
           }
           get().setError(errorMessage(err));
@@ -244,6 +246,7 @@ export function createQueueActions(
         conversationId,
         readSlice(conversationId).queuedMessages.filter((m) => m.id !== id),
       );
+      resyncStartedQueueTurn(conversationId);
       return true;
     },
     /**

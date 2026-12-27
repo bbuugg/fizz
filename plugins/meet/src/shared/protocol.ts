@@ -6,9 +6,12 @@
  * 信令协议（内置信令 hub `src/server/hub.ts` 与外部信令服务器
  * `signaling-server/server.mjs` 共用，外部实现必须兼容这一份）：
  *
- * 连接：`ws(s)://<地址>?room=<房间号>&name=<昵称>&token=<可选令牌>`
+ * 连接：`ws(s)://<地址>?room=<房间号>&name=<昵称>&password=<房间密码>&token=<可选令牌>`
  * - 入房连接必须有合法的 `room`（1–64 位，不含空白/控制字符）；
- * - 仅查询房间列表的连接不带 `room`，连上后发 `{ type: 'list-rooms' }`。
+ * - `password` 可选（≤ 64 字符）：新房间带着密码建立即启用房间密码，已有加密房间必须匹配
+ *   才能入房（不匹配回 `error` 并关闭）；
+ * - 仅查询房间列表的连接不带 `room`，连上后发 `{ type: 'list-rooms' }`；服务器回
+ *   `rooms` 后该连接保持不断开，房间新建 / 人数变化 / 回收时会继续推送 `rooms`。
  *
  * 上行（客户端 → 服务器）：
  * - `{ type: 'signal', to, data }`  定向转发 WebRTC 信令，`data.kind` 为 `offer | answer | ice`；
@@ -20,7 +23,7 @@
  * - `peer-joined { peer }` / `peer-left { peerId }`  成员进出广播；
  * - `signal { from, fromName, data }`  `from` 由服务器盖章，客户端无法冒充；
  * - `chat-relay { from, name, message }`  文字兜底转发；
- * - `pong { at }`；`error { message }`；`rooms { rooms, maxRoomSize }`（房间列表响应）。
+ * - `pong { at }`；`error { message }`；`rooms { rooms, maxRoomSize }`（房间列表响应与后续推送）。
  */
 
 export const CHANNEL_LABEL = 'fizz-meet-room'
@@ -32,6 +35,8 @@ export const MAX_FILE_SIZE = 200 * 1024 * 1024
 export const MAX_SIGNAL_FRAME_BYTES = 1024 * 1024
 export const MAX_CHAT_CHARS = 4000
 export const DEFAULT_MAX_ROOM_SIZE = 12
+/** 房间密码最长字符数（明文只随入房查询串发送，不落房间列表） */
+export const MAX_ROOM_PASSWORD_CHARS = 64
 /** 外部信令服务器房间列表扩展（可选，不实现时客户端超时降级为手动输入房间号） */
 export const LIST_ROOMS_REQUEST = 'list-rooms'
 export const LIST_ROOMS_RESPONSE = 'rooms'
@@ -63,6 +68,8 @@ export interface RoomSummary {
   id: string
   count: number
   startedAt: number
+  /** 该房间是否设置了密码（只告知状态，绝不下发密码本身） */
+  hasPassword?: boolean
 }
 
 export function normalizeRoomId(raw: unknown): string | null {
@@ -72,6 +79,17 @@ export function normalizeRoomId(raw: unknown): string | null {
   // 控制字符与空白会让房间名在复制/展示时出歧义
   if (/[\s\0-\x1f\x7f]/.test(id)) return null
   return id
+}
+
+/**
+ * 规范化可选的房间密码：未提供 = 空串（不加密）；超长 / 非字符串 = null（拒绝入房）。
+ * 密码按原样保留（不 trim），避免首尾空格被悄悄改掉导致两端不一致。
+ */
+export function normalizeRoomPassword(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return ''
+  if (typeof raw !== 'string') return null
+  if (raw.length > MAX_ROOM_PASSWORD_CHARS) return null
+  return raw
 }
 
 export function normalizePeerName(raw: unknown): string {
@@ -147,7 +165,12 @@ export function parseRoomListResponse(
       typeof item.count === 'number' && Number.isFinite(item.count) ? Math.max(0, Math.floor(item.count)) : 0
     const startedAt =
       typeof item.startedAt === 'number' && Number.isFinite(item.startedAt) ? item.startedAt : Date.now()
-    rooms.push({ id, count, startedAt })
+    const hasPassword = item.hasPassword === true
+    rooms.push(
+      hasPassword
+        ? { id, count, startedAt, hasPassword: true }
+        : { id, count, startedAt }
+    )
   }
   const maxRoomSize = typeof msg.maxRoomSize === 'number' ? clampRoomSize(msg.maxRoomSize) : undefined
   return maxRoomSize === undefined ? { rooms } : { rooms, maxRoomSize }

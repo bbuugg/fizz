@@ -26,6 +26,94 @@ const eventListeners = new Set<(event: ServerEvent) => void>()
 
 let socket: StateSocket | null = null
 let connecting = false
+/** 最近一次收到服务端任意帧的时间（init / snapshot / list-patch / event / pong 都算） */
+let lastReceivedAt = 0
+/**
+ * 应用层心跳：仅靠 socket close 事件检测不到「半死」连接（桌面 IPC 桥尤其容易）——
+ * 定时 ping，超过超时没回帧就重连；窗口回到前台、系统唤醒、网络恢复时主动探一次。
+ */
+const STATE_HEARTBEAT_INTERVAL_MS = 10_000
+const STATE_HEARTBEAT_TIMEOUT_MS = 30_000
+/** 回到前台时若距上次收帧超过这个时长，直接重连（不等下一拍心跳） */
+const STATE_RESUME_STALE_MS = 15_000
+/** 回到前台探活的等待上限：ping 后这么久没有任何帧回来就重连 */
+const STATE_PROBE_TIMEOUT_MS = 5000
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+let probeTimer: ReturnType<typeof setTimeout> | null = null
+/** 每收到一帧 +1：probe 用它判断期间是否真的收到了回帧（避免同一毫秒 Date.now 相等误判） */
+let receiveSeq = 0
+
+function unrefTimer(timer: unknown): void {
+  ;(timer as { unref?: () => void } | null)?.unref?.()
+}
+
+function clearProbeTimer(): void {
+  if (probeTimer !== null) {
+    clearTimeout(probeTimer)
+    probeTimer = null
+  }
+}
+
+function touchReceived(): void {
+  receiveSeq += 1
+  lastReceivedAt = Date.now()
+  clearProbeTimer()
+}
+
+function ensureHeartbeat(): void {
+  if (heartbeatTimer !== null) return
+  heartbeatTimer = setInterval(() => {
+    const current = socket
+    if (!current) return
+    if (Date.now() - lastReceivedAt > STATE_HEARTBEAT_TIMEOUT_MS) {
+      reconnectStateSocket()
+      return
+    }
+    try {
+      current.send(JSON.stringify({ type: 'ping' }))
+    } catch {
+      // 连接正在关闭：交给 close 事件
+    }
+  }, STATE_HEARTBEAT_INTERVAL_MS)
+  unrefTimer(heartbeatTimer)
+}
+
+/** 窗口回到前台 / 网络恢复时探活：健康则只发一条 ping，异常则在超时后重建连接 */
+function probeStateSocket(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+  const current = socket
+  if (!current) {
+    ensureSocket()
+    return
+  }
+  if (Date.now() - lastReceivedAt > STATE_RESUME_STALE_MS) {
+    reconnectStateSocket()
+    return
+  }
+  try {
+    current.send(JSON.stringify({ type: 'ping' }))
+  } catch {
+    reconnectStateSocket()
+    return
+  }
+  clearProbeTimer()
+  const sentSeq = receiveSeq
+  probeTimer = setTimeout(() => {
+    probeTimer = null
+    if (socket === current && receiveSeq === sentSeq) reconnectStateSocket()
+  }, STATE_PROBE_TIMEOUT_MS)
+  unrefTimer(probeTimer)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('focus', probeStateSocket)
+  window.addEventListener('online', probeStateSocket)
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') probeStateSocket()
+  })
+}
 
 function emit(key: string): void {
   listeners.get(key)?.forEach((cb) => cb())
@@ -54,9 +142,15 @@ function ensureSocket(): void {
   }
   socket = s
   connecting = false
+  lastReceivedAt = Date.now()
+  ensureHeartbeat()
+  s.onOpen?.(() => {
+    if (socket === s) touchReceived()
+  })
 
   s.onMessage((data) => {
     if (socket !== s) return
+    touchReceived()
     let msg: {
       type?: string
       snapshots?: Record<string, unknown>
@@ -99,6 +193,8 @@ function ensureSocket(): void {
     // 已经换成新连接了（见 `reconnectStateSocket`）：旧连接的收尾别把新 socket 清掉
     if (socket !== s) return
     socket = null
+    lastReceivedAt = 0
+    clearProbeTimer()
     // 服务端重启 / 网络抖动：稍后重连（重连后服务端会重新下发 `init` 全量）
     setTimeout(ensureSocket, 1000)
   })
@@ -112,12 +208,14 @@ function ensureSocket(): void {
  * 没有现存连接就直接建一条。
  */
 export function reconnectStateSocket(): void {
+  clearProbeTimer()
   const previous = socket
   if (!previous) {
     ensureSocket()
     return
   }
   socket = null
+  lastReceivedAt = 0
   previous.close()
   ensureSocket()
 }

@@ -42,7 +42,6 @@ interface TrackedSocket extends WebSocket {
 }
 
 const WS_OPEN = 1
-const LIST_IDLE_MS = 30_000
 const HEARTBEAT_MS = 30_000
 
 function rejectUpgrade(socket: Duplex, status: number, text: string): void {
@@ -65,10 +64,28 @@ function rawToText(data: unknown): string {
 export async function startEmbeddedSignalingServer(
   options: EmbeddedSignalingOptions
 ): Promise<EmbeddedSignalingHandle> {
+  const watchSockets = new Set<TrackedSocket>()
+  const broadcastRooms = (rooms: ReturnType<MeetingHub['listRooms']>): void => {
+    if (watchSockets.size === 0) return
+    const payload = JSON.stringify({
+      type: LIST_ROOMS_RESPONSE,
+      rooms,
+      maxRoomSize: options.maxRoomSize
+    })
+    for (const ws of watchSockets) {
+      if (ws.readyState !== WS_OPEN) continue
+      try {
+        ws.send(payload)
+      } catch {
+        // 连接正在关闭
+      }
+    }
+  }
   const hub = new MeetingHub({
     iceServers: options.iceServers,
     maxRoomSize: options.maxRoomSize,
-    maxRooms: options.maxRooms
+    maxRooms: options.maxRooms,
+    onRoomsChanged: broadcastRooms
   })
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SIGNAL_FRAME_BYTES })
 
@@ -81,16 +98,11 @@ export async function startEmbeddedSignalingServer(
     }
   }
 
-  /** 仅查询房间列表的连接（不带 room 参数） */
+  /** 仅查询房间列表的连接（不带 room 参数）；发出 list-rooms 后保持连接即可收到房间变化推送 */
   const handleListSocket = (ws: TrackedSocket): void => {
-    const idleTimer = setTimeout(() => {
-      try {
-        ws.close(1000, 'idle')
-      } catch {
-        // 忽略
-      }
-    }, LIST_IDLE_MS)
-    ws.on('close', () => clearTimeout(idleTimer))
+    ws.on('close', () => {
+      watchSockets.delete(ws)
+    })
     ws.on('message', (raw: unknown) => {
       ws.isAlive = true
       const msg = parseJsonObject(rawToText(raw))
@@ -104,6 +116,7 @@ export async function startEmbeddedSignalingServer(
           sendJson(ws, { type: 'error', message: '房间列表已关闭，请直接输入房间号加入' })
           return
         }
+        watchSockets.add(ws)
         sendJson(ws, {
           type: LIST_ROOMS_RESPONSE,
           rooms: hub.listRooms(),

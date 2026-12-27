@@ -17,7 +17,14 @@ import { defineConfig } from 'vite'
  * `SyntaxError: Named export 'x' not found`，进程起不来（`cron-parser` 实测如此）。
  * 交给 rollup 内联则由它的 CJS interop 兜住。
  */
-const BUNDLED_DEPS = ['cron-parser', 'luxon', '@xterm/headless', '@xterm/addon-serialize']
+const BUNDLED_DEPS = [
+  'cron-parser',
+  'luxon',
+  '@xterm/headless',
+  '@xterm/addon-serialize',
+  // 与 desktop 主进程同源：Vite 8 / oxc 注入的 runtime helper 不能留成 external（见 apps/desktop/vite.main.mts）
+  '@oxc-project/runtime'
+]
 
 export default defineConfig({
   resolve: {

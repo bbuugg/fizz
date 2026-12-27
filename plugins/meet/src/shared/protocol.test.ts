@@ -9,6 +9,7 @@ import {
   encodeBinaryFrame,
   normalizePeerName,
   normalizeRoomId,
+  normalizeRoomPassword,
   normalizeSignalingToken,
   normalizeSignalingUrl,
   parseRoomListResponse
@@ -93,6 +94,16 @@ describe('外部信令地址与房间列表', () => {
     expect(parsed.searchParams.get('name')).toBe('小 明')
   })
 
+  it('normalizeRoomPassword：缺省为空串、保留原样、超长与非字符串拒绝', () => {
+    expect(normalizeRoomPassword(undefined)).toBe('')
+    expect(normalizeRoomPassword(null)).toBe('')
+    expect(normalizeRoomPassword('  pass 1 ')).toBe('  pass 1 ')
+    expect(normalizeRoomPassword('')).toBe('')
+    expect(normalizeRoomPassword('x'.repeat(64))).toBe('x'.repeat(64))
+    expect(normalizeRoomPassword('x'.repeat(65))).toBeNull()
+    expect(normalizeRoomPassword(123)).toBeNull()
+  })
+
   it('parseRoomListResponse 收敛房间项，形状不对返回 null', () => {
     expect(parseRoomListResponse({ type: 'welcome' })).toBeNull()
     const parsed = parseRoomListResponse({
@@ -111,6 +122,16 @@ describe('外部信令地址与房间列表', () => {
       { id: 'room-1', count: 2, startedAt: 1000 },
       { id: 'room-2', count: 0, startedAt: expect.any(Number) }
     ])
+
+    const withPassword = parseRoomListResponse({
+      type: 'rooms',
+      rooms: [
+        { id: 'locked', count: 1, startedAt: 1, hasPassword: true },
+        { id: 'open', count: 1, startedAt: 1, hasPassword: 'yes' }
+      ]
+    })!
+    expect(withPassword.rooms[0]?.hasPassword).toBe(true)
+    expect(withPassword.rooms[1]?.hasPassword).toBeUndefined()
   })
 })
 

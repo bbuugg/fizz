@@ -18,7 +18,7 @@
  * 所以别在这里做「切换标签就重来一遍」的事 —— 插件面里的状态留在内存里更好。
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Settings } from 'lucide-react'
+import { RefreshCw, Settings } from 'lucide-react'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getToolTab, setToolTabTitle } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import {
@@ -38,6 +38,7 @@ import {
   usePluginViewStackState
 } from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
+import { refreshPluginTab } from '@fizz/agent-kit/features/plugins/plugin-tab-refresh'
 import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
 import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
@@ -70,9 +71,12 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
   const stack = usePluginViewStackState(tabKey)
   const top = stack.active[stack.active.length - 1]
 
-  // 插件有设置项时，在面板快捷菜单（web 标签条右端 / 手机顶栏右侧动作抽屉）里加「设置」直达入口
+  // 面板快捷菜单（web 标签条右端 / 手机顶栏操作抽屉）：刷新 + 设置直达
   const pluginId = tool?.pluginId ?? null
   const api = app.api
+  // `app` 每次渲染都是新对象，不能进面板操作项的 useMemo 依赖（会让菜单每帧重新登记）
+  const appRef = useRef(app)
+  appRef.current = app
   const [metaState, setMetaState] = useState<{
     id: string
     meta: PluginSettingsEntryMeta | null
@@ -93,20 +97,26 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
   const settingsTitle = meta
     ? localizePluginText(meta.i18n, language, 'name', meta.name) || meta.name
     : (tool?.label ?? '')
-  const panelActions = useMemo<PanelActionItem[]>(
-    () =>
-      hasSettings && pluginId
-        ? [
-            {
-              id: 'plugin-settings',
-              label: t('设置'),
-              icon: <Settings />,
-              onSelect: () => openPluginSettingsPage(pluginId, settingsTitle)
-            }
-          ]
-        : NO_PANEL_ACTIONS,
-    [hasSettings, pluginId, settingsTitle, t]
-  )
+  const panelActions = useMemo<PanelActionItem[]>(() => {
+    if (!pluginId) return NO_PANEL_ACTIONS
+    const items: PanelActionItem[] = [
+      {
+        id: 'plugin-reload',
+        label: t('刷新'),
+        icon: <RefreshCw />,
+        onSelect: () => refreshPluginTab(appRef.current, tabKey)
+      }
+    ]
+    if (hasSettings) {
+      items.push({
+        id: 'plugin-settings',
+        label: t('设置'),
+        icon: <Settings />,
+        onSelect: () => openPluginSettingsPage(pluginId, settingsTitle)
+      })
+    }
+    return items
+  }, [hasSettings, pluginId, settingsTitle, t, tabKey])
   useRegisterPanelActions(pluginId ? tabKey : null, panelActions)
 
   // 栈内多页共用一个标签 key，关闭 / 刷新守卫由这里统一向当前活动栈各页询问。

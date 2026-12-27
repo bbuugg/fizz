@@ -19,8 +19,21 @@ import {
   type SystemNotice
 } from '../shared/window'
 import type { ZoomAction } from '../shared/keys'
+import { DISPLAY_PICKER_IPC, type DisplayPickerBridge } from '../shared/display-picker'
 
 contextBridge.exposeInMainWorld('fizzHost', createAgentTransportBridge())
+
+// 屏幕共享来源选择器（主窗口渲染端的 Dialog）：主进程推事件、preload 暴露订阅与回传桥
+const displayPicker: DisplayPickerBridge = {
+  onRequest(cb) {
+    const listener = (_event: unknown, request: Parameters<typeof cb>[0]): void => cb(request)
+    ipcRenderer.on(DISPLAY_PICKER_IPC.request, listener)
+    return () => ipcRenderer.off(DISPLAY_PICKER_IPC.request, listener)
+  },
+  respond: (requestId: number, sourceId: string | null, options) =>
+    ipcRenderer.invoke(DISPLAY_PICKER_IPC.respond, requestId, sourceId, options)
+}
+contextBridge.exposeInMainWorld('fizzDisplayPicker', displayPicker)
 
 const windowBridge: DesktopWindowBridge = {
   minimize: () => ipcRenderer.invoke(WINDOW_IPC.minimize) as Promise<void>,

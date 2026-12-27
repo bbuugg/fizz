@@ -9,16 +9,18 @@
  * 参考 met 的 Go 信令服务（rooms / clients / join / leave / webrtc-event），按 Fizz 插件
  * `ctx.ws.handle` 模型重写：不开任何新端口，单进程内存态（插件以 `runtime: 'host'` 加载）。
  */
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   MAX_CHAT_CHARS,
   clampRoomSize,
   normalizePeerName,
   normalizeRoomId,
+  normalizeRoomPassword,
   parseJsonObject,
   sanitizeSignalData,
   type IceServerConfig,
-  type PeerInfo
+  type PeerInfo,
+  type RoomSummary
 } from '../shared/protocol'
 
 /** 最大同时房间总数规范化：0 表示不限制；缺省回退由调用方传入 */
@@ -47,10 +49,28 @@ interface RoomClient {
   conn: HubConnection
 }
 
+interface RoomPassword {
+  salt: Buffer
+  hash: Buffer
+}
+
 interface RoomState {
   id: string
   startedAt: number
+  password: RoomPassword | null
   clients: Map<string, RoomClient>
+}
+
+/** 房间密码只存加盐 SHA-256，内存里不落明文 */
+function hashRoomPassword(password: string): RoomPassword {
+  const salt = randomBytes(16)
+  const hash = createHash('sha256').update(salt).update(password, 'utf8').digest()
+  return { salt, hash }
+}
+
+function verifyRoomPassword(secret: RoomPassword, password: string): boolean {
+  const got = createHash('sha256').update(secret.salt).update(password, 'utf8').digest()
+  return got.length === secret.hash.length && timingSafeEqual(got, secret.hash)
 }
 
 export class MeetingHub {
@@ -58,20 +78,42 @@ export class MeetingHub {
   private readonly iceServers: IceServerConfig[]
   private readonly maxRoomSize: number
   private readonly maxRooms: number
+  private readonly onRoomsChanged?: (rooms: RoomSummary[]) => void
 
   constructor(
-    options: { iceServers?: IceServerConfig[]; maxRoomSize?: unknown; maxRooms?: unknown } = {}
+    options: {
+      iceServers?: IceServerConfig[]
+      maxRoomSize?: unknown
+      maxRooms?: unknown
+      /** 房间列表变化（新建 / 人数变化 / 回收）时回调，供信令层广播给房间列表订阅者 */
+      onRoomsChanged?: (rooms: RoomSummary[]) => void
+    } = {}
   ) {
     this.iceServers = options.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }]
     this.maxRoomSize = clampRoomSize(options.maxRoomSize)
     this.maxRooms = clampMaxRooms(options.maxRooms, 0)
+    this.onRoomsChanged = options.onRoomsChanged
   }
 
   /** 返回活跃的会议室列表（大厅展示用） */
-  listRooms(): Array<{ id: string; count: number; startedAt: number }> {
+  listRooms(): RoomSummary[] {
     return [...this.rooms.values()]
-      .map((room) => ({ id: room.id, count: room.clients.size, startedAt: room.startedAt }))
+      .map((room) => ({
+        id: room.id,
+        count: room.clients.size,
+        startedAt: room.startedAt,
+        ...(room.password ? { hasPassword: true } : {})
+      }))
       .sort((a, b) => b.startedAt - a.startedAt)
+  }
+
+  private notifyRoomsChanged(): void {
+    if (!this.onRoomsChanged) return
+    try {
+      this.onRoomsChanged(this.listRooms())
+    } catch {
+      // 广播失败不影响房间状态本身
+    }
   }
 
   /** 接进一条插件 WS 连接；返回随连接关闭释放资源的 disposer */
@@ -85,6 +127,12 @@ export class MeetingHub {
       conn.close(1008, 'invalid room')
       return () => undefined
     }
+    const password = normalizeRoomPassword(query.password)
+    if (password === null) {
+      conn.send(JSON.stringify({ type: 'error', message: '房间密码不合法（最多 64 个字符）' }))
+      conn.close(1008, 'invalid password')
+      return () => undefined
+    }
 
     let room = this.rooms.get(roomId)
     if (!room) {
@@ -95,8 +143,17 @@ export class MeetingHub {
         conn.close(1008, 'max rooms reached')
         return () => undefined
       }
-      room = { id: roomId, startedAt: Date.now(), clients: new Map() }
+      room = {
+        id: roomId,
+        startedAt: Date.now(),
+        password: password ? hashRoomPassword(password) : null,
+        clients: new Map()
+      }
       this.rooms.set(roomId, room)
+    } else if (room.password && !verifyRoomPassword(room.password, password)) {
+      conn.send(JSON.stringify({ type: 'error', message: '房间密码错误' }))
+      conn.close(1008, 'wrong password')
+      return () => undefined
     }
     if (room.clients.size >= this.maxRoomSize) {
       conn.send(JSON.stringify({ type: 'error', message: `房间人数已满（最多 ${this.maxRoomSize} 人）` }))
@@ -134,6 +191,7 @@ export class MeetingHub {
       } else {
         broadcastOthers({ type: 'peer-left', peerId: selfId })
       }
+      this.notifyRoomsChanged()
     }
 
     conn.send(
@@ -147,6 +205,7 @@ export class MeetingHub {
       })
     )
     broadcastOthers({ type: 'peer-joined', peer: { id: selfId, name } satisfies PeerInfo })
+    this.notifyRoomsChanged()
 
     const offMessage = conn.onMessage((raw) => {
       if (closed) return

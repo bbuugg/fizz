@@ -1156,6 +1156,7 @@ export function useAttachRemoteRun(conversationId: string | null): void {
     const existing = store.slices[conversationId];
     // 重连可能只补到了完成清单，正文仍是断线前缓存；先装载对应轮次再允许确认已读。
     if (!running && existing && isConversationRunLoaded(unseenRunId, existing)) return;
+    if (existing) void store.refreshConversationQueue(conversationId);
     void store.loadConversation(conversationId, {
       /*
        * 服务端正在跑的这一轮（队列泵 / 另一端发起）要落底：它不是本地发的，没有
