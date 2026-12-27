@@ -1,7 +1,7 @@
 {
   "id": "multi-emulator",
   "name": "多平台模拟器",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "apiVersion": 1,
   "entry": "index.ts",
   "activationEvents": [],
@@ -12,17 +12,31 @@
     "en": {
       "name": "Multi-platform Emulator",
       "description": "Retro multi-platform emulator supporting FC / NES, SFC / SNES, GBA, GB / GBC, MD / Genesis, Arcade (FBNeo), DOS (js-dos), Flash (Ruffle) and J2ME. Upload ROMs to a persistent server library and play across devices, with keyboard, touch, gamepad and fullscreen support. Commercial ROMs are not bundled.",
-      "surface.main.title": "Multi-platform Emulator"
+      "activity.title": "Multi-platform Emulator",
+      "surface.sidebar.title": "Game library",
+      "surface.game.title": "Game"
     }
   },
   "client": {
     "entry": "client.js",
+    "activity": {
+      "id": "multi-emulator",
+      "title": "多平台模拟器",
+      "surfaceId": "sidebar"
+    },
     "surfaces": [
       {
         "kind": "view",
-        "id": "main",
-        "title": "多平台模拟器",
+        "id": "sidebar",
+        "title": "游戏库",
+        "placement": "sidebar",
         "order": 0
+      },
+      {
+        "kind": "view",
+        "id": "game",
+        "title": "游戏",
+        "order": 10
       }
     ]
   }
