@@ -1,7 +1,8 @@
-/** 防回归：安卓长按不能被鼠标右键粘贴拦截，导致剪贴板读失败且系统菜单被吞。 */
+/** 防回归：安卓长按保留系统菜单；搜索产生的选区不能经「选中即复制」覆盖剪贴板。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Terminal } from '@xterm/xterm'
-import { getTerminalPasteOnRightClick } from '@fizz/agent-kit/shared/lib/terminal-prefs'
+import { getTerminalCopyOnSelect, getTerminalPasteOnRightClick } from '@fizz/agent-kit/shared/lib/terminal-prefs'
+import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import { attachTerminalInteractions } from './terminal-interactions'
 
 vi.mock('@fizz/agent-kit/shared/lib/terminal-prefs', () => ({
@@ -17,6 +18,8 @@ const readText = vi.fn<() => Promise<string>>()
 beforeEach(() => {
   readText.mockReset().mockRejectedValue(new Error('clipboard permission denied'))
   vi.mocked(getTerminalPasteOnRightClick).mockReturnValue(true)
+  vi.mocked(getTerminalCopyOnSelect).mockReturnValue(false)
+  vi.mocked(writeClipboard).mockClear()
   vi.stubGlobal('navigator', { clipboard: { readText } })
 })
 afterEach(() => {
@@ -24,7 +27,7 @@ afterEach(() => {
 })
 
 /** 只调用注册的事件处理器，不启动浏览器、不依赖 jsdom。 */
-function setup() {
+function setup(suppressCopyOnSelect?: () => boolean) {
   const listeners = new Map<string, EventListener>()
   const addEventListener = vi.fn((type: string, handler: EventListener) => {
     listeners.set(type, handler)
@@ -34,11 +37,15 @@ function setup() {
   })
   const container = { addEventListener, removeEventListener } as unknown as HTMLElement
   const disposeSelection = vi.fn()
+  let selectionChanged = () => {}
   const term = {
     hasSelection: vi.fn(() => false),
     getSelection: vi.fn(() => ''),
     focus: vi.fn(),
-    onSelectionChange: vi.fn(() => ({ dispose: disposeSelection }))
+    onSelectionChange: vi.fn((callback: () => void) => {
+      selectionChanged = callback
+      return { dispose: disposeSelection }
+    })
   }
   const sendInput = vi.fn()
   const onPasteFailed = vi.fn()
@@ -49,7 +56,8 @@ function setup() {
     applyFontSize: vi.fn(),
     sendInput,
     onPasteFailed,
-    isCurrent: () => true
+    isCurrent: () => true,
+    suppressCopyOnSelect
   })
   return {
     term,
@@ -59,6 +67,7 @@ function setup() {
     listeners,
     removeEventListener,
     disposeSelection,
+    select() { selectionChanged() },
     fire(type: string, event: object) { listeners.get(type)?.(event as Event) }
   }
 }
@@ -66,6 +75,31 @@ function setup() {
 function contextMenu(properties: Record<string, unknown> = {}) {
   return { preventDefault: vi.fn(), stopPropagation: vi.fn(), ...properties }
 }
+
+describe('搜索选区与自动复制隔离', () => {
+  it('搜索自动选择匹配项不写剪贴板；关闭搜索后手动选区恢复自动复制', () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    vi.mocked(getTerminalCopyOnSelect).mockReturnValue(true)
+    let searching = true
+    const h = setup(() => searching)
+    h.term.getSelection.mockReturnValue('matched output')
+    h.select()
+    expect(writeText).not.toHaveBeenCalled()
+    searching = false
+    h.select()
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('matched output')
+  })
+  it('非安全上下文的 pointerup 复制兜底也不能复制搜索选区或抢走搜索框焦点', () => {
+    vi.stubGlobal('navigator', { clipboard: undefined })
+    vi.mocked(getTerminalCopyOnSelect).mockReturnValue(true)
+    const h = setup(() => true)
+    h.term.getSelection.mockReturnValue('search result')
+    h.fire('pointerup', { button: 0, pointerType: 'mouse' })
+    expect(writeClipboard).not.toHaveBeenCalled()
+    expect(h.term.focus).not.toHaveBeenCalled()
+  })
+})
 
 describe('terminal context menu paste', () => {
   it.each(['touch', 'pen'])('%s 长按交给系统菜单，不主动读取剪贴板', async (pointerType) => {

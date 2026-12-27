@@ -1,6 +1,6 @@
 /** Provider 的统一列表：宿主只渲染 JSON；异步命中不能再被 cmdk 按标题二次过滤。 */
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Folder, Loader2, Play } from 'lucide-react'
+import { ChevronRight, Cloud, FileCode2, Folder, Loader2, MessageSquare, SquareTerminal } from 'lucide-react'
 import { CommandGroup, CommandItem } from '@fizz/ui/command'
 import type { PaletteResult, PaletteResultItem } from '@fizz/contracts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -19,6 +19,17 @@ type Props = {
   onReady?: (values: string[]) => void
 }
 const EMPTY: PaletteResult = { items: [] }
+const ITEM_ICONS = { terminal: SquareTerminal, host: Cloud, script: FileCode2, conversation: MessageSquare }
+function itemIcon(provider: PaletteProvider, item: PaletteResultItem) {
+  if (item.kind === 'page') return <Folder aria-hidden="true" />
+  const name = provider.itemIcon?.(item)
+  if (name) {
+    const Icon = ITEM_ICONS[name]
+    return <Icon aria-hidden="true" />
+  }
+  if (provider.definition.icon) return <img src={provider.definition.icon} alt="" className="size-4 shrink-0 object-contain" />
+  return <SquareTerminal aria-hidden="true" />
+}
 export function PaletteProviderResults(props: Props) {
   return <>{props.providers.map(provider => <ProviderGroup key={JSON.stringify([provider.key, props.path ?? []])} {...props} provider={provider} />)}</>
 }
@@ -93,7 +104,7 @@ function ProviderGroup({ provider, query, path = [], root = false, cache, scopeT
     </CommandItem>}
     {visibleItems.map(item => <CommandItem key={paletteItemKey(provider.key, item.path)} value={paletteItemKey(provider.key, item.path)}
       onSelect={() => item.kind === 'page' ? onPage(provider, item.path, item.title) : void provider.execute(item)}>
-      {item.kind === 'page' ? <Folder /> : <Play />}
+      {itemIcon(provider, item)}
       <div className="min-w-0 flex-1"><div className="truncate">{item.title}</div>
         {item.description && <p className="truncate text-xs text-muted-foreground">{item.description}</p>}
       </div>

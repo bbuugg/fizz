@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('@/lib/server/background-tasks', () => ({ startBackgroundTask: vi.fn(() => ({ id: 'preview-1' })) }))
 vi.mock('@/app/api/_lib/auth', () => ({ parseJsonBody: (request: Request) => request.json() }))
 vi.mock('@/lib/server/plugin-installer', () => ({ runPluginInstall: vi.fn() }))
+vi.mock('@/lib/server/plugin-updates', () => ({ runPluginUpdates: vi.fn() }))
 vi.mock('@/lib/server/plugin-git-preview', async () => ({
   ...(await import('../../../server/plugin-git-preview')),
   previewGitPlugin: vi.fn(async () => ({ id: 'demo', name: 'Demo', revision: 'abc', previewId: 'prepared-1' })),
@@ -10,10 +11,32 @@ vi.mock('@/lib/server/plugin-git-preview', async () => ({
 }))
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { runPluginInstall } from '@/lib/server/plugin-installer'
+import { runPluginUpdates } from '@/lib/server/plugin-updates'
 import { discardGitPluginPreview, previewGitPlugin } from '@/lib/server/plugin-git-preview'
 import { POST } from './route'
 const request = (body: unknown) => new Request('http://localhost/api/plugins/install-task', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
 beforeEach(() => vi.clearAllMocks())
+
+it('全部更新登记为同一个后台任务，去重后交给批量执行器，不允许强制覆盖', async () => {
+  const response = await POST(request({ taskId: 'batch-1', source: 'catalog-updates', pluginIds: ['first', 'second', 'first'], replaceId: 'other' }))
+  expect(response.status).toBe(202)
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  expect(task).toMatchObject({ id: 'batch-1', kind: 'plugin-install', title: '更新插件 全部待更新插件（2）' })
+  const signal = new AbortController().signal, log = vi.fn(), commit = vi.fn()
+  await task.run(signal, log, vi.fn(), commit)
+  expect(runPluginUpdates).toHaveBeenCalledWith(['first', 'second'], { signal, log, commit })
+  expect(runPluginInstall).not.toHaveBeenCalled()
+})
+
+it.each([[], ['../escape'], ['ok', 1], [''], ['has space'], Array(201).fill('demo')].map(pluginIds => ({ pluginIds })))('拒绝非法批量更新清单 $pluginIds', async ({ pluginIds }) => {
+  expect((await POST(request({ taskId: 'batch-1', source: 'catalog-updates', pluginIds }))).status).toBe(400)
+  expect(startBackgroundTask).not.toHaveBeenCalled()
+})
+
+it('批量更新必须携带客户端任务 ID', async () => {
+  expect((await POST(request({ source: 'catalog-updates', pluginIds: ['first'] }))).status).toBe(400)
+  expect(startBackgroundTask).not.toHaveBeenCalled()
+})
 
 it('插件库更新沿用安装任务、日志与取消通道，并把更新意图交给服务端版本检查', async () => {
   expect((await POST(request({ taskId: 'update-1', source: 'catalog', pluginId: 'demo', update: true }))).status).toBe(202)

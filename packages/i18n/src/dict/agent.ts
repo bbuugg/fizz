@@ -906,6 +906,18 @@ export const AGENT: Record<string, string> = {
   '确认安装': 'Install',
   '更新插件「{name}」？': 'Update plugin “{name}”?',
   '确认更新': 'Update',
+  '全部更新（{count}）': 'Update all ({count})',
+  '更新全部 {count} 个插件？': 'Update all {count} plugins?',
+  '全部待更新插件': 'All plugins with updates',
+  '全部更新完成': 'All updates completed',
+  '批量更新失败': 'Bulk update failed',
+  '正在更新 {name}（{current}/{total}）': 'Updating {name} ({current}/{total})',
+  '批量更新已取消': 'Bulk update canceled',
+  '正在更新全部插件…': 'Updating all plugins…',
+  '更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。':
+    'Updating replaces plugin code while preserving settings, secrets, stored data, and enabled state. Local code changes will be overwritten.',
+  '逐个更新插件；已完成的更新会保留。失败时继续更新其余插件，取消时回滚当前插件并停止后续更新，详细结果见日志。':
+    'Plugins are updated one at a time; completed updates are kept. Failures do not stop other updates. Canceling rolls back the current plugin and stops remaining updates. See the logs for details.',
   '更新插件 {name}': 'Update plugin {name}',
   '从 {current} 更新至 {next}': 'Update from {current} to {next}',
   '更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。失败或取消时恢复原版本。': 'Updating replaces plugin code while preserving settings, secrets, stored data, and enabled state. Local code changes will be overwritten. The previous version is restored if the update fails or is canceled.',

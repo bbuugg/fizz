@@ -345,7 +345,7 @@ export function CommandPalette({
     ...localizedProviders.map(view => pluginPaletteProvider(view, api, activeWorkspaceId ?? undefined, executePluginItem)),
     hostSearchProvider(app.sshHosts, app.hostGroups ?? [], t('主机'), t('未分组'), host => run(() => onOpenHost(host))()),
     scriptSearchProvider(app.scripts, app.scriptGroups ?? [], t('脚本'), t('未分组'), id => run(() => openRunScriptDialog(id))()),
-    ...(api ? [{ key: 'builtin:conversation-search', definition: conversationDefinition, searchOnly: true, context: api,
+    ...(api ? [{ key: 'builtin:conversation-search', definition: conversationDefinition, searchOnly: true, context: api, itemIcon: () => 'conversation' as const,
       load: async (query: import('@fizz/contracts').PaletteQuery) => {
         const hits = await api.searchConversations(query.query, query.limit)
         return { items: (hits ?? []).slice(0, query.limit).map((hit): PaletteResultItem => ({

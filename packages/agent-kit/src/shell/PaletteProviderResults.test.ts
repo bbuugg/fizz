@@ -1,4 +1,4 @@
-/** 防回归：防抖期间不发 RPC，旧词 / 旧作用域 / 关闭后的响应不能回写；token 重渲染不重查。 */
+/** 防回归：异步搜索隔离与防抖；多来源结果保留来源图标，不统一显示播放图标。 */
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const hooks = vi.hoisted(() => ({
@@ -28,6 +28,8 @@ vi.mock('@fizz/agent-kit/shared/lib/palette-data', async original => ({
   // 调度器的串行 / 取消另有纯函数测试；这里故意让请求不可取消，以验证迟到结果的隔离。
   paletteSearchQueue: { run: (_key: string, task: () => Promise<unknown>) => task() },
 }))
+import { Cloud, FileCode2, Folder, MessageSquare, SquareTerminal } from 'lucide-react'
+import { hostSearchProvider, scriptSearchProvider } from '@fizz/agent-kit/shared/lib/palette-builtin-providers'
 import { PaletteProviderResults } from './PaletteProviderResults'
 import type { PaletteResult } from '@fizz/contracts'
 import type { PaletteProvider } from '@fizz/agent-kit/shared/lib/palette-data'
@@ -59,6 +61,58 @@ function fixture(load: (query: unknown) => Promise<PaletteResult>) {
 }
 beforeEach(() => { hooks.values = []; hooks.effects = []; vi.useFakeTimers() })
 afterEach(() => { hooks.effects.forEach(effect => effect?.cleanup?.()); vi.clearAllTimers(); vi.useRealTimers() })
+describe('palette result icons', () => {
+  function renderProvider(provider: PaletteProvider) {
+    const f = fixture(async () => result('命中'))
+    f.props.providers = [provider]
+    f.props.query = ''
+    f.props.root = false
+    return elements(f.render())
+  }
+  function actionProvider(): PaletteProvider {
+    return { key: 'plugin:tools', definition: { id: 'tools', title: 'Tools', items: [{ id: 'item', title: '命中', kind: 'action', action: { type: 'rpc', method: 'open' } }] }, execute: vi.fn() }
+  }
+  it('插件动作使用模块声明的图标', () => {
+    const provider = actionProvider()
+    provider.definition.icon = 'data:image/png;base64,aGVsbG8='
+    const image = renderProvider(provider).find(el => el.type === 'img')
+    expect(image?.props.src).toBe(provider.definition.icon)
+    expect(image?.props.alt).toBe('')
+  })
+  it('无图标的普通命令使用通用命令图标', () => {
+    expect(renderProvider(actionProvider()).some(el => el.type === SquareTerminal)).toBe(true)
+  })
+  it('目录仍然显示文件夹，不被模块图标覆盖', () => {
+    const provider = actionProvider()
+    provider.definition.icon = 'data:image/png;base64,aGVsbG8='
+    provider.definition.items = [{ id: 'page', title: '目录', kind: 'page', children: [] }]
+    expect(renderProvider(provider).some(el => el.type === Folder)).toBe(true)
+  })
+  it('SSH 主机搜索使用云端主机图标', () => {
+    const provider = hostSearchProvider([{ id: 'remote', name: '远端', kind: 'ssh', host: 'example.test', port: 22, username: 'user', authType: 'password', createdAt: 0, updatedAt: 0 }], [], '主机', '未分组', vi.fn())
+    const f = fixture(async () => result('unused'))
+    f.props.providers = [provider]; f.props.query = '远端'
+    expect(elements(f.render()).some(el => el.type === Cloud)).toBe(true)
+  })
+  it('本地主机搜索使用终端图标', () => {
+    const provider = hostSearchProvider([{ id: 'local', name: '本地', kind: 'local', createdAt: 0, updatedAt: 0 }], [], '主机', '未分组', vi.fn())
+    const f = fixture(async () => result('unused'))
+    f.props.providers = [provider]; f.props.query = '本地'
+    expect(elements(f.render()).some(el => el.type === SquareTerminal)).toBe(true)
+  })
+  it('脚本搜索沿用脚本文件图标', () => {
+    const provider = scriptSearchProvider([{ id: 'script', name: '部署', content: 'echo ok', createdAt: 0, updatedAt: 0 }], [], '脚本', '未分组', vi.fn())
+    const f = fixture(async () => result('unused'))
+    f.props.providers = [provider]; f.props.query = '部署'
+    expect(elements(f.render()).some(el => el.type === FileCode2)).toBe(true)
+  })
+  it('会话搜索使用消息图标', async () => {
+    const f = fixture(async () => result('会话'))
+    f.provider.itemIcon = () => 'conversation'
+    f.render(); f.commit(); await vi.advanceTimersByTimeAsync(250)
+    expect(elements(f.render()).some(el => el.type === MessageSquare)).toBe(true)
+  })
+})
 describe('palette async provider state', () => {
   it('250ms 防抖，换包装对象 / 回调不因流式重渲染反复请求', async () => {
     const load = vi.fn(async (_query: unknown) => result('格式化'))

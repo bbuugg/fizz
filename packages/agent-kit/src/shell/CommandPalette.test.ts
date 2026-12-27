@@ -147,6 +147,12 @@ function escape(root: ReturnType<typeof CommandPalette>) {
   return event
 }
 describe('插件命令面板导航与搜索', () => {
+  it('内建会话搜索向统一列表提供会话图标', () => {
+    const f = fixture()
+    f.props.app.api = {} as NonNullable<typeof f.props.app.api>
+    const provider = results(f.render()).providers.find(provider => provider.key === 'builtin:conversation-search')!
+    expect(provider.itemIcon?.({ id: 'chat', path: ['chat'], title: '会话', kind: 'action' })).toBe('conversation')
+  })
   it('搜索词来自输入框，不会被方向键选择的命令 ID 污染；动态命中跳过二次过滤', () => {
     const f = fixture()
     const first = f.render()

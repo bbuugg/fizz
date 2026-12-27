@@ -1,0 +1,257 @@
+
+		* { margin: 0; padding: 0; box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+		.game-root {
+			font-family: "Tahoma", "MS Sans Serif", "Microsoft YaHei", -apple-system, sans-serif;
+			background: #008080; /* 经典 Win95 桌面 */
+			color: #eef2f7; min-height: 100cqh; min-height: 100cqh;
+			display: flex; flex-direction: column;
+			transition: background-color 0.25s;
+		}
+		.game-root.dark-mode { background: #0c262b; }
+		a { color: inherit; text-decoration: none; }
+		button, input { font-family: inherit; }
+
+		/* 初代扫雷 xyzzy 作弊码：页面左上角极小作弊像素点（白=安全，黑=地雷） */
+		#xyzzyPixel {
+			position: fixed; top: 0; left: 0; width: 4px; height: 4px;
+			z-index: 999999; pointer-events: none; display: none;
+		}
+
+		/* 统一站点吸顶栏 */
+		.topbar {
+			position: sticky; top: 0; z-index: 100; height: 52px;
+			background: rgba(18, 24, 34, 0.9); backdrop-filter: blur(12px);
+			border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+		}
+		.topbar-inner {
+			max-width: 1120px; height: 100%; margin: 0 auto; padding: 0 16px;
+			display: flex; align-items: center; justify-content: space-between; gap: 10px;
+		}
+		h1.brand { font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
+		.topbar-right { display: flex; align-items: center; gap: 7px; }
+		.top-btn {
+			display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+			height: 32px; padding: 0 12px; border-radius: 99px; font-size: 12.5px; font-weight: 500;
+			background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); color: #e2e8f0;
+			cursor: pointer; transition: all 0.2s;
+		}
+		.top-btn:hover { color: #fde047; border-color: #fde047; }
+		.top-btn.icon { width: 32px; padding: 0; }
+
+		/* 主舞台 */
+		.stage {
+			flex: 1; width: 100%; padding: 20px 14px 32px;
+			display: flex; flex-direction: column; align-items: center; gap: 14px;
+			overflow-x: auto;
+		}
+
+		/* 经典 Win95 / WinXP 扫雷主窗口 */
+		.ms-window {
+			display: inline-block; max-width: 100%;
+			background: #c0c0c0; padding: 3px; color: #000;
+			border-top: 2px solid #ffffff; border-left: 2px solid #ffffff;
+			border-right: 2px solid #404040; border-bottom: 2px solid #404040;
+			box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+		}
+		.ms-window.boom-shake {
+			animation: msShake 0.34s ease-out;
+		}
+		@keyframes msShake {
+			0%, 100% { transform: translate(0, 0); }
+			20% { transform: translate(-5px, 2px); }
+			40% { transform: translate(5px, -2px); }
+			60% { transform: translate(-3px, 1px); }
+			80% { transform: translate(3px, -1px); }
+		}
+		.ms-result-bar {
+			display: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px;
+			width: 0; min-width: 100%; text-align: center;
+			margin-top: 7px; padding: 6px 8px; font-size: 12px; font-weight: 700;
+			border-top: 2px solid #808080; border-left: 2px solid #808080;
+			border-right: 2px solid #fff; border-bottom: 2px solid #fff;
+			background: #d8d8d8; color: #111;
+		}
+		.ms-result-bar.show { display: flex; }
+		.ms-result-bar.lose { background: #ffe4e4; color: #991b1b; }
+		.ms-result-bar.win  { background: #dcfce7; color: #166534; }
+		.ms-result-bar.pulse .win-btn {
+			outline: 2px solid #dc2626;
+		}
+		.ms-titlebar {
+			height: 24px; padding: 0 5px;
+			background: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+			color: #fff; font-size: 12px; font-weight: 700;
+			display: flex; align-items: center; justify-content: space-between; gap: 16px;
+		}
+		.ms-title-left { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+		.ms-winbtns { display: flex; gap: 2px; }
+		.ms-wbtn {
+			width: 16px; height: 15px; background: #c0c0c0; color: #000;
+			border-top: 1px solid #fff; border-left: 1px solid #fff;
+			border-right: 1px solid #404040; border-bottom: 1px solid #404040;
+			font-size: 10px; font-weight: 900; line-height: 13px; text-align: center; cursor: pointer;
+		}
+
+		/* Win95 菜单栏 */
+		.ms-menubar {
+			display: flex; align-items: center; gap: 2px; padding: 2px 3px;
+			background: #c0c0c0; font-size: 12px; position: relative;
+		}
+		.menu-item {
+			position: relative; padding: 2px 7px; cursor: pointer;
+		}
+		.menu-item:hover, .menu-item.open { background: #000080; color: #fff; }
+		.menu-drop {
+			display: none; position: absolute; left: 0; top: 100%; min-width: 158px; z-index: 200;
+			background: #c0c0c0; color: #000; padding: 2px;
+			border-top: 2px solid #fff; border-left: 2px solid #fff;
+			border-right: 2px solid #404040; border-bottom: 2px solid #404040;
+			box-shadow: 2px 2px 6px rgba(0,0,0,0.3);
+		}
+		.menu-item.open .menu-drop { display: block; }
+		.menu-opt {
+			display: flex; align-items: center; justify-content: space-between; gap: 12px;
+			padding: 4px 10px 4px 20px; font-size: 12px; cursor: pointer; position: relative; white-space: nowrap;
+		}
+		.menu-opt:hover { background: #000080; color: #fff; }
+		.menu-opt.checked::before { content: '✓'; position: absolute; left: 6px; font-weight: 900; }
+		.menu-sep { height: 1px; background: #808080; border-bottom: 1px solid #fff; margin: 3px 2px; }
+
+		/* 扫雷内部灰底凹槽 */
+		.ms-.game-root {
+			padding: 7px; background: #c0c0c0;
+			border-top: 3px solid #fff; border-left: 3px solid #fff;
+			border-right: 3px solid #808080; border-bottom: 3px solid #808080;
+		}
+
+		/* 顶部 7 段 LED + 笑脸面板 */
+		.ms-header {
+			display: flex; align-items: center; justify-content: space-between;
+			padding: 5px 7px; margin-bottom: 7px;
+			border-top: 2px solid #808080; border-left: 2px solid #808080;
+			border-right: 2px solid #fff; border-bottom: 2px solid #fff;
+		}
+		.led-box {
+			position: relative; width: 58px; height: 30px;
+			background: #000;
+			border-top: 1px solid #808080; border-left: 1px solid #808080;
+			border-right: 1px solid #fff; border-bottom: 1px solid #fff;
+			font-family: "Courier New", Consolas, monospace;
+			font-size: 21px; font-weight: 900; line-height: 1; letter-spacing: 1px;
+			display: flex; align-items: center; justify-content: center;
+			overflow: hidden;
+		}
+		.led-bg {
+			position: absolute; inset: 0; color: #3c0000; pointer-events: none;
+			display: flex; align-items: center; justify-content: center;
+			padding-left: 1px;
+		}
+		.led-val {
+			position: relative; z-index: 1; color: #ff1e1e;
+			text-shadow: 0 0 4px rgba(255, 30, 30, 0.55);
+			display: flex; align-items: center; justify-content: center;
+			width: 100%; height: 100%; padding-left: 1px;
+		}
+
+		/* 经典 3D 浮雕笑脸按钮 */
+		.face-btn {
+			width: 30px; height: 30px; padding: 0; background: #c0c0c0; cursor: pointer;
+			border-top: 2px solid #fff; border-left: 2px solid #fff;
+			border-right: 2px solid #808080; border-bottom: 2px solid #808080;
+			display: inline-flex; align-items: center; justify-content: center;
+		}
+		.face-btn:active {
+			border-top: 2px solid #808080; border-left: 2px solid #808080;
+			border-right: 2px solid #fff; border-bottom: 2px solid #fff;
+			padding-top: 1px; padding-left: 1px;
+		}
+
+		/* 雷区棋盘 */
+		.board-scroll { max-width: calc(100cqw - 36px); overflow-x: auto; text-align: center; }
+		.ms-board {
+			display: inline-grid; width: max-content; vertical-align: top;
+			border-top: 3px solid #808080; border-left: 3px solid #808080;
+			border-right: 3px solid #fff; border-bottom: 3px solid #fff;
+			background: #808080;
+		}
+		.cell {
+			width: 24px; height: 24px; position: relative;
+			background: #c0c0c0;
+			border-top: 2.5px solid #ffffff; border-left: 2.5px solid #ffffff;
+			border-right: 2.5px solid #808080; border-bottom: 2.5px solid #808080;
+			display: flex; align-items: center; justify-content: center;
+			font-family: "Arial Black", "Segoe UI", Tahoma, sans-serif;
+			font-size: 15px; font-weight: 900; line-height: 1;
+			cursor: default;
+		}
+		.cell.pressed, .cell.open {
+			border: none;
+			border-right: 1px solid #808080; border-bottom: 1px solid #808080;
+		}
+		.cell.exploded { background: #ff0000; }
+		.cell.n1 { color: #0000ff; }
+		.cell.n2 { color: #008000; }
+		.cell.n3 { color: #ff0000; }
+		.cell.n4 { color: #000080; }
+		.cell.n5 { color: #800000; }
+		.cell.n6 { color: #008080; }
+		.cell.n7 { color: #000000; }
+		.cell.n8 { color: #808080; }
+		.cell.qmark { color: #000; font-family: Tahoma, sans-serif; font-size: 14px; }
+
+		/* 快捷难度条 & 手机模式切换 */
+		.quick-bar {
+			display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+			padding: 8px 12px; border-radius: 12px;
+			background: rgba(18, 24, 34, 0.72); border: 1px solid rgba(255, 255, 255, 0.14);
+			font-size: 12.5px;
+		}
+		.q-btn {
+			height: 30px; padding: 0 11px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.18);
+			background: rgba(255,255,255,0.08); color: #e2e8f0; font-size: 12px; font-weight: 600;
+			cursor: pointer; transition: all 0.18s;
+		}
+		.q-btn:hover { border-color: #fde047; color: #fde047; }
+		.q-btn.active { background: #000080; border-color: #7dd3fc; color: #fff; }
+		.q-btn.flag-mode.active { background: #dc2626; border-color: #fca5a5; }
+		.hint-line {
+			font-size: 12px; color: rgba(255, 255, 255, 0.82); text-align: center;
+			text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+		}
+
+		/* Win95 模态弹窗（自定义 / 最佳纪录 / 帮助） */
+		.modal-mask {
+			position: fixed; inset: 0; z-index: 500; display: none;
+			align-items: center; justify-content: center; padding: 16px;
+			background: rgba(0, 0, 0, 0.45);
+		}
+		.modal-mask.show { display: flex; }
+		.win-dialog {
+			width: 100%; max-width: 310px; background: #c0c0c0; color: #000; padding: 3px;
+			border-top: 2px solid #fff; border-left: 2px solid #fff;
+			border-right: 2px solid #404040; border-bottom: 2px solid #404040;
+			box-shadow: 4px 6px 20px rgba(0,0,0,0.45);
+		}
+		.dlg-.game-root { padding: 14px 14px 12px; font-size: 12.5px; }
+		.dlg-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; gap: 10px; }
+		.dlg-inp {
+			width: 82px; height: 24px; padding: 0 6px; background: #fff; color: #000;
+			border-top: 2px solid #808080; border-left: 2px solid #808080;
+			border-right: 2px solid #fff; border-bottom: 2px solid #fff;
+			font-size: 13px; outline: none;
+		}
+		.dlg-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+		.win-btn {
+			min-width: 68px; height: 26px; padding: 0 12px; background: #c0c0c0; color: #000;
+			border-top: 2px solid #fff; border-left: 2px solid #fff;
+			border-right: 2px solid #404040; border-bottom: 2px solid #404040;
+			font-size: 12px; font-weight: 600; cursor: pointer;
+		}
+		.win-btn:active { border-top-color: #404040; border-left-color: #404040; border-right-color: #fff; border-bottom-color: #fff; }
+
+		@container (max-width: 560px) {
+			.topbar-inner { padding: 0 10px; }
+			.top-btn { padding: 0 9px; font-size: 11.5px; }
+			.cell { width: 28px; height: 28px; font-size: 16px; }
+		}
+	

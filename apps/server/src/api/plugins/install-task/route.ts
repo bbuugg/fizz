@@ -9,6 +9,7 @@
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import { runPluginInstall, type PluginInstallTaskInput } from '@/lib/server/plugin-installer'
+import { runPluginUpdates } from '@/lib/server/plugin-updates'
 import { discardGitPluginPreview, pluginGitUrl, previewGitPlugin } from '@/lib/server/plugin-git-preview'
 
 export async function POST(request: Request): Promise<Response> {
@@ -20,7 +21,8 @@ export async function POST(request: Request): Promise<Response> {
     discardPreviewId?: string
     replaceId?: string
     update?: boolean
-    source?: PluginInstallTaskInput['source']
+    source?: PluginInstallTaskInput['source'] | 'catalog-updates'
+    pluginIds?: string[]
     url?: string
     pluginId?: string
     files?: Array<{ path?: string; content?: string }>
@@ -31,9 +33,17 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: true })
   }
 
-  let input: PluginInstallTaskInput
+  let input: PluginInstallTaskInput | { source: 'catalog-updates'; pluginIds: string[]; update: true }
   let label: string
-  if (body?.source === 'catalog' && typeof body.pluginId === 'string' && body.pluginId.trim()) {
+  if (body?.source === 'catalog-updates') {
+    if (typeof body.taskId !== 'string' || !body.taskId.trim() ||
+        !Array.isArray(body.pluginIds) || body.pluginIds.length === 0 || body.pluginIds.length > 200 ||
+        !body.pluginIds.every(id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id))) {
+      return Response.json({ error: '批量更新参数不合法' }, { status: 400 })
+    }
+    input = { source: 'catalog-updates', pluginIds: [...new Set(body.pluginIds)], update: true }
+    label = `全部待更新插件（${input.pluginIds.length}）`
+  } else if (body?.source === 'catalog' && typeof body.pluginId === 'string' && body.pluginId.trim()) {
     input = { source: 'catalog', pluginId: body.pluginId.trim(), ...(body.update === true ? { update: true } : {}) }
     label = input.pluginId
   } else if (body?.source === 'git' && typeof body.url === 'string' && body.url.trim()) {
@@ -84,9 +94,11 @@ export async function POST(request: Request): Promise<Response> {
     kind: 'plugin-install',
     title: `${updating ? '更新' : '安装'}插件 ${label}`,
     detail: label,
-    run: (signal, log, _report, commit) => runPluginInstall(input, {
-      signal, log, commit, replaceId: typeof body.replaceId === 'string' ? body.replaceId : undefined
-    })
+    run: (signal, log, _report, commit) => input.source === 'catalog-updates'
+      ? runPluginUpdates(input.pluginIds, { signal, log, commit })
+      : runPluginInstall(input, {
+          signal, log, commit, replaceId: typeof body.replaceId === 'string' ? body.replaceId : undefined
+        })
   })
   return Response.json({ taskId: task.id }, { status: 202 })
 }

@@ -5,6 +5,7 @@
  * 留在 2500 行的组件文件里只会让「终端到底怎么上色」更难找。
  */
 import type { ITheme } from '@xterm/xterm'
+import type { ISearchOptions } from '@xterm/addon-search'
 import { toHex } from '@fizz/agent-kit/shared/hooks/useColorTheme'
 
 /**
@@ -93,6 +94,21 @@ export function buildTheme(el: Element = document.documentElement): ITheme {
     brightBlue: primaryStrong,
     cyan: primary,
     brightCyan: primaryStrong
+  }
+}
+
+/** 搜索装饰只接受实心十六进制颜色；和终端本体共用 CSS 变量解析，不能直接喂 oklch。 */
+export function buildTerminalSearchDecorations(el: Element = document.documentElement): NonNullable<ISearchOptions['decorations']> {
+  const base = document.documentElement.classList.contains('dark') ? '#0a0a0a' : '#ffffff'
+  const background = readVar('--background', base, base, el)
+  const primary = readVar('--primary', '#3b82f6', background, el)
+  return {
+    matchBackground: readVar('--primary-soft', background, background, el),
+    matchBorder: primary,
+    matchOverviewRuler: primary,
+    activeMatchBackground: readVar('--primary-line', background, background, el),
+    activeMatchBorder: primary,
+    activeMatchColorOverviewRuler: primary
   }
 }
 

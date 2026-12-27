@@ -1261,6 +1261,7 @@ type InstallTaskDialogProps = {
     taskId: string
     name: string
     updating?: boolean
+    batch?: boolean
     status: BackgroundTaskStatus
     error: string
     logs: BackgroundTaskLogLine[]
@@ -1285,16 +1286,21 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
   const conflict = task.status === 'failed'
     ? /^\[plugin-conflict:([A-Za-z0-9][A-Za-z0-9._-]{0,63})\] /.exec(task.error)
     : null
-  const title =
-    task.status === 'done'
+  const batchProgress = task.batch
+    ? /^\[batch:(\d+)\/(\d+)\] 更新插件 (.+)$/.exec([...task.logs].reverse().find(line => /^\[batch:/.test(line.text))?.text ?? '')
+    : null
+  const title = task.batch
+    ? tr(task.status === 'done' ? '全部更新完成' : task.status === 'failed' ? '批量更新失败' : task.status === 'canceled' ? '批量更新已取消' : '正在更新全部插件…')
+    : task.status === 'done'
       ? tr(task.updating ? '已更新「{name}」' : '已安装「{name}」', { name: task.name })
       : task.status === 'failed'
         ? tr(task.updating ? '更新失败' : '安装失败')
         : task.status === 'canceled'
           ? tr(task.updating ? '更新已取消' : '安装已取消')
           : tr(task.updating ? '正在更新 {name}' : '正在安装 {name}', { name: task.name })
-  const description =
-    task.status === 'done'
+  const description = task.batch
+    ? tr('逐个更新插件；已完成的更新会保留。失败时继续更新其余插件，取消时回滚当前插件并停止后续更新，详细结果见日志。')
+    : task.status === 'done'
       ? tr('已写入插件目录并完成加载体检。')
       : task.status === 'failed'
         ? tr(task.updating ? '更新未完成；已尝试恢复原版本，请查看日志确认恢复结果。' : '安装未完成，已撤回写入的文件。')
@@ -1325,7 +1331,13 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
         </DialogHeader>
 
         <p role="status" aria-live="polite" className="sr-only">{title}</p>
-        <ol className="space-y-2 py-1">
+        {task.batch ? (
+          <p role="status" className="text-sm text-foreground">
+            {!running ? title : batchProgress ? tr('正在更新 {name}（{current}/{total}）', {
+              name: batchProgress[3]!, current: batchProgress[1]!, total: batchProgress[2]!
+            }) : tr('正在更新全部插件…')}
+          </p>
+        ) : <ol className="space-y-2 py-1">
           {PLUGIN_INSTALL_STEPS.map((label, index) => (
             <li key={label} className="flex items-center gap-2.5 text-sm">
               <InstallStepIcon state={stepStates[index]!} />
@@ -1338,7 +1350,7 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
               </span>
             </li>
           ))}
-        </ol>
+        </ol>}
 
         <div
           ref={logsRef}
@@ -1547,17 +1559,11 @@ export function PluginsPanel({
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [catalogKeyword, setCatalogKeyword] = useState('')
+  /** 确认时固定本批清单，搜索词不影响「全部」的范围。 */
+  const [pendingUpdates, setPendingUpdates] = useState<PluginCatalogItem[] | null>(null)
   // 后台任务安装插件：弹窗展示步骤 / 日志 / 错误，取消走 background-tasks 接口（不依赖连接断开）
-  const [installTask, setInstallTask] = useState<{
-    taskId: string
-    name: string
-    updating?: boolean
-    status: BackgroundTaskStatus
-    error: string
-    logs: BackgroundTaskLogLine[]
-    cancelling: boolean
-    cancelable?: boolean
-  } | null>(null)
+  const [installTask, setInstallTask] = useState<InstallTaskDialogProps['task'] | null>(null)
+  const installSubmittingRef = useRef(false)
   const installTaskCtlRef = useRef<{ aborted: boolean; submitted: boolean; serverStarted: boolean } | null>(null)
   const installTaskNameRef = useRef('')
   const [savingConfig, setSavingConfig] = useState(0)
@@ -1829,6 +1835,7 @@ export function PluginsPanel({
    */
   type InstallTaskInput =
     | { taskId: string; source: 'catalog'; pluginId: string; update?: boolean }
+    | { taskId: string; source: 'catalog-updates'; pluginIds: string[]; update: true }
     | { taskId: string; source: 'git'; url: string; revision?: string; previewId?: string; update?: boolean }
     | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }>; update?: boolean }
 
@@ -1841,9 +1848,11 @@ export function PluginsPanel({
     label: string,
     buildInput: (taskId: string) => Promise<InstallTaskInput>,
     replaceId?: string,
-    updating = false
+    updating = false,
+    batch = false
   ): Promise<void> => {
-    if (!api || !ready || installTask?.status === 'running') return
+    if (!api || !ready || installSubmittingRef.current || installTask?.status === 'running') return
+    installSubmittingRef.current = true
     const taskId =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
@@ -1856,6 +1865,7 @@ export function PluginsPanel({
       taskId,
       name: label,
       updating,
+      batch,
       status: 'running',
       error: '',
       logs: [{ at: Date.now(), level: 'info', text: tr('准备插件包…') }],
@@ -1888,6 +1898,8 @@ export function PluginsPanel({
             }
           : prev
       )
+    } finally {
+      installSubmittingRef.current = false
     }
   }
 
@@ -2526,6 +2538,53 @@ export function PluginsPanel({
     </Dialog>
   ) : null
 
+  const availableUpdates = (catalogItems ?? []).filter(item => item.installed && item.updateAvailable)
+  const updateAllAction = (
+    <SpinnerButton
+      type="button"
+      size="xs"
+      variant="outline"
+      loading={installing && installTask.batch === true}
+      spinnerClassName="motion-reduce:animate-none"
+      disabled={busy || loading || catalogLoading || !ready || availableUpdates.length === 0}
+      onClick={() => setPendingUpdates(availableUpdates)}
+    >
+      {installing && installTask.batch ? tr('更新中…') : tr('全部更新（{count}）', { count: availableUpdates.length })}
+    </SpinnerButton>
+  )
+  const updateAllConfirmDialog = (
+    <Dialog open={pendingUpdates !== null} onOpenChange={(open) => { if (!open) setPendingUpdates(null) }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tr('更新全部 {count} 个插件？', { count: pendingUpdates?.length ?? 0 })}</DialogTitle>
+          <DialogDescription>
+            {tr('更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。')}
+          </DialogDescription>
+        </DialogHeader>
+        <ul className="max-h-60 space-y-2 overflow-y-auto text-sm">
+          {pendingUpdates?.map(item => (
+            <li key={item.id} className="flex items-start justify-between gap-3">
+              <span className="min-w-0 break-words text-foreground">{pluginNameOf(item.i18n, item.name)}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">v{item.installedVersion} → v{item.version}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-muted-foreground">{tr('逐个更新插件；已完成的更新会保留。失败时继续更新其余插件，取消时回滚当前插件并停止后续更新，详细结果见日志。')}</p>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={() => setPendingUpdates(null)}>{tr('取消')}</Button>
+          <Button type="button" disabled={busy || !ready || !pendingUpdates?.length} onClick={() => {
+            if (busy || !pendingUpdates?.length) return
+            const pluginIds = pendingUpdates.map(item => item.id)
+            setPendingUpdates(null)
+            void launchInstallTask(tr('全部待更新插件'), async taskId => ({
+              taskId, source: 'catalog-updates', pluginIds, update: true
+            }), undefined, true, true)
+          }}>{tr('确认更新')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+
   /** 三端共用同一个版本判定结果和确认/后台任务入口。 */
   const renderUpdateAction = (id: string) => {
     const item = catalogItems?.find(candidate => candidate.id === id && candidate.updateAvailable)
@@ -2952,10 +3011,13 @@ export function PluginsPanel({
         </SettingsPageHeaderPortal>
       )}
 
+      {mobileHost && <div className="flex justify-end px-1">{updateAllAction}</div>}
+
       {!mobileHost && (
         <div className="flex items-center justify-between gap-2 px-1">
           <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
           <div className="flex shrink-0 items-center gap-1">
+            {updateAllAction}
             {installMenu}
             <button
               type="button"
@@ -3357,8 +3419,8 @@ export function PluginsPanel({
               {tr('列出随产品分发的 plugins 目录里的插件，选中后才会安装到本机并启用。')}
             </DialogDescription>
           </DialogHeader>
-          <div className="shrink-0 px-4 py-1.5">
-            <div className="relative">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-1.5">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 type="search"
@@ -3371,6 +3433,7 @@ export function PluginsPanel({
                 className="h-8 pl-8 text-xs"
               />
             </div>
+            {updateAllAction}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {catalogLoading && !catalogItems ? (
@@ -3468,11 +3531,13 @@ export function PluginsPanel({
         {/* 安装确认 / 安装过程弹窗挂在选择弹窗的 Root 里（Base UI 的嵌套弹窗）：Esc / 遮罩只关最上层，
             关掉上层弹窗后回到插件库列表 */}
         {catalogOpen ? installConfirmDialog : null}
+        {catalogOpen ? updateAllConfirmDialog : null}
         {catalogOpen ? installTaskDialog : null}
       </Dialog>
 
       {uninstallConfirmDialog}
       {catalogOpen || gitOpen ? null : installConfirmDialog}
+      {catalogOpen ? null : updateAllConfirmDialog}
       {catalogOpen ? null : installTaskDialog}
     </div>
   )

@@ -28,6 +28,8 @@ export interface TerminalKeyHandlerOptions {
   resetFontSize: () => void
   /** Ctrl+C 中断后缓冲与 shell 对不上，要清掉跟踪状态 */
   clearInputTracking: () => void
+  /** 只接管当前终端获得焦点时的 Ctrl/Cmd+F，不把搜索快捷键发给 PTY。 */
+  openSearch: () => void
 }
 
 /**
@@ -43,11 +45,19 @@ export function attachTerminalKeyHandler(options: TerminalKeyHandlerOptions): vo
     fontSizeRef,
     applyFontSize,
     resetFontSize,
-    clearInputTracking
+    clearInputTracking,
+    openSearch
   } = options
 
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== 'keydown') return true
+    if ((event.ctrlKey || event.metaKey) && !(event.ctrlKey && event.metaKey) &&
+        !event.shiftKey && !event.altKey && !event.isComposing && event.keyCode !== 229 && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      event.stopPropagation()
+      openSearch()
+      return false
+    }
     // 终端已退出：按回车 = 重新打开一条（按键不再往 PTY 写，shell 已经没了）
     if (
       exitedRef.current &&

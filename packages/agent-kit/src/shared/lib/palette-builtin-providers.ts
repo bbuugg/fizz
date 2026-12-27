@@ -8,6 +8,7 @@ import type { PaletteProvider } from './palette-data'
 
 export function hostSearchProvider(hosts: HostConfig[], groups: HostGroup[], title: string, ungrouped: string, open: (host: HostConfig) => void): PaletteProvider {
   return { key: 'builtin:hosts', searchOnly: true,
+    itemIcon: item => hosts.find(host => host.id === item.id)?.kind === 'local' ? 'terminal' : 'host',
     definition: { id: 'hosts', title, items: hostPaletteSections(hosts, groups, ungrouped).map(section => ({ id: section.id, title: section.heading, kind: 'page',
       children: section.items.map(host => {
         const fields = hostPaletteFields(host)
@@ -18,5 +19,5 @@ export function hostSearchProvider(hosts: HostConfig[], groups: HostGroup[], tit
 export function scriptSearchProvider(scripts: ScriptEntry[], groups: ScriptGroup[], title: string, ungrouped: string, open: (id: string) => void): PaletteProvider {
   const items: PaletteItem[] = scriptSections(scripts, groups, ungrouped).map(section => ({ id: section.id, title: section.heading, kind: 'page',
     children: section.items.map(script => ({ id: script.id, title: script.name, ...(script.description ? { description: script.description } : {}), kind: 'action', action: { type: 'rpc', method: 'script.run' } })) }))
-  return { key: 'builtin:scripts', searchOnly: true, definition: { id: 'scripts', title, items }, execute: item => open(item.id) }
+  return { key: 'builtin:scripts', searchOnly: true, itemIcon: () => 'script', definition: { id: 'scripts', title, items }, execute: item => open(item.id) }
 }

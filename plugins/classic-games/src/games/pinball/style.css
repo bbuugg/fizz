@@ -1,0 +1,10 @@
+.game-root { margin: 0; color: #e2e8f0; background: #0b1220; font: 14px system-ui, sans-serif; }
+.pinball { display: flex; min-height: 100%; box-sizing: border-box; flex-direction: column; align-items: center; gap: 12px; padding: 12px; }
+.stats { font-variant-numeric: tabular-nums; text-align: center; }
+canvas { display: block; width: min(100%, 360px); max-height: calc(100cqh - 150px); object-fit: contain; touch-action: none; }
+canvas:focus-visible, button:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 3px; }
+.controls { display: flex; max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 8px; }
+button { border: 1px solid #64748b; border-radius: 8px; padding: 10px 12px; background: #1e293b; color: #f8fafc; font: inherit; cursor: pointer; touch-action: none; user-select: none; }
+button:active { background: #4338ca; }
+p { margin: 0; max-width: 420px; text-align: center; line-height: 1.6; color: #cbd5e1; }
+@container (max-height: 400px) { canvas { max-height: none; } }

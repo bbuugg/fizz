@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { cn } from '@fizz/plugin-sdk/utils'
 import { categories, games, type GameEntry } from '../catalog'
 import { messages, type MessageKey } from './messages'
+import { NativeGame } from './NativeGame'
 import './classic-games.css'
 
 export { messages }
@@ -15,14 +16,8 @@ export { messages }
 type Language = 'zh' | 'en'
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string
 
-function GameIcon({ html, className }: { html: string; className?: string }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('cg-icon', className)}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  )
+function GameIcon({ className }: { className?: string }) {
+  return <Gamepad2 aria-hidden="true" className={cn('size-7', className)} />
 }
 
 function GameCard({
@@ -49,7 +44,7 @@ function GameCard({
     >
       <div className="flex w-full items-start justify-between gap-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted transition-colors group-hover:bg-primary/10 sm:size-11">
-          <GameIcon html={game.icon} />
+          <GameIcon />
         </span>
         <Badge variant="outline" className="max-w-[55%] truncate px-2 py-0 text-[10px] font-normal text-muted-foreground">
           {category}
@@ -243,7 +238,7 @@ function GamePlayer({
         </Button>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span className="hidden size-8 shrink-0 items-center justify-center rounded-lg bg-muted sm:flex">
-            <GameIcon html={game.icon} className="scale-90" />
+            <GameIcon className="scale-90" />
           </span>
           <div className="min-w-0">
             <div className="truncate text-sm font-medium text-foreground">{name}</div>
@@ -276,14 +271,12 @@ function GamePlayer({
         </Button>
       </div>
       <div className="cg-stage">
-        <iframe
+        <NativeGame
           key={`${game.id}:${replay}`}
-          title={name}
-          srcDoc={game.html}
-          sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
-          allow="autoplay; fullscreen; gamepad"
-          allowFullScreen
-          onLoad={(event) => event.currentTarget.focus()}
+          id={game.id}
+          name={name}
+          error={message => notify.error(message)}
+          tr={tr}
         />
       </div>
     </div>

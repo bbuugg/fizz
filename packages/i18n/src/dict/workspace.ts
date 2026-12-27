@@ -4,6 +4,18 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const WORKSPACE: Record<string, string> = {
+  '搜索终端内容': 'Search terminal contents',
+  '搜索当前终端…': 'Search this terminal…',
+  '输入内容开始搜索': 'Type to search',
+  '正则表达式无效': 'Invalid regular expression',
+  '没有匹配结果': 'No matches',
+  '区分大小写': 'Match case',
+  '全词匹配': 'Match whole word',
+  '正则表达式': 'Regular expression',
+  '上一个匹配（Shift+Enter）': 'Previous match (Shift+Enter)',
+  '下一个匹配（Enter）': 'Next match (Enter)',
+  '仅搜索当前终端保留的屏幕与滚动缓冲。': 'Searches only the screen and scrollback retained in this terminal.',
+  '最多高亮 {count} 处匹配，仍可继续跳转。': 'Highlights up to {count} matches; you can still navigate further matches.',
   '搜索当前模块及其下级命令': 'Search this module and its descendants',
   '搜索当前模块…': 'Search this module…',
   '此数据源暂不可用，其他结果不受影响': 'This source is temporarily unavailable. Other results are unaffected.',

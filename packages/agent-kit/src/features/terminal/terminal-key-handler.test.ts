@@ -23,6 +23,7 @@ function setup({ selection = '' }: { selection?: string } = {}) {
   const proc = { write: vi.fn() } as unknown as TerminalProcess
   const clearInputTracking = vi.fn()
   const zmodemInterrupt = vi.fn(() => false)
+  const openSearch = vi.fn()
   attachTerminalKeyHandler({
     term: term as unknown as Terminal,
     exitedRef: { current: false },
@@ -32,7 +33,8 @@ function setup({ selection = '' }: { selection?: string } = {}) {
     fontSizeRef: { current: 14 },
     applyFontSize: vi.fn(),
     resetFontSize: vi.fn(),
-    clearInputTracking
+    clearInputTracking,
+    openSearch
   })
   const pressCtrlC = () =>
     handler!({
@@ -44,8 +46,36 @@ function setup({ selection = '' }: { selection?: string } = {}) {
       altKey: false,
       preventDefault: vi.fn()
     } as unknown as KeyboardEvent)
-  return { term, proc, clearInputTracking, zmodemInterrupt, pressCtrlC }
+  const press = (overrides: Partial<KeyboardEvent>) => {
+    const event = {
+      type: 'keydown', key: 'f', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+      isComposing: false, keyCode: 0, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...overrides
+    } as unknown as KeyboardEvent
+    return { handled: handler!(event), event }
+  }
+  return { term, proc, clearInputTracking, zmodemInterrupt, pressCtrlC, openSearch, press }
 }
+
+describe('终端搜索快捷键', () => {
+  it.each([{ ctrlKey: true }, { metaKey: true }])('Ctrl/Cmd+F 打开终端搜索，阻止页面查找且不写 shell', (modifiers) => {
+    const { press, openSearch, proc } = setup()
+    const { handled, event } = press(modifiers)
+    expect(handled).toBe(false)
+    expect(openSearch).toHaveBeenCalledOnce()
+    expect(event.preventDefault).toHaveBeenCalledOnce()
+    expect(event.stopPropagation).toHaveBeenCalledOnce()
+    expect(proc.write).not.toHaveBeenCalled()
+  })
+  it.each([
+    { ctrlKey: true, shiftKey: true }, { ctrlKey: true, altKey: true },
+    { ctrlKey: true, metaKey: true }, { ctrlKey: true, isComposing: true },
+    { ctrlKey: true, keyCode: 229 }, { ctrlKey: true, type: 'keyup' }, {}
+  ])('不接管其他修饰键、输入法和普通输入 %j', (event) => {
+    const { press, openSearch } = setup()
+    expect(press(event).handled).toBe(true)
+    expect(openSearch).not.toHaveBeenCalled()
+  })
+})
 
 describe('Ctrl+C', () => {
   it('无选区：只写一次 \\x03，清掉输入跟踪并滚回底部', () => {

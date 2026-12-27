@@ -20,7 +20,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { Check, Hand, History, Loader2, Lock, Trash2, Unplug, Upload, Users, X } from 'lucide-react'
+import { Check, Hand, History, Loader2, Lock, Search, Trash2, Unplug, Upload, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -29,6 +29,8 @@ import type { CommandHistoryEntry, SshConnectProgress } from '@fizz/contracts/ag
 import type { SshCharset } from '@fizz/contracts/types'
 import { createZmodemController, type ZmodemController, type ZmodemState } from './zmodem-controller'
 import { attachTerminalKeyHandler } from './terminal-key-handler'
+import { TerminalSearchBar } from './TerminalSearchBar'
+import { useTerminalSearch } from './use-terminal-search'
 import {
   openExternal,
   openConversationTerminal,
@@ -411,6 +413,7 @@ export function TerminalPanel({
   const caretIsEndRef = useRef(true)
   /** 方向键改选区期间跳过「选中即复制」（连发时每帧写剪贴板会刷屏弹提示） */
   const suppressCopyOnSelectRef = useRef(false)
+  const search = useTerminalSearch(termRef, termEpoch, visible, themeRevision)
 
   const applySelectionMode = useCallback((on: boolean): void => {
     selectionModeRef.current = on
@@ -532,8 +535,11 @@ export function TerminalPanel({
    */
   useEffect(() => {
     const term = termRef.current
-    if (term) term.options.scrollback = scrollbackLines
-  }, [scrollbackLines])
+    if (term) {
+      term.options.scrollback = scrollbackLines
+      search.refresh()
+    }
+  }, [scrollbackLines, search.refresh])
   /** 订阅的清理函数（输入 + 输出 + 退出，effect 内赋值，卸载 / 重建时调用） */
   let cleanupSubs: (() => void) | null = null
   /** onReady 的 ref：effect 只跑一次，回调要用最新值（否则闭包里是首帧的空函数） */
@@ -1237,11 +1243,19 @@ export function TerminalPanel({
 
   /** 开 / 关历史管理浮层；打开时顺手刷新一遍（别的终端标签可能刚记了新命令） */
   const toggleHistory = useCallback((): void => {
+    search.closeSearch(false)
     setHistoryOpen((open) => {
       if (!open) refreshHistory()
       return !open
     })
-  }, [refreshHistory])
+  }, [refreshHistory, search.closeSearch])
+
+  const openSearch = useCallback((): void => {
+    exitSelectionMode()
+    clearSuggestions()
+    setHistoryOpen(false)
+    search.openSearch()
+  }, [exitSelectionMode, clearSuggestions, search.openSearch])
 
   /**
    * 终端动作（命令历史 + 外层挂进来的 AI 助理等）：主区域标签收进标签条右端的
@@ -1250,7 +1264,10 @@ export function TerminalPanel({
    * 不出现「命令历史」这一项。
    */
   const floatActions = useMemo<TerminalAction[]>(() => {
-    const list = [...externalActions]
+    const list = [...externalActions, {
+      key: 'search', label: tr('搜索内容'), icon: <Search className="size-4" />,
+      onClick: openSearch, active: search.open
+    }]
     if (historyScope) {
       list.push({
         key: 'history',
@@ -1261,7 +1278,7 @@ export function TerminalPanel({
       })
     }
     return list
-  }, [externalActions, historyScope, toggleHistory, historyOpen])
+  }, [externalActions, historyScope, toggleHistory, historyOpen, openSearch, search.open, tr])
 
   /**
    * 结束保活连接（SSH / 本机终端）：确认后由当前进程发 terminate，服务端把会话关掉、
@@ -1290,8 +1307,12 @@ export function TerminalPanel({
    * （`TerminalFloatBar`）共用同一套数据和回调。侧栏 / 容器工作台的终端不登记。
    */
   const panelActions = useMemo<PanelActionItem[]>(() => {
-    // 连接已断开的会话（shell 退出 / 建连失败 / 取消连接）：标签右端不显示快捷入口
-    if (!tabKey || terminalPhase === 'exited') return []
+    if (!tabKey) return []
+    // 进程已退出也能搜索保留的输出；连接/接管等进程动作仍隐藏。
+    if (terminalPhase === 'exited') return floatActions.filter(action => action.key === 'search').map(action => ({
+      id: `terminal:${action.key}`, label: action.label, icon: action.icon,
+      trailing: action.active ? <Check /> : undefined, onSelect: action.onClick
+    }))
     const items: PanelActionItem[] = []
     if (!hostedHost) {
       items.push({ id: 'terminal:lifetime', label: tr('临时终端 · 关闭标签即结束'), icon: <Unplug />, disabled: true, onSelect: () => undefined })
@@ -1400,7 +1421,8 @@ export function TerminalPanel({
       done = true
       cancelAnimationFrame(raf)
       clearTimeout(fallback)
-      term.focus()
+      if (search.isOpenRef.current) search.inputRef.current?.focus()
+      else term.focus()
     }
     const tick = (): void => {
       if (container.getBoundingClientRect().height > 0) {
@@ -1474,6 +1496,8 @@ export function TerminalPanel({
        * 代价是每帧清屏不能走不透明快路径，对终端这种小面积刷新可以忽略。
        */
       allowTransparency: true,
+      // 官方 search addon 的高亮依赖 registerDecoration（xterm 6 的 proposed API）。
+      allowProposedApi: true,
       theme: buildTheme(container)
     })
     const fit = new FitAddon()
@@ -1504,14 +1528,16 @@ export function TerminalPanel({
       fontSizeRef,
       applyFontSize,
       resetFontSize: () => applyFontSize(scalePx(DEFAULT_FONT_SIZE)),
-      clearInputTracking
+      clearInputTracking,
+      openSearch
     })
     term.open(container)
     // 中文输入法在光标处向右展开组合串，一旦越过屏幕右缘，浏览器为露出焦点会把
     // 整页横向滚动（TUI 被挤到左边）—— 这里把组合串回拉到屏幕内，见 lib/terminal-ime.ts
     const unclampIme = clampCompositionOverflow(container)
-    term.focus()
+    if (!search.isOpenRef.current) term.focus()
     termRef.current = term
+    const detachSearch = search.attach(term)
     // 实例就位信号：让「自动 focus」那个 effect 醒来（见 termEpoch 的注释）
     setTermEpoch((n) => n + 1)
     fitRef.current = fit
@@ -1547,8 +1573,8 @@ export function TerminalPanel({
       },
       // 异步读剪贴板期间可能已经拆掉终端（换 shell / 关标签）
       isCurrent: () => termRef.current === term,
-      // 方向键改选区期间别把每一格都写进剪贴板
-      suppressCopyOnSelect: () => suppressCopyOnSelectRef.current
+      // 搜索插件（含输出到达后异步刷新）会自动改选区，不能因此覆盖用户剪贴板。
+      suppressCopyOnSelect: () => suppressCopyOnSelectRef.current || search.isOpenRef.current
     })
 
     /**
@@ -1627,6 +1653,7 @@ export function TerminalPanel({
     // **两个都要盯** —— 只盯 class 的话，在同一明暗档里换配色主题，终端底色还停在旧主题。
     const themeObserver = new MutationObserver(() => {
       term.options.theme = buildTheme(container)
+      search.refresh()
     })
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -1851,7 +1878,8 @@ export function TerminalPanel({
             `\r\n\x1b[33m● ${reason ?? `会话已结束（退出码 ${code}）`}\x1b[0m\r\n` +
               '\x1b[90m  按 Enter 重连\x1b[0m\r\n'
           )
-          term.focus()
+          // 后台命令恰好退出时不能抢走搜索框焦点，避免下一次 Enter 意外重启会话。
+          if (!search.isOpenRef.current) term.focus()
         })
         // 输入：键盘 / 粘贴 / 手机快捷键条统一走 sendInput（预测拦截 + 缓冲跟踪 + 写 PTY）
         const inputSub = term.onData((data) => {
@@ -1886,6 +1914,7 @@ export function TerminalPanel({
     }
 
     return () => {
+      detachSearch()
       detachInteractions()
       if (pasteHintTimer !== null) window.clearTimeout(pasteHintTimer)
       detachTouchScroll?.()
@@ -2073,6 +2102,7 @@ export function TerminalPanel({
           </button>
         </div>
       )}
+      {search.open && <TerminalSearchBar search={search} />}
       {/* 容器不随可见性卸载：xterm 重建会丢渲染状态（会话在宿主 / 服务端活着） */}
       {/* 注意：不要在这里 onKeyDownCapture stopPropagation —— React 合成事件的
           stopPropagation 会调用原生 event.stopPropagation()，把 keydown 挡死在

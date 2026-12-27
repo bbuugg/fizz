@@ -2336,6 +2336,7 @@ export function createApi(
     startPluginInstallTask: (
       input: { replaceId?: string; update?: boolean } & (
         | { taskId?: string; source: "catalog"; pluginId: string }
+        | { taskId: string; source: "catalog-updates"; pluginIds: string[] }
         | { taskId: string; source: "git"; url: string; revision?: string; previewId?: string }
         | { taskId?: string; source: "upload"; files: Array<{ path: string; content: string }> }
       )

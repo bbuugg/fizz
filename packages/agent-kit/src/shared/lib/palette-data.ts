@@ -8,6 +8,8 @@ export interface PaletteProvider {
   contextKey?: string
   context?: unknown
   sourceLabel?: string
+  /** 宿主来源的语义图标；插件继续使用 definition.icon，不扩展 JSON 协议。 */
+  itemIcon?: (item: PaletteResultItem) => 'terminal' | 'host' | 'script' | 'conversation'
   inline?: boolean
   searchOnly?: boolean
   load?: (query: PaletteQuery) => Promise<PaletteResult>
