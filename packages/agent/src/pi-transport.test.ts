@@ -1,0 +1,578 @@
+/** 防回归：Pi 原生请求必须走配置的网关、不泄露 key 到正文，不重放工具或失败请求。 */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { tool } from 'ai'
+import { z } from 'zod'
+import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
+import { runPiEngine } from './pi-engine'
+import { PI_TURN_STATE } from '@fizz/contracts/types'
+import { compactionSummaryMessage, toModelMessageGroups } from './model-messages'
+import { compactContext } from './compaction'
+
+const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
+vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock, resolveModel: () => ({ modelId: 'custom-model' }) }))
+vi.mock('./retry', async original => ({ ...await original<typeof import('./retry')>(), sleepWithSignal: async () => true }))
+
+function options() {
+  const execute = vi.fn(async () => 'host result')
+  const opts: Parameters<typeof runPiEngine>[0] = {
+    model: {} as never, system: 'host instructions', maxSteps: 2,
+    piModel: { kind: 'openai-compatible', baseURL: 'https://example.invalid/gateway/v1/', apiKey: 'test-only',
+      model: 'custom-model', models: [] } as unknown as AiModelConfig,
+    messages: [{ role: 'user', content: 'hello' }],
+    tools: { inspect: tool({ description: 'test', inputSchema: z.object({}), execute }) },
+    onStepBoundary: ({ stepNumber }) => stepNumber ? { toolChoice: 'none' } : undefined
+  }
+  return { opts, execute }
+}
+function completion(call: boolean, finish = 'stop') {
+  const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_x', type: 'function',
+    function: { name: 'inspect', arguments: '{}' } }] } : { role: 'assistant', content: 'answer' }
+  const data = { id: 'chatcmpl-x', model: 'custom-model', object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta, finish_reason: call ? 'tool_calls' : finish }],
+    usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15, prompt_tokens_details: { cached_tokens: 5 } } }
+  return new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+}
+
+describe('Pi native transport', () => {
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Unexpected network request') }))
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it.each([
+    ['openai', 'https://example.invalid/v1', '/v1/responses'],
+    ['anthropic', 'https://example.invalid/v1', '/v1/messages'],
+    ['google', 'https://example.invalid/v1beta', '/v1beta/models/custom-model:streamGenerateContent'],
+    ['deepseek', 'https://example.invalid/v1', '/v1/chat/completions']
+  ] as const)('uses the configured %s endpoint without a transport retry', async (kind, baseURL, path) => {
+    const { opts } = options()
+    opts.piModel = { ...opts.piModel!, kind, baseURL }
+    fetchMock.mockResolvedValueOnce(new Response('{"error":{"message":"invalid"}}', { status: 400 }))
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('error')
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [input, init] = fetchMock.mock.calls[0]
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    expect(url.origin).toBe('https://example.invalid')
+    expect(url.pathname).toBe(path)
+    expect(await request.text()).not.toContain('test-only')
+  })
+  it('uses the configured session model and SDK request hooks, with the session tool selection', async () => {
+    const { opts } = options()
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const selected = vi.fn()
+    const headers = vi.fn()
+    opts.piExtensions = [pi => {
+      pi.on('session_start', (_, ctx) => {
+        selected(ctx.model?.api, ctx.model?.id, ctx.model?.contextWindow)
+        pi.setActiveTools([])
+      })
+      pi.on('before_provider_headers', () => { headers() })
+    }]
+    opts.piWindow = 32000
+    const result = await runPiEngine(opts).done
+    expect(result.error).toBeUndefined()
+    expect(selected).toHaveBeenCalledExactlyOnceWith('openai-completions', 'custom-model', 32000)
+    expect(headers).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(String(fetchMock.mock.calls[0][1]?.body)).not.toContain('inspect')
+  })
+
+  it('keeps SDK input transforms across tool steps without changing the user history', async () => {
+    const { opts, execute } = options()
+    fetchMock.mockResolvedValueOnce(completion(true)).mockResolvedValueOnce(completion(false))
+    opts.piExtensions = [pi => {
+      pi.on('input', () => ({ action: 'transform', text: 'transformed request' }))
+    }]
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('stop')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(String(init?.body)).toContain('transformed request')
+      expect(String(init?.body)).not.toContain('hello')
+    }
+    expect(opts.messages[0].content).toBe('hello')
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it('continues a checkpoint ending in a step reminder without rerunning input or tools', async () => {
+    const { opts, execute } = options()
+    const input = vi.fn()
+    opts.piSession = { id: 'retry', history: [] }
+    opts.piExtensions = [pi => { pi.on('input', () => { input(); return { action: 'transform', text: 'clean prompt' } }) }]
+    let checkpoint = opts.messages
+    opts.onStepBoundary = ({ messages, stepNumber }) => {
+      if (!stepNumber) return
+      checkpoint = [...messages, { role: 'user', content: 'step reminder' }]
+      return { messages: checkpoint, toolChoice: 'none' }
+    }
+    fetchMock.mockResolvedValueOnce(completion(true))
+      .mockResolvedValueOnce(new Response('temporary error', { status: 503 }))
+      .mockResolvedValueOnce(completion(false))
+    expect((await runPiEngine(opts).done).finishReason).toBe('error')
+    const resumed = await runPiEngine({ ...opts, resume: true, messages: checkpoint, maxSteps: 1 }).done
+    expect(resumed.finishReason).toBe('stop')
+    expect(execute).toHaveBeenCalledOnce()
+    expect(input).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const body = String(fetchMock.mock.calls[2][1]?.body)
+    expect(body).toContain('clean prompt')
+    expect(body).toContain('step reminder')
+    expect(body).not.toContain('hello')
+    expect(opts.piSession.active).toBeUndefined()
+    expect(opts.piSession.runner).toBeUndefined()
+  })
+
+  it('does not retry a prompt handled entirely by a Pi input extension', async () => {
+    const { runAgent } = await import('./agent')
+    const events: AgentStreamEvent[] = []
+    const input = vi.fn()
+    await runAgent({
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 1, onEvent: event => events.push(event),
+      history: [{ id: 'u', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'handled' }] }],
+      piExtensions: [pi => { pi.on('input', () => { input(); return { action: 'handled' } }) }]
+    })
+    expect(input).toHaveBeenCalledOnce()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(events.filter(e => e.type === 'retry' || e.type === 'error')).toHaveLength(0)
+  })
+
+  it('retries a first request once through Fizz without duplicating Pi input or marking a tool resume', async () => {
+    const { runAgent } = await import('./agent')
+    const events: AgentStreamEvent[] = []
+    const input = vi.fn()
+    fetchMock.mockResolvedValueOnce(new Response('temporary error', { status: 503 })).mockResolvedValueOnce(completion(false))
+    await runAgent({
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 1, onEvent: event => events.push(event),
+      history: [{ id: 'u', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'original prompt' }] }],
+      piExtensions: [pi => { pi.on('input', () => { input(); return { action: 'transform', text: 'filtered prompt' } }) }]
+    })
+    expect(events.filter(e => e.type === 'retry')).toEqual([expect.objectContaining({ attempt: 1 })])
+    expect(events.find(e => e.type === 'retry')).not.toHaveProperty('resume')
+    expect(input).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[1][1]?.body)).toContain('filtered prompt')
+    expect(events.filter(e => e.type === 'error')).toHaveLength(0)
+  })
+
+  it('keeps turn-specific prompt and tool restrictions across a retry without rerunning start hooks', async () => {
+    const { opts } = options()
+    const started = vi.fn()
+    opts.piSession = { id: 'retry-start', history: [] }
+    opts.piExtensions = [pi => {
+      pi.on('before_agent_start', () => {
+        started()
+        pi.setActiveTools([])
+        return { systemPrompt: 'turn instructions', message: { customType: 'note', content: 'session note', display: false } }
+      })
+    }]
+    fetchMock.mockResolvedValueOnce(new Response('temporary error', { status: 503 })).mockResolvedValueOnce(completion(false))
+    expect((await runPiEngine(opts).done).finishReason).toBe('error')
+    expect((await runPiEngine({ ...opts, resume: true }).done).finishReason).toBe('stop')
+    expect(started).toHaveBeenCalledOnce()
+    for (const [, init] of fetchMock.mock.calls) {
+      const body = String(init?.body)
+      expect(body).toContain('turn instructions')
+      expect(body).not.toContain('inspect')
+      expect(body.match(/session note/g)).toHaveLength(1)
+    }
+    expect(opts.piSession.providerStream).toBeUndefined()
+  })
+
+  it('blocks calls to tools disabled by the session before host execution', async () => {
+    const { opts, execute } = options()
+    fetchMock.mockResolvedValueOnce(completion(true))
+    opts.piExtensions = [pi => { pi.on('session_start', () => { pi.setActiveTools([]) }) }]
+    expect((await runPiEngine(opts).done).finishReason).toBe('error')
+    expect(execute).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('streams a real pi-ai tool cycle with the host tool result and final-step restriction', async () => {
+    fetchMock.mockResolvedValueOnce(completion(true)).mockResolvedValueOnce(completion(false))
+    const { opts, execute } = options()
+    const engine = runPiEngine(opts)
+    const result = await engine.done
+    expect(result.error).toBeUndefined()
+    expect(result).toMatchObject({ steps: 2, finishReason: 'stop', totalUsage: { inputTokens: 24, outputTokens: 6, cachedInputTokens: 10 } })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const requests = await Promise.all(fetchMock.mock.calls.map(async ([input, init]) => {
+      const req = new Request(input, init)
+      expect(req.url).toBe('https://example.invalid/gateway/v1/chat/completions')
+      expect(req.headers.get('authorization')).toBe('Bearer test-only')
+      const body = await req.text()
+      expect(body).not.toContain('test-only')
+      return JSON.parse(body)
+    }))
+    expect(requests[0].model).toBe('custom-model')
+    const system = requests[0].messages[0].content
+    expect(system).toContain('running inside pi')
+    expect(system).toContain('host instructions')
+    expect(system).not.toContain(process.cwd())
+    expect(system).not.toContain('<docs>')
+    expect(system).not.toContain('provider: fizz')
+    expect(requests[0].tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(['inspect'])
+    expect(requests[1].messages).toContainEqual(expect.objectContaining({ role: 'tool', tool_call_id: 'call_x', content: 'host result' }))
+    expect(requests[1].tools ?? []).toHaveLength(0)
+    const events = []
+    for await (const event of engine.events) events.push(event)
+    expect(events).toContainEqual({ type: 'text-delta', delta: 'answer' })
+  })
+
+  it('preserves Fizz schema refinements that cannot be expressed in Pi JSON Schema', async () => {
+    fetchMock.mockResolvedValueOnce(completion(true)).mockResolvedValueOnce(completion(false))
+    const { opts, execute } = options()
+    opts.tools.inspect = tool({ inputSchema: z.object({}).refine(() => false, 'forbidden'), execute })
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('stop')
+    expect(execute).not.toHaveBeenCalled()
+    expect(String(fetchMock.mock.calls[1][1]?.body)).toContain('forbidden')
+  })
+
+  it('uses trusted Pi prompt and tool-result overrides in the actual upstream request', async () => {
+    fetchMock.mockResolvedValueOnce(completion(true)).mockResolvedValueOnce(completion(false))
+    const { opts } = options()
+    opts.piExtensions = [pi => {
+      pi.on('before_agent_start', () => ({ systemPrompt: 'trusted prompt' }))
+      pi.on('tool_result', () => ({ content: [{ type: 'text', text: 'sanitized' }] }))
+    }]
+    expect((await runPiEngine(opts).done).finishReason).toBe('stop')
+    const body = String(fetchMock.mock.calls[1][1]?.body)
+    expect(body).toContain('trusted prompt')
+    expect(body).toContain('sanitized')
+    expect(body).not.toContain('host result')
+  })
+
+  it('reopens native usage and custom entries before session_start without replaying the previous turn', async () => {
+    const { opts } = options()
+    fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
+    const starts: unknown[][] = []
+    opts.piSession = { id: 'conversation', history: [] }
+    opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => {
+      starts.push(ctx.sessionManager.getBranch())
+      pi.appendEntry('progress', { step: 1 })
+    }) }]
+    await runPiEngine(opts).done
+    const saved = opts.piSession.pending!
+    expect(saved).not.toContain('test-only')
+    const data = JSON.parse(saved)
+    data.steps[0].content.unshift({ type: 'thinking', thinking: 'thought', thinkingSignature: 'native-signature' })
+    opts.piSession = { id: 'conversation', history: [{ role: 'assistant', id: 'a', createdAt: 1,
+      parts: [{ type: 'text', text: 'answer' }], [PI_TURN_STATE]: JSON.stringify(data) }] }
+    opts.messages.push(...(await toModelMessageGroups(opts.piSession.history)).flat(), { role: 'user', content: 'next' })
+    expect((await runPiEngine(opts).done).finishReason).toBe('stop')
+    expect(starts[1]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'custom', customType: 'progress', data: { step: 1 } }),
+      expect.objectContaining({ message: expect.objectContaining({ role: 'assistant', content: expect.arrayContaining([expect.objectContaining({ thinkingSignature: 'native-signature' })]),
+        usage: expect.objectContaining({ output: 3 }) }) })
+    ]))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['conversation', 'endpoint', 'edited', 'unbound'] as const)('does not borrow a signature after a change to %s', async change => {
+    const { opts } = options()
+    opts.piSession = { id: 'original', history: [] }
+    fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
+    await runPiEngine(opts).done
+    const data = JSON.parse(opts.piSession.pending!)
+    data.steps[0].content.unshift({ type: 'thinking', thinking: 'hidden', thinkingSignature: 'private-signature' })
+    opts.piSession = { id: change === 'conversation' ? 'different' : 'original', history: [{
+      role: 'assistant', id: 'a', createdAt: 1, [PI_TURN_STATE]: JSON.stringify(data),
+      parts: [{ type: 'text', text: change === 'edited' ? 'revised' : 'answer' }]
+    }] }
+    if (change === 'endpoint') opts.piModel = { ...opts.piModel!, baseURL: 'https://different.invalid/v1' }
+    const [previous] = (await toModelMessageGroups(opts.piSession.history)).flat()
+    opts.messages.push(change === 'unbound' ? structuredClone(previous!) : previous!, { role: 'user', content: 'next' })
+    let branch = ''
+    opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => { branch = JSON.stringify(ctx.sessionManager.getBranch()) }) }]
+    expect((await runPiEngine(opts).done).finishReason).toBe('stop')
+    expect(branch).toContain(change === 'edited' ? 'revised' : 'answer')
+    expect(branch).not.toContain('private-signature')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  async function measuredHistory(tokens: number) {
+    const { opts } = options()
+    opts.piSession = { history: [] }
+    fetchMock.mockResolvedValueOnce(completion(false))
+    await runPiEngine(opts).done
+    const state = JSON.parse(opts.piSession.pending!)
+    Object.assign(state.steps[0].usage, { input: tokens - 3, totalTokens: tokens })
+    fetchMock.mockClear()
+    return [
+      { id: 'old', role: 'user' as const, createdAt: 1, parts: [{ type: 'text' as const, text: 'hello' }] },
+      { id: 'a', role: 'assistant' as const, createdAt: 2, parts: [{ type: 'text' as const, text: 'answer' }], [PI_TURN_STATE]: JSON.stringify(state) },
+      { id: 'new', role: 'user' as const, createdAt: 3, parts: [{ type: 'text' as const, text: 'keep this' }] }
+    ]
+  }
+
+  it('uses Pi reserve rather than the Fizz threshold and target for automatic summaries', async () => {
+    const { runAgent } = await import('./agent')
+    const events: AgentStreamEvent[] = []
+    const settings = vi.fn()
+    const history = await measuredHistory(85000)
+    fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
+    await runAgent({
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 0, onEvent: e => events.push(e),
+      contextWindow: 100000, compactionThreshold: 99, compactionTarget: 1, compactionSafetyMargin: 50000,
+      history,
+      piExtensions: [pi => { pi.on('session_before_compact', e => { settings(e.preparation.settings) }) }]
+    })
+    expect(settings).toHaveBeenCalledExactlyOnceWith({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'new' }))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[1][1]?.body)).toContain('keep this')
+  })
+
+  it('does not apply Fizz percentage thresholds to a Pi conversation below its native trigger', async () => {
+    const { runAgent } = await import('./agent')
+    const compact = vi.fn()
+    const history = await measuredHistory(70000)
+    const onEvent = vi.fn()
+    fetchMock.mockResolvedValueOnce(completion(false))
+    await runAgent({
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!, builtinEngine: 'pi',
+      skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 0, onEvent,
+      contextWindow: 100000, compactionThreshold: 50,
+      history,
+      piExtensions: [pi => { pi.on('session_before_compact', () => { compact() }) }]
+    })
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'context-usage', used: 70003 }))
+    expect(compact).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('uses a strict Pi trigger and recalculates reserve for a smaller window', async () => {
+    const { piCompactionPolicy } = await import('./pi-history')
+    const policy = piCompactionPolicy(100000)
+    expect(policy.shouldCompact(83616)).toBe(false)
+    expect(policy.shouldCompact(83617)).toBe(true)
+    expect(piCompactionPolicy(90000).shouldCompact(83616)).toBe(true)
+    const small = piCompactionPolicy(8192)
+    expect(small.shouldCompact(0)).toBe(false)
+    expect(small.settings).toMatchObject({ reserveTokens: 4096, keepRecentTokens: 2048 })
+  })
+
+  it.each(['edited', 'compacted'])('drops stale usage after the measured prefix was %s', async change => {
+    const { opts } = options()
+    const history = await measuredHistory(85000)
+    opts.piSession = { history }
+    opts.messages = (await toModelMessageGroups(history)).flat()
+    if (change === 'edited') opts.messages[0] = { role: 'user', content: 'edited' }
+    else opts.messages.unshift(compactionSummaryMessage('checkpoint'))
+    let used: number | undefined
+    opts.onStepBoundary = async boundary => { used = boundary.piTokens; return {} }
+    fetchMock.mockResolvedValueOnce(completion(false))
+    await runPiEngine(opts).done
+    expect(used).toBeGreaterThan(0)
+    expect(used).toBeLessThan(85000)
+  })
+
+  it('keeps the Pi tail for manual compaction even when Native budgets exclude it', async () => {
+    const { opts } = options()
+    const settings = vi.fn()
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel, piWindow: 100000,
+      messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'recent' }, { role: 'user', content: 'latest' }],
+      userMessageIds: ['old', 'recent', 'latest'], maxTailTokens: 0, maxContextTokens: 1, safetyMarginTokens: 99999,
+      piExtensions: [pi => { pi.on('session_before_compact', e => { settings(e.preparation.settings) }) }], onDelta: vi.fn() })
+    expect(settings).toHaveBeenCalledWith({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })
+    expect(result?.retainedFrom).toBe('recent')
+    expect(result?.kept).toHaveLength(2)
+  })
+
+  it('uses native previous summary and honors a trusted compaction veto', async () => {
+    const { opts } = options()
+    const seen: string[] = []
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+      piExtensions: [pi => {
+        pi.on('session_before_compact', e => { seen.push(e.preparation.previousSummary!); return { cancel: true } })
+        pi.on('session_compact_failed', e => { if (e.aborted) seen.push('aborted') })
+      }], messages: [compactionSummaryMessage('previous'), { role: 'user', content: 'old' }, { role: 'user', content: 'new' }],
+      maxTailTokens: 512, onDelta: vi.fn() })
+    expect(result).toBeUndefined()
+    expect(seen).toEqual(['previous', 'aborted'])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('commits a custom native checkpoint once and restores only the projected tail', async () => {
+    const { opts } = options()
+    const seen: string[] = []
+    const state: NonNullable<typeof opts.piSession> = { id: 'test', history: [] }
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel, piSession: state,
+      piExtensions: [pi => {
+        pi.on('session_before_compact', ({ preparation }) => {
+          seen.push('before')
+          return { compaction: { summary: 'updated', firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } }
+        })
+        pi.on('session_compact', e => { seen.push(e.compactionEntry.summary) })
+      }], messages: [{ role: 'user', content: 'discarded' }, { role: 'user', content: 'keep' }],
+      userMessageIds: ['a', 'b'], maxTailTokens: 512, onDelta: vi.fn() })
+    expect(result?.retainedFrom).toBe('b')
+    expect(seen).toEqual(['before', 'updated'])
+    expect(fetchMock).not.toHaveBeenCalled()
+    opts.piSession = { id: 'test', history: [{ id: 'summary', createdAt: 1, role: 'assistant', parts: [], [PI_TURN_STATE]: state.pending }] }
+    opts.messages = [compactionSummaryMessage(result!.text), ...result!.kept, { role: 'user', content: 'next' }]
+    const restored = vi.fn()
+    opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => { restored(ctx.sessionManager.getBranch()) }) }]
+    fetchMock.mockResolvedValueOnce(completion(false))
+    expect((await runPiEngine(opts).done).finishReason).toBe('stop')
+    expect(restored).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ type: 'compaction', summary: 'updated', fromHook: true })]))
+    const body = String(fetchMock.mock.calls[0][1]?.body)
+    expect(body).toContain('updated')
+    expect(body).toContain('keep')
+    expect(body).not.toContain('discarded')
+  })
+
+  it('shares one SDK session and provider lifecycle across automatic compaction and chat', async () => {
+    const { opts } = options()
+    const seen: string[] = []
+    opts.messages.unshift({ role: 'user', content: 'earlier request' })
+    opts.piSession = { id: 'auto', history: [] }
+    opts.piExtensions = [pi => {
+      pi.on('session_start', () => { seen.push('start') })
+      pi.on('session_before_compact', () => { seen.push('before') })
+      pi.on('before_provider_headers', () => { seen.push('headers') })
+      pi.on('after_provider_response', () => { seen.push('response') })
+      pi.on('session_compact', () => { seen.push('compact') })
+      pi.on('session_shutdown', () => { seen.push('shutdown') })
+    }]
+    opts.onStepBoundary = async ({ messages }) => {
+      const result = await compactContext({ model: opts.model, piModel: opts.piModel, piSession: opts.piSession,
+        piExtensions: opts.piExtensions, messages, maxTailTokens: 512, onDelta: vi.fn() })
+      if (!result) throw new Error('missing summary')
+      return { messages: [compactionSummaryMessage(result.text), ...result.kept] }
+    }
+    fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
+    expect((await runPiEngine(opts).done).finishReason).toBe('stop')
+    expect(seen).toEqual(['start', 'before', 'headers', 'response', 'compact', 'headers', 'response', 'shutdown'])
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const body = String(fetchMock.mock.calls[1][1]?.body)
+    expect(body).not.toContain('earlier request')
+    expect(body).toContain('answer')
+  })
+
+  it('keeps a split turn request and binds the cut to a completed tool', async () => {
+    const { opts } = options()
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+      messages: [{ role: 'user', content: 'request' },
+        { role: 'assistant', content: [{ type: 'tool-call', toolName: 'inspect', toolCallId: 't', input: {} }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolName: 'inspect', toolCallId: 't', output: { type: 'text', value: 'x'.repeat(5000) } }] },
+        { role: 'assistant', content: 'kept response' }], userMessageIds: ['u'], maxTailTokens: 100, onDelta: vi.fn() })
+    expect(result).toMatchObject({ retainedFrom: 'u', compactedThrough: 't', kept: [{ content: 'request' }, { content: 'kept response' }] })
+    expect(result?.text).toContain('Turn Context')
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a mismatched tool result before summary generation', async () => {
+    const { opts } = options()
+    const failed = vi.fn()
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+      piExtensions: [pi => { pi.on('session_compact_failed', () => { failed() }) }],
+      messages: [{ role: 'user', content: 'old' },
+        { role: 'assistant', content: [{ type: 'tool-call', toolName: 'inspect', toolCallId: 't', input: {} }] },
+        { role: 'tool', content: [{ type: 'tool-result', toolName: 'unexpected', toolCallId: 't', output: { type: 'text', value: 'ok' } }] },
+        { role: 'user', content: 'keep' }], maxTailTokens: 512, onDelta: vi.fn() })
+    expect(result).toBeUndefined()
+    expect(failed).toHaveBeenCalledOnce()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not accept an extension cut that would discard the retained request', async () => {
+    const { opts } = options()
+    const failed = vi.fn()
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+      piExtensions: [pi => {
+        pi.on('session_before_compact', () => ({ compaction: { summary: 'bad', firstKeptEntryId: 'unknown', tokensBefore: 1 } }))
+        pi.on('session_compact_failed', e => { failed(e.fromExtension) })
+      }], messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'keep' }],
+      maxTailTokens: 512, onDelta: vi.fn() })
+    expect(result).toBeUndefined()
+    expect(failed).toHaveBeenCalledExactlyOnceWith(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('streams Pi summaries through the configured gateway without sending the retained tail', async () => {
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const { opts } = options()
+    const onDelta = vi.fn()
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+      messages: [{ role: 'user', content: 'old task' }, { role: 'user', content: 'new task' }],
+      userMessageIds: ['a', 'b'], maxOutputTokens: 512, maxTailTokens: 1024, onDelta })
+    expect(result).toMatchObject({ text: 'answer', retainedFrom: 'b', kept: [{ role: 'user', content: 'new task' }] })
+    expect(onDelta).toHaveBeenCalledWith('answer', expect.any(Number))
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const body = String(fetchMock.mock.calls[0][1]?.body)
+    expect(body).toContain('old task')
+    expect(body).not.toContain('new task')
+    expect(body).toContain('512')
+  })
+
+  it('projects the latest host checkpoint through context once without changing stored history', async () => {
+    const { opts } = options()
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const seen = vi.fn()
+    opts.onStepBoundary = () => ({ messages: [{ role: 'user', content: 'updated history' }] })
+    opts.piExtensions = [pi => {
+      pi.on('context_with_system', ({ messages }) => {
+        const first = messages[0]
+        if (first?.role === 'system') first.content = 'context system'
+        return { messages }
+      })
+      pi.on('context', event => {
+        seen(event.messages)
+        return { messages: [{ role: 'user', content: 'request only', timestamp: 1 }] }
+      })
+    }]
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('stop')
+    expect(seen).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ content: 'updated history' })])
+    const body = String(fetchMock.mock.calls[0][1]?.body)
+    expect(body).toContain('context system')
+    expect(body).toContain('request only')
+    expect(body).not.toContain('updated history')
+    expect(result.contextMeasurement?.messages[0].content).toBe('updated history')
+  })
+
+  it('passes provider hooks the real payload and status, once per native request', async () => {
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const { opts } = options()
+    const status = vi.fn()
+    opts.piExtensions = [pi => {
+      pi.on('before_provider_request', ({ payload }) => ({ ...payload as object, temperature: 0.35 }))
+      pi.on('after_provider_response', event => { status(event.status) })
+    }]
+    expect((await runPiEngine(opts).done).finishReason).toBe('stop')
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).temperature).toBe(0.35)
+    expect(status).toHaveBeenCalledExactlyOnceWith(200)
+  })
+
+  it('does not commit a truncated Pi summary or retry on a second transport', async () => {
+    fetchMock.mockResolvedValueOnce(completion(false, 'length'))
+    const { opts } = options()
+    const onDelta = vi.fn()
+    const result = await compactContext({ model: opts.model, piModel: opts.piModel,
+      messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'current' }],
+      maxTailTokens: 1024, onDelta })
+    expect(onDelta).toHaveBeenCalled()
+    expect(result).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('does not replay a provider rejection on another transport', async () => {
+    fetchMock.mockResolvedValue(new Response('{"error":{"message":"bad request"}}', { status: 400 }))
+    const { opts, execute } = options()
+    const result = await runPiEngine(opts).done
+    expect(result.finishReason).toBe('error')
+    expect(String(result.error)).toContain('bad request')
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(execute).not.toHaveBeenCalled()
+  })
+})

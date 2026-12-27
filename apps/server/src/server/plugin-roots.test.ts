@@ -14,7 +14,9 @@ vi.mock('./state', () => ({
   store: { dataDir: '/data' }
 }))
 
-import { discoverChatPlugins, discoverServerPlugins, invalidatePluginRegistry } from './plugin-roots'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { discoverChatPlugins, discoverServerPlugins, invalidatePluginRegistry, serverPiExtensionDir } from './plugin-roots'
 
 describe('对话插件发现', () => {
   beforeEach(() => {
@@ -60,6 +62,10 @@ describe('对话插件发现', () => {
     expect(mocks.discover).toHaveBeenCalledTimes(1)
     await discoverServerPlugins({ refresh: true })
     expect(mocks.discover).toHaveBeenCalledTimes(2)
+  })
+
+  it('Pi 原生扩展只读宿主固定的用户级目录', () => {
+    expect(serverPiExtensionDir()).toBe(join(homedir(), '.fizz', 'pi-extensions'))
   })
 
   it('本地会话保留所有已启用插件', async () => {

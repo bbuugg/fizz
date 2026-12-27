@@ -18,7 +18,7 @@
  * （那会在磁盘上凭空长出一个空项目目录），只写兜底位置。
  */
 import { promises as fs, readFileSync } from 'node:fs'
-import { normalizeHistoryMessages } from '@fizz/contracts/types'
+import { normalizeHistoryMessages, PI_TURN_STATE } from '@fizz/contracts/types'
 import { join } from 'node:path'
 import type {
   AcpConfigOptionsState,
@@ -57,7 +57,12 @@ const lazySnapshots = new Map<string, Set<WeakRef<AgentConversation>>>()
 function parseMessages(raw: string, path: string): AgentChatMessage[] {
   const messages: unknown = JSON.parse(raw)
   if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
-  return normalizeHistoryMessages(messages)
+  return normalizeHistoryMessages(messages.map(message => {
+    if (!message || !Object.hasOwn(message, '_piTurn')) return message
+    const { _piTurn, ...rest } = message
+    if (rest.role === 'assistant' && typeof _piTurn === 'string') rest[PI_TURN_STATE] = _piTurn
+    return rest
+  }))
 }
 
 function materializeMessages(conversation: AgentConversation, messages: AgentChatMessage[]) {
@@ -156,6 +161,7 @@ const GITIGNORE_CONTENT = '# Fizz 本地数据（工作区配置 / 会话记录�
 /** `config.json` 的形状：模型 / Agent 目标 + 会话可用的 MCP + ACP 运行态 */
 interface ConversationConfigFile {
   version: number
+  builtinEngine?: AgentConversation['builtinEngine']
   backend?: AgentBackend
   configId?: string
   modelId?: string
@@ -333,6 +339,7 @@ function splitConversation(conversation: AgentConversation): {
 } {
   const config: ConversationConfigFile = {
     version: CONVERSATION_FILES_VERSION,
+    ...(conversation.builtinEngine === 'pi' ? { builtinEngine: 'pi' as const } : {}),
     ...(conversation.backend ? { backend: conversation.backend } : {}),
     ...(conversation.configId ? { configId: conversation.configId } : {}),
     ...(conversation.modelId ? { modelId: conversation.modelId } : {}),
@@ -410,6 +417,7 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
     ...(acpBindings ? { acpBindings } : {}),
     ...(acpAgentsUsed ? { acpAgentsUsed } : {}),
+    ...(config.builtinEngine === 'pi' ? { builtinEngine: 'pi' as const } : {}),
     ...(backend ? { backend } : {}),
     ...(typeof config.configId === 'string' && config.configId ? { configId: config.configId } : {}),
     ...(typeof config.modelId === 'string' && config.modelId ? { modelId: config.modelId } : {}),
@@ -491,7 +499,11 @@ export async function writeConversation(root: string, conversation: AgentConvers
       for (const snapshot of pending) materializeMessages(snapshot, previous)
     }
     lazySnapshots.delete(messagesPath)
-    await writeJsonAtomic(messagesPath, data.messages)
+    // 与消息同一次原子替换；只信任服务端 Symbol，不能从浏览器提交同名 JSON 字段注入。
+    await writeJsonAtomic(messagesPath, data.messages.map(message => {
+      const state = message[PI_TURN_STATE]
+      return state || Object.hasOwn(message, '_piTurn') ? { ...message, _piTurn: state } : message
+    }))
     rememberMessages(messagesPath, data.messages)
   }
   if (!dataOnly) await writeJsonAtomic(configPath, config)

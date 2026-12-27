@@ -72,6 +72,7 @@ import {
   SettingsInlineSubpageHeader,
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
+import { setPreference, usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   saveMessageDisplayPrefs,
@@ -150,6 +151,7 @@ function MessageFoldPreferenceRow<T extends string>({
 
 export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: string }) {
   const tr = useT()
+  const builtinEngine = usePreference('fizz.web.builtinEngine', 'native') === 'pi' ? 'pi' : 'native'
   const messageDisplayPrefs = useMessageDisplayPrefs()
   const saveMessageDisplay = (next: MessageDisplayPrefs): void => saveMessageDisplayPrefs(next)
   /** 根页 + 四个钻取页：执行、上下文显示、上下文压缩、超时重试。 */
@@ -176,7 +178,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           <SettingsRow
             icon={<Wrench className="size-3.5" />}
             title={tr('执行与工具')}
-            description={tr('命令沙箱、工具并发、最大步数与防循环')}
+            description={tr('新会话执行引擎、命令沙箱、工具并发、最大步数与防循环')}
             onClick={() => nav.openSubpage('execution', { title: tr('执行与工具') })}
           />
           <SettingsRow
@@ -210,6 +212,18 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
       />
       {view === 'execution' && (
         <SettingsGroup title={tr('执行与工具')}>
+          <SettingsChoicePopover
+            title={tr('新会话执行引擎')}
+            icon={<Brain className="size-3.5" />}
+            description={tr('仅影响新建的内置智能体会话，已有会话和 ACP 不变。')}
+            valueLabel={builtinEngine === 'pi' ? tr('Pi SDK（实验性）') : 'Fizz Native'}
+            value={builtinEngine}
+            onSelect={(value) => setPreference('fizz.web.builtinEngine', value)}
+            options={[
+              { value: 'native', label: 'Fizz Native' },
+              { value: 'pi', label: tr('Pi SDK（实验性）') }
+            ]}
+          />
           <SettingsChoicePopover
             title={tr('命令沙箱')}
             icon={<Box className="size-3.5" />}

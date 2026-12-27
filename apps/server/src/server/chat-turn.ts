@@ -19,7 +19,7 @@
  * ⚠️ 这里刻意**只放内存**：服务端进程重启后 run 全丢（半截正文不再恢复，用户消息仍在）。
  */
 import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type ConversationQueuePumpInput, type UploadFileRef } from '@fizz/contracts/agent-api'
-import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
+import { attachPiSlices, defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
   isRemoteWorkspace,
   normalizeReasoningEffort,
@@ -28,6 +28,7 @@ import {
   resolveModelSettings,
   type AgentStopInfo
 } from '@fizz/contracts/types'
+import { PI_TURN_STATE } from '@fizz/contracts/types'
 import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
 import { buildMcpToolset } from '@fizz/mcp'
 import {
@@ -43,7 +44,7 @@ import {
   spawnBackgroundShell
 } from '@fizz/tools'
 import { getAcpImageSupport, runAcpAgent } from '@fizz/acp'
-import { discoverChatPlugins } from './plugin-roots'
+import { discoverChatPlugins, serverPiExtensionDir } from './plugin-roots'
 import { getPluginRuntime, pluginRuntimeContribution } from './plugin-runtime'
 import { refreshPluginModels } from './plugin-models'
 import { serverSkillsForAgent } from './skill-roots'
@@ -166,12 +167,14 @@ export function persistAssistantMessage(
   stop?: AgentStopInfo,
   contextUsage?: AcpContextUsage,
   agentTarget?: AgentChatMessage['agentTarget'],
-  historyReceipt?: AgentChatMessage['historyReceipt']
+  historyReceipt?: AgentChatMessage['historyReceipt'],
+  piState?: string
 ): void {
   try {
     domain.appendMessages(
       conversationId,
       [{ ...buildAssistantMessage({ parts, usage, id, durationMs, contextUsage, ...(stop ?? {}) }),
+        ...(piState ? { [PI_TURN_STATE]: piState } : {}),
         ...(agentTarget ? { agentTarget } : {}), ...(historyReceipt ? { historyReceipt } : {}) }],
       // 标题：助手回复不改标题（由这一轮的用户消息决定）
       undefined,
@@ -650,6 +653,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
   const assistantParts: AgentChatMessage['parts'] = []
   let turnUsage: TurnUsage | undefined
   let turnHandoff: AgentChatMessage['handoff']
+  let piState: string | undefined
   let historyReceipt: AgentChatMessage['historyReceipt']
   let turnContextUsage: AcpContextUsage | undefined
   /**
@@ -1066,6 +1070,9 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       .map((f) => ({ name: f.name, url: f.url, mediaType: f.mediaType }))
 
     return runAgent({
+      builtinEngine: conversation.builtinEngine,
+      piExtensionDir: conversation.builtinEngine === 'pi' ? serverPiExtensionDir() : undefined,
+      onPiState: state => { piState = state },
       hasPendingSteer: () => run.steerInbox.length > 0,
       loopGuard: prefs.loopGuard,
       traceTarget: { conversationId: conversation.id, requestId, workspaceId: workspace.id, backend: 'builtin' },
@@ -1343,7 +1350,8 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         turnStop,
         turnContextUsage,
         { backend: backend ?? 'builtin', configId: requestedConfigId, modelId: requestedModelId },
-        historyReceipt
+        historyReceipt,
+        piState
       )
       return
     }
@@ -1400,6 +1408,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         ...(turnContextUsage ? { contextUsage: turnContextUsage } : {})
       })
     }
+    if (piState) attachPiSlices(messages, piState)
     try {
       domain.appendMessages(conversation.id, messages, undefined, turnUsage)
     } catch (err) {

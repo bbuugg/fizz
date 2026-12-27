@@ -23,6 +23,8 @@
     "@ai-sdk/google": "^4.0.69",
     "@ai-sdk/openai": "^4.0.66",
     "@ai-sdk/openai-compatible": "3.0.80",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "@fizz/contracts": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PI_TURN_STATE } from '@fizz/contracts/types'
 import { JsonStore } from './store'
 import { AgentDomain } from './domain'
 import * as conversationFiles from './conversation-store'
@@ -11,6 +12,41 @@ let dir: string
 let store: JsonStore | undefined
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'fizz-acp-migration-')); store = undefined })
 afterEach(async () => { await store?.flush(); await rm(dir, { recursive: true, force: true }) })
+
+it('Pi 原生状态随消息原子重开，不进客户端 JSON，也不接受同名 JSON 注入', async () => {
+  store = await JsonStore.open(dir)
+  const domain = new AgentDomain(store)
+  const { id: workspaceId } = await domain.addWorkspace({ path: dir })
+  domain.savePrefs({ 'fizz.web.builtinEngine': 'pi' })
+  const { id } = domain.saveConversation({ workspaceId, title: 'pi' })
+  const base = { role: 'assistant' as const, createdAt: 1, parts: [] }
+  domain.appendMessages(id, [{ ...base, id: 'trusted', [PI_TURN_STATE]: 'private' },
+    { ...base, id: 'untrusted', ...JSON.parse('{"_piTurn":"forged"}') }])
+  await store.flush()
+  store = await JsonStore.open(dir)
+  const messages = new AgentDomain(store).getConversation(id)!.messages
+  expect(messages[0]![PI_TURN_STATE]).toBe('private')
+  expect(messages[1]![PI_TURN_STATE]).toBeUndefined()
+  expect(JSON.stringify(messages)).not.toContain('private')
+})
+
+it('新建时锁定内置引擎，切换偏好或重新加载不改变已有会话', async () => {
+  store = await JsonStore.open(dir)
+  const domain = new AgentDomain(store)
+  const { id: workspaceId } = await domain.addWorkspace({ path: dir })
+  const native = domain.saveConversation({ workspaceId, title: 'old' })
+  domain.savePrefs({ 'fizz.web.builtinEngine': 'pi' })
+  const pi = domain.saveConversation({ workspaceId, title: 'new' })
+  domain.saveConversation({ workspaceId, id: native.id, title: 'old edited' })
+  domain.savePrefs({ 'fizz.web.builtinEngine': 'native' })
+  domain.saveConversation({ workspaceId, id: pi.id, title: 'new edited' })
+  await store.flush()
+  store = await JsonStore.open(dir)
+  const reopened = new AgentDomain(store)
+  expect(reopened.getConversation(pi.id)?.builtinEngine).toBe('pi')
+  expect(reopened.getConversation(native.id)).toMatchObject({ title: 'old edited' })
+  expect(reopened.getConversation(native.id)?.builtinEngine).not.toBe('pi')
+})
 
 /** 防回归：不同会话不互相堵写盘；同一会话合批不能跨确认 / 删除屏障。 */
 describe('会话写盘调度', () => {

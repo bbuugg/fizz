@@ -119,6 +119,13 @@ import { historyTools } from '@fizz/mcp/history'
 export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
 
 export interface RunAgentOptions {
+  builtinEngine?: import('@fizz/contracts/types').BuiltinEngine
+  /** 仅供宿主与助手消息一起持久化，不通过 SSE 传输。 */
+  onPiState?: (state: string) => void
+  /** 服务端固定的用户级安装目录，不接受 HTTP 或会话覆盖。 */
+  piExtensionDir?: string
+  /** 仅供服务端受信任的内联扩展；不从会话配置、HTTP 或插件清单读取。 */
+  piExtensions?: readonly import('@earendil-works/pi-coding-agent').ExtensionFactory[]
   /** 同会话完整原文，只供证据回溯；模型请求仍使用 history。 */
   evidenceHistory?: AgentChatMessage[]
   /** 仅由会话宿主开启，独立助手、定时任务不默认获得回溯工具。 */
@@ -987,6 +994,8 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    * 打穿（parts 被清空重建，边界 index 全部失效）。
    */
   let steered = false
+  const piSession: import('./pi-history').PiSessionState | undefined = opts.builtinEngine === 'pi'
+    ? { id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onPiState, extensionDir: opts.piExtensionDir } : undefined
   /**
    * **断点续跑**的起点：上一次尝试在最后一步边界留下的完整消息（含已完成的工具调用与
    * 原样结果）。非 null = 下一次尝试从这里接着发请求 —— 不重跑已完成的步骤、不会重复
@@ -996,6 +1005,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    * 那时仍然退回整轮重来（也是唯一能走的路）。
    */
   let resumeMessages: EngineMessages | null = null
+  // 请求首步失败时 UI 仍需清空半截输出，但已触发的 Pi 输入和轮首扩展不能再执行。
+  const piPolicy = piSession ? (await import('./pi-history')).piCompactionPolicy : undefined
+  let piFirstRequest: EngineMessages | undefined
   /** 续跑起点之前已完成的步数：从总步数预算里扣掉，续跑不会把 `MAX_STEPS` 翻倍 */
   let resumeSteps = 0
   /**
@@ -1417,8 +1429,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        */
       const inlineBudget = createInlineBudget()
       let messages: EngineMessages
-      if (resumeMessages) {
-        messages = resumeMessages
+      const retryInput = resumeMessages ?? (piSession?.turn ? piFirstRequest : undefined)
+      if (retryInput) {
+        messages = retryInput
       } else if (compactedInput) {
         messages = [...compactedInput]
       } else {
@@ -1443,20 +1456,23 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           // 运行中图改了窗口：旧抑制是按旧窗口算的，作废，按新窗口从头判一次
           compactedTo = undefined
         }
-        return compactedTo === undefined || compactedTo < compactionThresholdTokens(window, opts.compactionThreshold)
+        if (compactedTo === undefined) return true
+        return piPolicy ? !piPolicy(window).shouldCompact(compactedTo)
+          : compactedTo < compactionThresholdTokens(window, opts.compactionThreshold)
       }
       const compactScope = {
-        engine: 'native' as const,
+        engine: opts.builtinEngine ?? 'native',
         ...(opts.traceTarget?.conversationId ? { conversationId: opts.traceTarget.conversationId } : {})
       }
       // 提前触发每轮至多一次，避免插件恒返回 true 导致每步压缩。正常阈值与再压保护不受插件影响。
       const compactReason = async (usedTokens: number, phase: CompactTriggerInput['phase']) => {
         const contextWindow = windowOf()
-        if (shouldCompact(usedTokens, contextWindow, opts.compactionThreshold)) return 'threshold' as const
+        const policy = piPolicy?.(contextWindow)
+        if (policy ? policy.shouldCompact(usedTokens) : shouldCompact(usedTokens, contextWindow, opts.compactionThreshold)) return 'threshold' as const
         if (pluginCompactRequested || !mayCompactAgain()) return
         const info: CompactTriggerInput = {
           ...compactScope, usedTokens, contextWindow, phase,
-          thresholdTokens: compactionThresholdTokens(contextWindow, opts.compactionThreshold)
+          thresholdTokens: policy?.threshold ?? compactionThresholdTokens(contextWindow, opts.compactionThreshold)
         }
         if (await agentSetup.hooks.waterfallAsync(HOOKS.contextShouldCompact, [info], () => false) === true) {
           pluginCompactRequested = true
@@ -1476,10 +1492,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         const compactionWindow = windowOf()
         let started = false
         const result: CompactResult | undefined = await compactContext({
+          ...(piSession ? { piModel: effectiveModel, piWindow: compactionWindow, piTokens: contextTokens,
+            piSession, piExtensions: opts.piExtensions } : {}),
           model: resolveModel(effectiveModel) as unknown as Parameters<typeof compactContext>[0]['model'],
           messages: input,
           plugin: { ...compactScope, hooks: agentSetup.hooks, reason },
-          // 保留下来的尾部自己不能把窗口又顶回触发线上
+          // Native 和附件兼容路径使用以下预算，Pi 文本路径在 withPiCompaction 内统一替换。
           maxTailTokens: compactionTailBudget(
             compactionWindow,
             opts.compactionTarget,
@@ -1511,7 +1529,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           return undefined
         }
         compactedInput = [compactionSummaryMessage(result.text), ...result.kept]
-        compactedTo = baseTokens + estimateMessagesTokens(compactedInput)
+        compactedTo = piPolicy ? baseTokens + result.afterTokens : baseTokens + estimateMessagesTokens(compactedInput)
         compactedAtWindow = compactionWindow
         emitEvent({
           type: 'compaction-end',
@@ -1524,8 +1542,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       }
 
       /** 开始前判断：用已有的真值 / 估算数，达到窗口阈值就先压缩再发第一次请求 */
-      const initialReason = !resumeMessages && await compactReason(contextTokens, 'start')
-      if (initialReason) {
+      const initialReason = !piSession && !retryInput && await compactReason(contextTokens, 'start')
+      // Pi 首次压缩等 session_start 之后，复用这一轮的扩展实例，不创建第二个调度会话。
+      if (initialReason && !piSession) {
         const compacted = await runCompaction(messages, initialReason)
         if (compacted) {
           messages = compacted
@@ -1630,7 +1649,14 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       /** 末步是否已经被钉成纯文本（撞没撞上限的判据之一，见 `finished.steps` 那一段） */
       let forcedWrapUp = false
 
-      const engine = runEngine({
+      const startEngine = opts.builtinEngine === 'pi'
+        ? (await import('./pi-engine')).runPiEngine : runEngine
+      const engine = startEngine({
+        ...(opts.builtinEngine === 'pi' ? {
+          piModel: effectiveModel, piWindow: windowOf(), allowImages: modelSettings.imageInput,
+          reasoning: modelSettings.reasoning,
+          piSession, resume: !!retryInput, piExtensions: opts.piExtensions
+        } : {}),
         model: resolveModel(effectiveModel) as unknown as EngineInput['model'],
         system: setupForModel.instructions,
         messages,
@@ -1663,7 +1689,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
          *
          * ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用。
          */
-        onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep }) => {
+        onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep, piTokens }) => {
           if (previousStep) previousStepTiming = previousStep
           let next = current
           /**
@@ -1689,6 +1715,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
             requestContext = { messages: [...value], used }
             // `prepareStep` 也会在首个请求前以 stepNumber=0 调用；只有已完成至少一步时，
             // 当前消息才是可安全续跑的检查点，原始输入不能让半截首轮输出误标为 resume。
+            if (piSession && !stepNumber && !resumeMessages) piFirstRequest = [...value]
             if (stepNumber > 0) {
               // 浅拷贝避免引擎后续原地修改消息数组，破坏边界快照。
               resumeMessages = [...value]
@@ -1713,20 +1740,23 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
            * 两条腿互相兜底 —— 估算漏了某种 part 形状时真实值兜住，真实值过期时
            * （第一步）估算兜住。
            */
-          const estimatedAll = baseTokens + estimateMessagesTokens(next)
-          const measuredTokens = measuredContextTokens(measurement?.usage)
-          const priorMeasurement = opts.history.findLast((m) => m.role === 'assistant' && m.usage?.contextMeasurement)?.usage?.contextMeasurement
-          const priorTokens = stepNumber === 0
-            ? reuseContextMeasurement(next, environmentDigest, priorMeasurement) : undefined
-          const realWithTail = measuredTokens !== undefined && measurement &&
-            contextMessagesDigest(measurement.messages) === contextMessagesDigest(next)
-            ? measuredTokens + estimateMessagesTokens(measurement.toolMessages)
-            : priorTokens ?? 0
-          const baseline = requestContext
-          const calibrated = baseline && next.length >= baseline.messages.length &&
-            contextMessagesDigest(next.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages)
-            ? baseline.used + estimateMessagesTokens(next.slice(baseline.messages.length)) : estimatedAll
-          const observedContextTokens = contextUsed(realWithTail, calibrated)
+          const nativeContextTokens = () => {
+            const estimatedAll = baseTokens + estimateMessagesTokens(next)
+            const measuredTokens = measuredContextTokens(measurement?.usage)
+            const priorMeasurement = opts.history.findLast((m) => m.role === 'assistant' && m.usage?.contextMeasurement)?.usage?.contextMeasurement
+            const priorTokens = stepNumber === 0
+              ? reuseContextMeasurement(next, environmentDigest, priorMeasurement) : undefined
+            const realWithTail = measuredTokens !== undefined && measurement &&
+              contextMessagesDigest(measurement.messages) === contextMessagesDigest(next)
+              ? measuredTokens + estimateMessagesTokens(measurement.toolMessages)
+              : priorTokens ?? 0
+            const baseline = requestContext
+            const calibrated = baseline && next.length >= baseline.messages.length &&
+              contextMessagesDigest(next.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages)
+              ? baseline.used + estimateMessagesTokens(next.slice(baseline.messages.length)) : estimatedAll
+            return contextUsed(realWithTail, calibrated)
+          }
+          const observedContextTokens = piTokens ?? nativeContextTokens()
           requestContext = { messages: [...next], used: observedContextTokens }
           contextTokens = observedContextTokens
           emitEvent({
@@ -1742,12 +1772,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
            * 必须在 `checkpoint(next)` 之前 —— 续跑断点记的要是压缩后的消息，
            * 否则下一次重试会把已经压掉的旧历史又拉回来。
            */
-          const stepReason = await compactReason(observedContextTokens, 'step')
+          const stepReason = await compactReason(observedContextTokens, piSession && !stepNumber && !retryInput ? 'start' : 'step')
           if (stepReason) {
             const compacted = await runCompaction(next, stepReason)
             if (compacted) {
               next = compacted
-              contextTokens = baseTokens + estimateMessagesTokens(next)
+              contextTokens = piSession && compactedTo !== undefined ? compactedTo : baseTokens + estimateMessagesTokens(next)
               // 前缀已经改写：校准基线换成压缩后的这份，下一步的占用 = 这个数 + 新增尾巴的估算
               // （不换的话下一步只能退回全量估算）
               requestContext = { messages: [...next], used: contextTokens }
@@ -1898,12 +1928,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       clearWatchdogs()
       const finished = await engine.done
       const measured = finished.contextMeasurement
-      const measuredTokens = measuredContextTokens(measured?.usage)
+      const measuredTokens = measured?.piTokens ?? measuredContextTokens(measured?.usage)
       contextMeasurement = measured && measuredTokens !== undefined
         ? {
             environment: environmentDigest,
             messages: contextMessagesDigest(measured.messages),
-            usedTokens: measuredTokens + estimateMessagesTokens(measured.toolMessages)
+            usedTokens: measured.piTokens ?? (measuredTokens + estimateMessagesTokens(measured.toolMessages))
           }
         : undefined
       /**

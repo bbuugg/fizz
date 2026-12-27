@@ -13,7 +13,7 @@
 import { randomUUID } from 'node:crypto'
 import { createAppContext, HOOKS, HooksService, withPluginCallContext } from '@fizz/plugin'
 import { getLanguage } from '@fizz/i18n'
-import { discoverChatPlugins } from '@/lib/server/plugin-roots'
+import { discoverChatPlugins, serverPiExtensionDir } from '@/lib/server/plugin-roots'
 import { getPluginRuntime } from '@/lib/server/plugin-runtime'
 import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
 import {
@@ -25,7 +25,7 @@ import {
   modelUserMessageIds,
   toModelMessageGroups
 } from '@fizz/agent'
-import { resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
+import { PI_TURN_STATE, resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
 import { createSSEStream } from '@/app/api/_lib/sse'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { buildAssistantMessage } from '@/lib/server/assistant-message'
@@ -99,15 +99,19 @@ export async function POST(request: Request) {
       /** 摘要块已经立出来了（空首帧已发）：之后失败要用 compaction-abort 把它撤掉 */
       let started = false
       let reported = false
+      let piState: string | undefined
       const result = await withPluginCallContext({
         language: getLanguage() === 'en' ? 'en' : 'zh',
         ...(workspace ? { workspace: { path: workspace.path, name: workspace.name, remote: !!workspace.remote } } : {})
       }, () => compactContext({
-        plugin: { hooks, reason: 'manual', engine: 'native', conversationId: conversation.id },
+        plugin: { hooks, reason: 'manual', engine: conversation.builtinEngine ?? 'native', conversationId: conversation.id },
         signal: request.signal,
+        ...(conversation.builtinEngine === 'pi' ? { piModel: withModelApiStyle(modelConfig), piWindow: contextWindow,
+          piSession: { id: conversation.id, history: conversation.messages, extensionDir: serverPiExtensionDir(),
+            onSave: state => { piState = state } } } : {}),
         model: resolveModel(withModelApiStyle(modelConfig)) as never,
         messages,
-        // 复用最近一次记录的 base 估算，确保尾部选择与完整上下文校验口径一致
+        // Native 和附件兼容路径使用这些预算；Pi 文本路径与自动压缩共用 withPiCompaction。
         maxTailTokens: compactionTailBudget(
           contextWindow,
           prefs.compactionTarget,
@@ -182,7 +186,7 @@ export async function POST(request: Request) {
       domain.appendMessages(
         conversation.id,
         [
-          buildAssistantMessage({
+          { ...buildAssistantMessage({
             parts: [{
               type: 'compaction-summary',
               text: result.text,
@@ -192,7 +196,7 @@ export async function POST(request: Request) {
             }],
             id: body.assistantMessageId,
             contextUsage
-          })
+          }), ...(piState ? { [PI_TURN_STATE]: piState } : {}) }
         ]
       )
       await send({ type: 'end', requestId, finishReason: 'done' })

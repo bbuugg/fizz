@@ -29,6 +29,8 @@ export interface EngineStepBoundary {
   stepNumber: number
   /** 上一步请求 + 输出的原始测量，含工具结果；与当前消息版本显式关联。 */
   measurement?: EngineContextMeasurement
+  /** Pi 原生投影的用量，包含最后一次有效 usage 之后的工具结果。 */
+  piTokens?: number
   /** 上一步从实际请求前到本批工具全部结束的墙钟测量。 */
   previousStep?: StepTiming
 }
@@ -36,6 +38,8 @@ export interface EngineStepBoundary {
 export interface EngineContextMeasurement {
   messages: ModelMessage[]
   usage: unknown
+  /** 原生 Pi 最后一步的实测用量与未计入请求的工具结果。 */
+  piTokens?: number
   /** 工具结果不在 input+output 内，需要单独计新增。 */
   toolMessages: ModelMessage[]
 }
@@ -113,7 +117,7 @@ export interface AgentEngine {
 }
 
 /** 把 tool 的 execute 套一层信号量：并发超限就排队，不改变返回值 */
-function limitToolConcurrency(tools: ToolSet, limit: number): ToolSet {
+export function limitToolConcurrency(tools: ToolSet, limit: number): ToolSet {
   if (!Number.isFinite(limit) || limit <= 0) return tools
   let active = 0
   const waiting: Array<() => void> = []
@@ -146,6 +150,8 @@ function limitToolConcurrency(tools: ToolSet, limit: number): ToolSet {
       execute: async (...args: unknown[]) => {
         await acquire()
         try {
+          const signal = (args[1] as { abortSignal?: AbortSignal } | undefined)?.abortSignal
+          signal?.throwIfAborted()
           return await execute(...args)
         } finally {
           release()

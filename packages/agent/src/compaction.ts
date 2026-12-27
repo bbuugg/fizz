@@ -95,6 +95,13 @@ export interface CompactResult {
 
 export interface CompactOptions {
   model: LanguageModel
+  /** 仅 Pi 会话传入。非图片文档等附件仍由支持文件的 AI SDK 发送。 */
+  piModel?: import('@fizz/contracts/types').AiModelConfig
+  piWindow?: number
+  /** 活跃 SDK 会话在当前步骤边界测得的用量；手动压缩从原生历史重算。 */
+  piTokens?: number
+  piSession?: import('./pi-history').PiSessionState
+  piExtensions?: readonly import('@earendil-works/pi-coding-agent').ExtensionFactory[]
   plugin?: Pick<CompactHookInput, 'engine' | 'conversationId' | 'reason'> & { hooks: HooksService }
   /** 即将发出去的完整消息数组 */
   messages: ModelMessage[]
@@ -131,7 +138,7 @@ export interface CompactOptions {
  */
 export function splitForCompaction(
   messages: ModelMessage[],
-  opts: { maxTailTokens: number }
+  opts: { maxTailTokens: number; preferredCut?: number }
 ): CompactSplit {
   const none: CompactSplit = { head: [], tail: messages }
   if (!Number.isFinite(opts.maxTailTokens) || opts.maxTailTokens < 0) {
@@ -140,8 +147,10 @@ export function splitForCompaction(
 
   /** 每条消息独立估算，因此可以用后缀和在 O(n) 时间评估所有尾部预算。 */
   const suffixTokens = new Array<number>(messages.length + 1).fill(0)
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    suffixTokens[index] = suffixTokens[index + 1]! + estimateMessagesTokens([messages[index]!])
+  if (opts.preferredCut === undefined) {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      suffixTokens[index] = suffixTokens[index + 1]! + estimateMessagesTokens([messages[index]!])
+    }
   }
 
   /** 每个前缀是否已回齐工具结果，以及此前最后一个调用 id（轮内落盘锚点）。 */
@@ -197,6 +206,8 @@ export function splitForCompaction(
     const retainedFromIndex = previousUser[cut - 1]!
     if (retainedFromIndex < 0) continue
     if (!safePrefix[cut]) continue
+    if (opts.preferredCut !== undefined && (!safePrefix[messages.length] ||
+        lastCallInPrefix[retainedFromIndex] === lastCallInPrefix[cut])) continue
     const compactedThrough = lastCallInPrefix[cut]
     if (!compactedThrough) continue
     candidates.push({
@@ -213,7 +224,13 @@ export function splitForCompaction(
     Number(b.wholeTurn) - Number(a.wholeTurn) ||
     a.cutIndex - b.cutIndex
   )
-  const selected = candidates.find(({ retainedFromIndex, cutIndex, wholeTurn }) =>
+  if (opts.preferredCut !== undefined) {
+    // Pi 选切点；不安全时优先往后找可落盘的边界，不能丢掉当前用户请求。
+    const preferred = opts.preferredCut
+    candidates.sort((a, b) => Number(a.cutIndex < preferred) - Number(b.cutIndex < preferred) ||
+      Math.abs(a.cutIndex - preferred) - Math.abs(b.cutIndex - preferred))
+  }
+  const selected = opts.preferredCut !== undefined ? candidates[0] : candidates.find(({ retainedFromIndex, cutIndex, wholeTurn }) =>
     (wholeTurn
       ? suffixTokens[cutIndex]!
       : suffixTokens[cutIndex]! + suffixTokens[retainedFromIndex]! - suffixTokens[retainedFromIndex + 1]!) <=
@@ -409,8 +426,19 @@ export function historyToCompactContent(
  * engine.ts 里把主循环 `maxRetries` 关成 0 的那段注释）。
  */
 export async function compactContext(opts: CompactOptions): Promise<CompactResult | undefined> {
+  if (!opts.piModel?.kind || historyToCompactContent(opts.messages).some(p => p.type === 'file')) return compactPrepared(opts)
+  if (opts.signal?.aborted) return
+  try {
+    const { withPiCompaction } = await import('./pi-compaction')
+    return await withPiCompaction(opts, compactPrepared)
+  } catch {
+    return undefined
+  }
+}
+
+async function compactPrepared(opts: CompactOptions, pi?: import('./pi-compaction').PiPlan): Promise<CompactResult | undefined> {
   const configuredOutputLimit = opts.maxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS
-  const split = splitForCompaction(opts.messages, { maxTailTokens: opts.maxTailTokens })
+  const split = splitForCompaction(opts.messages, { maxTailTokens: opts.maxTailTokens, preferredCut: pi?.cut })
   const { head, tail, compactedThrough } = split
   if (head.length === 0) {
     if (split.failure === 'tail-budget') {
@@ -420,11 +448,12 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
     }
     return undefined
   }
-  const wrapperTokens = estimateMessagesTokens([compactionSummaryMessage('')])
+  const estimate = pi?.estimate ?? estimateMessagesTokens
+  const wrapperTokens = estimate([compactionSummaryMessage('')])
   const outputAllowance = opts.maxContextTokens === undefined
     ? configuredOutputLimit
     : opts.maxContextTokens - (opts.baseTokens ?? 0) - (opts.safetyMarginTokens ?? 0) -
-      wrapperTokens - estimateMessagesTokens(tail)
+      wrapperTokens - estimate(tail)
   if (outputAllowance <= 0) {
     opts.onFailure?.('必留消息与固定开销已经超过压缩目标预算；原上下文未改动。')
     return undefined
@@ -435,7 +464,7 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
   // 调用方提供了落盘身份但无法定位时宁可不压，不能生成无法安全重建的锚点。
   if (opts.userMessageIds && (!keptUsers || !retainedFrom)) return undefined
 
-  const beforeTokens = estimateMessagesTokens(opts.messages)
+  const beforeTokens = pi?.before ?? estimateMessagesTokens(opts.messages)
   const compactText = historyToCompactText(head)
   const compactContent = historyToCompactContent(head)
   const hasAttachments = compactContent.some((part) => part.type === 'file')
@@ -455,7 +484,11 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
   const extra = typeof decision?.instructions === 'string' ? decision.instructions.trim().slice(0, 4096) : ''
   // 文本插件看不到附件字节，不得用纯文本摘要替换多模态请求。
   let text = !hasAttachments && typeof decision?.summary === 'string' ? decision.summary.trim() : ''
-  if (text && estimateMessagesTokens([{ role: 'user', content: text }]) <= maxOutputTokens) {
+  if (pi) {
+    const override = text && estimate([{ role: 'user', content: text }]) <= maxOutputTokens ? text : undefined
+    text = await pi.summarize(split, maxOutputTokens, beforeTokens, extra, override)
+    if (opts.signal?.aborted || estimate([{ role: 'user', content: text }]) > maxOutputTokens) return
+  } else if (text && estimateMessagesTokens([{ role: 'user', content: text }]) <= maxOutputTokens) {
     opts.onDelta(text, beforeTokens)
   } else {
     text = ''
@@ -470,11 +503,17 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
         text += delta
         opts.onDelta(delta, beforeTokens)
       }
-      const result = streamText({ model: opts.model, system, messages, maxOutputTokens,
-        ...(opts.signal ? { abortSignal: opts.signal } : {}) })
-      for await (const delta of result.textStream) append(delta)
-      // textStream 结束不代表请求成功（长度截断 / 内容过滤 / 流内 error）。
-      if (opts.signal?.aborted || await result.finishReason !== 'stop') return undefined
+      if (opts.piModel && !hasAttachments) {
+        const { streamPiSummary } = await import('./pi-transport')
+        if (!await streamPiSummary(opts.piModel, messages, system, maxOutputTokens,
+          opts.piWindow ?? 200000, append, opts.signal)) return undefined
+      } else {
+        const result = streamText({ model: opts.model, system, messages, maxOutputTokens,
+          ...(opts.signal ? { abortSignal: opts.signal } : {}) })
+        for await (const delta of result.textStream) append(delta)
+        // textStream 结束不代表请求成功（长度截断 / 内容过滤 / 流内 error）。
+        if (opts.signal?.aborted || await result.finishReason !== 'stop') return undefined
+      }
     } catch {
       return undefined
     }
@@ -482,7 +521,7 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
 
   if (!text.trim()) return undefined
   const summaryMessage = compactionSummaryMessage(text.trim())
-  const afterTokens = estimateMessagesTokens([summaryMessage, ...tail])
+  const afterTokens = estimate([summaryMessage, ...tail])
   if (opts.maxContextTokens !== undefined &&
       (opts.baseTokens ?? 0) + afterTokens + (opts.safetyMarginTokens ?? 0) > opts.maxContextTokens) {
     opts.onFailure?.('压缩摘要生成后，完整上下文仍超过目标预算；原上下文未改动。')
@@ -495,6 +534,6 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
     ...(compactedThrough ? { compactedThrough } : {}),
     beforeTokens,
     afterTokens,
-    tailBudgetMet: estimateMessagesTokens(tail) <= opts.maxTailTokens
+    tailBudgetMet: estimate(tail) <= opts.maxTailTokens
   }
 }

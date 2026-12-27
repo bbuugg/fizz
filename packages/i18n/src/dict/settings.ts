@@ -695,6 +695,7 @@ export const SETTINGS: Record<string, string> = {
   '在什么场景下播放音效': 'When notification sounds are played',
   '浅色、深色或跟随系统': 'Light, dark, or follow system appearance',
   '主区域标签页的外观样式': 'Appearance style of workspace tabs',
+  '新会话执行引擎、命令沙箱、工具并发、最大步数与防循环': 'Engine for new chats, command sandbox, tool concurrency, step limit, and loop guard',
   '命令沙箱、工具并发、最大步数与防循环': 'Command sandbox, tool concurrency, step limit, and loop guard',
   '消息展开、折叠与过程组显示': 'Message expansion, collapsing, and process group display',
   '触发阈值、压缩目标与摘要长度上限': 'Thresholds, compaction target, and summary length limit',

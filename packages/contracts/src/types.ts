@@ -1000,7 +1000,11 @@ export type AgentHandoff =
     }
 
 /** Agent 聊天消息（与 AiChatMessage 同构，part 形状一致） */
+export const PI_TURN_STATE = Symbol.for('fizz.pi.turn.v1')
+
 export interface AgentChatMessage {
+  /** 仅服务端历史文件序列化；签名与扩展状态不随浏览器视图、SSE 或模型消息发送。 */
+  [PI_TURN_STATE]?: string
   id: string
   /** 产生此消息的目标；只作来源标记，不进入模型上下文。 */
   agentTarget?: AgentTarget
@@ -1415,7 +1419,11 @@ export function isLocalConversationId(id: unknown): boolean {
   return typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
 }
 
+export type BuiltinEngine = 'native' | 'pi'
+
 export interface AgentConversation {
+  /** 创建时固定；旧会话缺省 native。ACP 回合忽略。 */
+  builtinEngine?: BuiltinEngine
   id: string
   /** 所属工作区 id */
   workspaceId: string

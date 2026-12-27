@@ -20,6 +20,11 @@ import semver from 'semver'
 import { version as hostVersion } from '../../package.json'
 import { domain, store } from './state'
 
+/** 独立的受信任 Pi 代码目录，绝不从项目、远端主机或请求参数推导。 */
+export function serverPiExtensionDir() {
+  return join(homedir(), '.fizz', 'pi-extensions')
+}
+
 /** 插件数据根目录：`<服务端数据目录>/plugins`（所有插件的 `ctx.storage` 都在它下面） */
 export function pluginDataRoot(): string {
   return join(store.dataDir, 'plugins')

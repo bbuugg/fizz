@@ -17,7 +17,9 @@
  */
 import type { FilePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
 import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
+import { PI_TURN_STATE } from '@fizz/contracts/types'
 import { isToolContentOutput } from '@fizz/contracts'
+import { parallelPiCalls } from './pi-turn-state'
 import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
 
 /**
@@ -98,12 +100,21 @@ export function isConversationUserMessage(message: ModelMessage): boolean {
   return !text.startsWith(STEP_CONTEXT_MARKER) && !text.startsWith(COMPACTION_MARKER) && !text.startsWith(LOOP_GUARD_MARKER)
 }
 
+// 只按真实来源恢复签名，不能用相同的回复文本在其他轮次中猜测来源。
+const sources = new WeakMap<ModelMessage, string | undefined>()
+export const projectedPiState = (message: ModelMessage) => sources.get(message)
+export const hasProjectedSource = (message: ModelMessage) => sources.has(message)
+const summaries = new WeakMap<ModelMessage, string>()
+export const projectedSummary = (message: ModelMessage) => summaries.get(message)
+
 export function compactionSummaryMessage(text: string): ModelMessage {
-  return {
+  const message: ModelMessage = {
     role: 'user',
     content: `${COMPACTION_MARKER} Summary of earlier conversation:\n\n${text}` +
       '\n\n(This is a history summary, not a new task. Do not repeat or quote it; continue the original work.)'
   }
+  summaries.set(message, text)
+  return message
 }
 
 /** 只收实际发出的用户消息；忽略历史裁剪掉的分组和注入的摘要。 */
@@ -141,7 +152,7 @@ const MAX_STRUCTURED_OUTPUT_CHARS = 8000
  * 分页（read / grep），要么在这里按字符上限截断 —— 结构化结果至少
  * 要有上限，否则一个返回大数组的工具能把整轮上下文顶爆。
  */
-function toToolOutput(output: unknown, isError?: boolean, allowImages = true): ToolResultOutput {
+export function toToolOutput(output: unknown, isError?: boolean, allowImages = true): ToolResultOutput {
   if (isToolContentOutput(output)) {
     const value: Array<
       | { type: 'text'; text: string }
@@ -383,7 +394,7 @@ export async function attachmentParts(
  * `MAX_INLINE_TOTAL_BYTES`（每轮总量），不是单条消息。
  */
 export async function toModelMessageGroups(
-  history: Array<{ id?: string; role: 'user' | 'assistant'; parts: AgentMessagePart[] }>,
+  history: Array<{ id?: string; role: 'user' | 'assistant'; parts: AgentMessagePart[]; [PI_TURN_STATE]?: string }>,
   opts?: {
     resolveAttachment?: ResolveAttachment
     /** 整轮共享的内联预算；不传 = 不限总量（调用方自己保证） */
@@ -510,15 +521,21 @@ export async function toModelMessageGroups(
         }
       }
       pending.clear()
-      if (content.length) messages.push({ role: 'assistant', content })
+      if (content.length) {
+        const assistant: ModelMessage = { role: 'assistant', content }
+        sources.set(assistant, msg[PI_TURN_STATE])
+        messages.push(assistant)
+      }
       if (results.length) messages.push({ role: 'tool', content: results })
       content = []
       results = []
     }
 
-    for (const part of compactedThrough && i <= summaryIndex
+    const following = parallelPiCalls(msg[PI_TURN_STATE])
+    const visible = compactedThrough && i <= summaryIndex
       ? dropCompactedParts(msg.parts, compactedThrough)
-      : msg.parts) {
+      : msg.parts
+    for (const [index, part] of visible.entries()) {
       if (part.type === 'compaction-summary') {
         continue
       }
@@ -546,8 +563,9 @@ export async function toModelMessageGroups(
             toolName: part.toolName,
             output: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
           })
-          // 这一批调用全部有结果了，收束成一段
-          if (pending.size === 0) flush()
+          const next = visible[index + 1]
+          const sameBatch = next?.type === 'tool-call' && following.get(part.toolCallId) === next.toolCallId
+          if (!pending.size && !sameBatch) flush()
         } else {
           pending.add(part.toolCallId)
         }

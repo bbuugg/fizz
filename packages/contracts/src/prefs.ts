@@ -50,6 +50,8 @@ export const PREF_KEYS = [
   'fizz.web.backgroundHardTimeout',
   /** 模型请求自动重试次数（0..50） */
   'fizz.web.maxRetries',
+  /** 新建内置会话使用的执行引擎。 */
+  'fizz.web.builtinEngine',
   /** 一轮最多跑多少步（1..500） */
   'fizz.web.maxSteps',
   'fizz.web.loopGuard',
@@ -558,6 +560,7 @@ const CODECS: Record<PrefKey, PrefCodec> = {
     MAX_BACKGROUND_HARD_TIMEOUT_MIN
   ),
   'fizz.web.maxRetries': intInRange(0, 1000),
+  'fizz.web.builtinEngine': oneOf(['native', 'pi']),
   'fizz.web.maxSteps': intInRange(MIN_MAX_STEPS, MAX_MAX_STEPS),
   'fizz.web.loopGuard': loopGuardCodec,
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
@@ -621,6 +624,7 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.confirmTimeout': '10',
   'fizz.web.backgroundHardTimeout': String(DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN),
   'fizz.web.maxRetries': '2',
+  'fizz.web.builtinEngine': 'native',
   'fizz.web.maxSteps': '80',
   'fizz.web.loopGuard': JSON.stringify(DEFAULT_LOOP_GUARD),
   'fizz.web.toolCallConcurrency': '3',
