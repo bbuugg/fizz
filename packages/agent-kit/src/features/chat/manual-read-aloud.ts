@@ -9,7 +9,7 @@ import { toast } from 'sonner'
 import { TTS_BROWSER_PROVIDER_ID } from '@fizz/contracts'
 import {
   browserTtsSupported, resolveTtsProvider, synthesizeTtsAudio, ttsPlayback,
-  type TtsPlaybackCheckpoint, type TtsPrepareOptions, type TtsPreparedAudio
+  type TtsPlaybackCheckpoint, type TtsPrepareOptions, type TtsPreparedSpeech
 } from '@fizz/agent-client/tts'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { getTtsProviders, refreshTtsProviders } from '@fizz/agent-kit/shared/lib/tts-status'
@@ -36,8 +36,8 @@ interface ManualSession {
   messageId: string
   text: string
   providerId: string
-  /** 插件音频已合成好的 bytes：暂停恢复时复用，避免重新合成。 */
-  prepared: TtsPreparedAudio | null
+  /** 插件音频已合成好的分段素材：暂停恢复时复用，避免重新合成。 */
+  prepared: TtsPreparedSpeech | null
   checkpoint: TtsPlaybackCheckpoint | null
   controller: AbortController | null
   paused: boolean
@@ -83,7 +83,7 @@ export function isManualReadAloudActiveFor(
   return state.active && state.conversationId === (conversationId ?? '') && state.messageId === messageId
 }
 
-function synthesize(options: Omit<TtsPrepareOptions, 'synthesize'>): Promise<TtsPreparedAudio> {
+function synthesize(options: Omit<TtsPrepareOptions, 'synthesize'>): Promise<TtsPreparedSpeech> {
   return synthesizeTtsAudio({
     ...options,
     synthesize: (input, signal) => {

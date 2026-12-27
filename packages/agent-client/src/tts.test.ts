@@ -1,8 +1,8 @@
 /** 防回归：消息朗读复用队列时，准备中可取消、后一次替换前一次，停止后迟到的音频不能播放。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { splitSpeechSentences, TtsPlaybackController, synthesizeTtsAudio, type TtsSpeakOptions } from './tts'
+import { splitSpeechChunks, splitSpeechSentences, TtsPlaybackController, synthesizeTtsAudio, type TtsSpeakOptions } from './tts'
 
-import type { TtsProviderInfo, TtsSynthesizeResult } from '@fizz/contracts'
+import type { TtsProviderInfo, TtsSynthesizeInput, TtsSynthesizeResult } from '@fizz/contracts'
 
 const provider: TtsProviderInfo = {
   id: 'test', name: 'Test', configured: true, pluginId: 'test', pluginName: 'Test', settings: [],
@@ -78,7 +78,7 @@ describe('TTS prefetch preparation and playback', () => {
         audioBase64: btoa('ok'), mime: 'audio/mpeg'
       })
     })
-    expect(new TextDecoder().decode(prepared.bytes)).toBe('ok')
+    expect(new TextDecoder().decode(prepared.first.bytes)).toBe('ok')
     expect(prepared.providerId).toBe('test')
     expect(playback.getState()).toBe('preparing')
 
@@ -224,3 +224,163 @@ describe('TTS pause checkpoints', () => {
 function abortErrorForTest(): DOMException {
   return new DOMException('aborted', 'AbortError')
 }
+
+describe('TTS long text segmentation', () => {
+  it('keeps short text as one chunk and groups sentences up to the limit', () => {
+    expect(splitSpeechChunks('短文本。')).toEqual(['短文本。'])
+    expect(splitSpeechChunks('第一句。第二句。第三句。', 8)).toEqual(['第一句。第二句。', '第三句。'])
+  })
+
+  it('splits overlong sentences at clause punctuation and hard-cuts unbroken text', () => {
+    const text = '这是一个很长的句子，里面有逗号分隔，还有更多内容，需要拆开才能合成。'
+    const chunks = splitSpeechChunks(text, 10)
+    expect(chunks.length).toBeGreaterThan(1)
+    expect(chunks.every((chunk) => chunk.length <= 10)).toBe(true)
+    expect(chunks.join('')).toBe(text)
+    const unbroken = splitSpeechChunks('一'.repeat(25), 10)
+    expect(unbroken.map((chunk) => chunk.length)).toEqual([10, 10, 5])
+  })
+
+  it('respects a smaller provider maxTextChars when splitting and caches synthesized chunks', async () => {
+    const calls: string[] = []
+    const smallProvider: TtsProviderInfo = {
+      ...provider,
+      id: 'small',
+      capabilities: { ...provider.capabilities, maxTextChars: 7 }
+    }
+    const prepared = await synthesizeTtsAudio({
+      text: '一二三四五六。七八九十十一。',
+      providerId: 'small',
+      providers: [smallProvider],
+      synthesize: async (input) => {
+        calls.push(input.text)
+        return {
+          providerId: 'small', providerName: 'Small', format: 'mp3',
+          audioBase64: btoa(input.text), mime: 'audio/mpeg'
+        }
+      }
+    })
+    expect(prepared.segments).toEqual(['一二三四五六。', '七八九十十一。'])
+    expect(calls).toEqual(['一二三四五六。'])
+    await prepared.chunkAt(1, new AbortController().signal)
+    expect(calls).toEqual(['一二三四五六。', '七八九十十一。'])
+    // 再次请求同一段命中缓存，不重复合成
+    await prepared.chunkAt(1, new AbortController().signal)
+    expect(calls).toHaveLength(2)
+  })
+
+  it('plays chunks in order and prefetches the next chunk while the current one plays', async () => {
+    const audios: Array<{
+      currentTime: number
+      readyState: number
+      onplaying: (() => void) | null
+      onended: (() => void) | null
+    }> = []
+    vi.stubGlobal('Audio', class {
+      currentTime = 0
+      readyState = 4
+      onplaying: (() => void) | null = null
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor(_src: string) { audios.push(this) }
+      play = vi.fn(async () => {})
+      pause = vi.fn()
+      removeAttribute = vi.fn()
+      load = vi.fn()
+      addEventListener = vi.fn()
+      removeEventListener = vi.fn()
+    })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chunk')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const calls: string[] = []
+    const smallProvider: TtsProviderInfo = {
+      ...provider,
+      id: 'small',
+      capabilities: { ...provider.capabilities, maxTextChars: 7 }
+    }
+    const playback = new TtsPlaybackController()
+    const done = playback.speak({
+      text: '一二三四五六。七八九十十一。',
+      providerId: 'small',
+      providers: [smallProvider],
+      synthesize: async (input) => {
+        calls.push(input.text)
+        return {
+          providerId: 'small', providerName: 'Small', format: 'mp3',
+          audioBase64: btoa(input.text), mime: 'audio/mpeg'
+        }
+      }
+    })
+    await vi.waitFor(() => expect(audios.length).toBe(1))
+    // 第一段在播时第二段已经开始预取
+    await vi.waitFor(() => expect(calls).toEqual(['一二三四五六。', '七八九十十一。']))
+    audios[0]!.onplaying?.()
+    expect(playback.getState()).toBe('speaking')
+    audios[0]!.onended?.()
+    await vi.waitFor(() => expect(audios.length).toBe(2))
+    audios[1]!.onplaying?.()
+    audios[1]!.onended?.()
+    await done
+    expect(playback.getState()).toBe('ended')
+  })
+
+  it('pauses and resumes at the chunk boundary', async () => {
+    const audios: Array<{
+      currentTime: number
+      readyState: number
+      onplaying: (() => void) | null
+      onended: (() => void) | null
+    }> = []
+    vi.stubGlobal('Audio', class {
+      currentTime = 0
+      readyState = 4
+      onplaying: (() => void) | null = null
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor(_src: string) { audios.push(this) }
+      play = vi.fn(async () => {})
+      pause = vi.fn()
+      removeAttribute = vi.fn()
+      load = vi.fn()
+      addEventListener = vi.fn()
+      removeEventListener = vi.fn()
+    })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chunk')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const smallProvider: TtsProviderInfo = {
+      ...provider,
+      id: 'small',
+      capabilities: { ...provider.capabilities, maxTextChars: 7 }
+    }
+    const synthesize = async (input: TtsSynthesizeInput): Promise<TtsSynthesizeResult> => ({
+      providerId: 'small', providerName: 'Small', format: 'mp3',
+      audioBase64: btoa(input.text), mime: 'audio/mpeg'
+    })
+    const prepared = await synthesizeTtsAudio({
+      text: '一二三四五六。七八九十十一。',
+      providerId: 'small',
+      providers: [smallProvider],
+      synthesize
+    })
+    const playback = new TtsPlaybackController()
+    const first = playback.playPrepared(prepared).catch((error) => error)
+    audios[0]!.currentTime = 1.5
+    expect(playback.pause()).toEqual({ seconds: 1.5 })
+    expect((await first).name).toBe('AbortError')
+
+    const resumed = playback.playPrepared(prepared, { resume: { chunkIndex: 1, seconds: 2 } })
+      .catch((error) => error)
+    await vi.waitFor(() => expect(audios.length).toBe(2))
+    expect(audios[1]!.currentTime).toBe(2)
+    audios[1]!.currentTime = 2.5
+    expect(playback.pause()).toEqual({ chunkIndex: 1, seconds: 2.5 })
+    expect((await resumed).name).toBe('AbortError')
+
+    const final = playback.playPrepared(prepared, { resume: { chunkIndex: 1, seconds: 2.5 } })
+    await vi.waitFor(() => expect(audios.length).toBe(3))
+    expect(audios[2]!.currentTime).toBe(2.5)
+    audios[2]!.onended?.()
+    await final
+    expect(playback.getState()).toBe('ended')
+  })
+})
