@@ -201,8 +201,8 @@ function parseClientManifest(raw: unknown): {
     }
     let placement: PluginStaticSurface['placement'] | undefined
     if (surface.placement !== undefined) {
-      if (surface.placement !== 'tab' && surface.placement !== 'sidebar' && surface.placement !== 'sidePanel' && surface.placement !== 'composer' && surface.placement !== 'settings') {
-        throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 tab、sidebar、sidePanel、composer 或 settings`)
+      if (surface.placement !== 'tab' && surface.placement !== 'sidebar' && surface.placement !== 'sidePanel' && surface.placement !== 'composer' && surface.placement !== 'settings' && surface.placement !== 'statusBar') {
+        throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 tab、sidebar、sidePanel、composer、settings 或 statusBar`)
       }
       placement = surface.placement
     }
@@ -393,9 +393,9 @@ function parseFileOpeners(
 
     const surfaceId = typeof record.surfaceId === 'string' ? record.surfaceId.trim() : ''
     const target = surfaces.find((s) => s.id === surfaceId)
-    if (!target || target.placement === 'sidebar' || target.placement === 'settings') {
+    if (!target || target.placement === 'sidebar' || target.placement === 'settings' || target.placement === 'statusBar') {
       throw new Error(
-        `client.fileOpeners「${id}」的 surfaceId 必须指向 client.surfaces 里 placement 非 sidebar / settings 的面（收到「${surfaceId}」）`
+        `client.fileOpeners「${id}」的 surfaceId 必须指向 client.surfaces 里 placement 非 sidebar / settings / statusBar 的面（收到「${surfaceId}」）`
       )
     }
 

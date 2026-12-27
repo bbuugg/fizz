@@ -32,7 +32,8 @@ import { SearchField } from '@fizz/ui/search-field'
 import { ActivitySidebar } from '@fizz/agent-kit/shared/components/activity-sidebar'
 import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
 import { openPluginTab, openSettingsTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import { SidebarRowsSkeleton } from '@fizz/agent-kit/shared/components/SidebarGroups'
+import { usePluginListLoading, usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { pluginListOf, type PluginListEntry } from '@fizz/agent-kit/features/plugins/plugin-list'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
@@ -50,6 +51,7 @@ export function PluginsSidebar({
   const t = useT()
   const language = useLanguage()
   const surfaces = usePluginSurfaces(app)
+  const loading = usePluginListLoading()
   const entries = useMemo(() => pluginListOf(surfaces, language), [surfaces, language])
   const [query, setQuery] = useState('')
   const keyword = query.trim().toLowerCase()
@@ -94,8 +96,10 @@ export function PluginsSidebar({
           <Blocks aria-hidden className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
         </button>
       </div>
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-1.5">
-        {visible.length === 0 ? (
+      <div aria-busy={loading} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-1.5">
+        {loading ? (
+          <SidebarRowsSkeleton rows={5} variant="plugin" />
+        ) : visible.length === 0 ? (
           <p role="status" className="wrap-anywhere px-2 py-6 text-center text-xs text-muted-foreground">
             {entries.length === 0
               ? t('还没有可用的插件。在「设置 → 插件」里启用后，它会出现在这里。')

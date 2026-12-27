@@ -60,6 +60,15 @@ function snapshot(): PluginSurfaceView[] {
   return surfaces
 }
 
+/** 首次请求前也算加载中；已有快照时焦点重拉不回退到骨架屏。 */
+export function isPluginListLoading(): boolean {
+  return lastLoadedAt === 0
+}
+
+export function usePluginListLoading(): boolean {
+  return useSyncExternalStore(subscribe, isPluginListLoading, isPluginListLoading)
+}
+
 export function getPluginSurfaces(): PluginSurfaceView[] {
   return surfaces
 }
@@ -115,16 +124,20 @@ export function loadPluginSurfaces(app: AgentApp | null): Promise<void> {
       retainPluginClients(
         new Set([...surfaces.map((item) => item.pluginId), ...pluginClients.keys()])
       )
+      lastLoadedAt = Date.now()
       emit()
     })
     .catch(() => {
-      /* 清单拿不到 = 没有插件界面（或服务端还没就绪）：静默，界面上就是没有那些项 */
+      // 首次请求失败也要结束等待；后台刷新失败则保留已有快照。
+      if (seq !== requestSeq) return
+      const initial = isPluginListLoading()
+      lastLoadedAt = Date.now()
+      if (initial) emit()
     })
     .finally(() => {
       if (seq !== requestSeq) return
       inflight = null
       inflightKey = null
-      lastLoadedAt = Date.now()
     })
   return inflight
 }

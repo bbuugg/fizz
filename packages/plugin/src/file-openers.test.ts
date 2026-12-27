@@ -97,10 +97,10 @@ describe('client.fileOpeners manifest 校验', () => {
     await expect(readPluginManifest(baseDir)).rejects.toThrow('未知字段')
   })
 
-  it('settings 面可以独立声明，但不能用于文件预览', async () => {
-    const surfaces = [{ kind: 'view', id: 'models', title: '模型', placement: 'settings' }]
+  it.each(['settings', 'statusBar'])('%s 面可以独立声明，但不能用于文件预览', async (placement) => {
+    const surfaces = [{ kind: 'view', id: 'models', title: '模型', placement }]
     const dir = await makePlugin({ surfaces })
-    expect((await readPluginManifest(dir)).manifest.client?.surfaces?.[0]?.placement).toBe('settings')
+    expect((await readPluginManifest(dir)).manifest.client?.surfaces?.[0]?.placement).toBe(placement)
     await makePlugin({ surfaces, fileOpeners: [{ id: 'preview', extensions: ['ppt'], surfaceId: 'models' }] })
     await expect(readPluginManifest(dir)).rejects.toThrow('surfaceId')
   })

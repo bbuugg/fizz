@@ -55,6 +55,7 @@ import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversati
  */
 import { useGroupActions } from "@fizz/agent-kit/shell/layout/panel-view/group-actions";
 import { useActiveActivity } from "@fizz/agent-kit/shell/activities";
+import { PluginStatusBarItems } from "@fizz/agent-kit/features/plugins/PluginStatusBarItems";
 import { StatusBar } from "@fizz/agent-kit/shell/layout/StatusBar";
 import { StatusBarNodes } from "@fizz/agent-kit/shell/layout/status-bar-nodes";
 import { LogsButton } from "@fizz/agent-kit/shell/layout/LogsButton";
@@ -756,6 +757,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {/* 服务端保活的终端（主机 SSH / 本机 / 会话侧栏）：有才出现，按来源分组接回 */}
                   <TerminalSessionsBadge />
                   {/* 耗时活儿「转到后台」之后唯一的常驻可见处（无任务时自己隐掉） */}
+                  <PluginStatusBarItems app={app} />
                   <BackgroundTasksBadge app={app} />
                   {/* 插件底层监听中的 TCP 服务清单（真实端口观测，点开看地址 / 去设置） */}
                   <PluginServicesBadge api={app.api} />

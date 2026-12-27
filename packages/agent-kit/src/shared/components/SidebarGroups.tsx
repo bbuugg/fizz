@@ -520,12 +520,20 @@ export function SidebarRowsSkeleton({
   variant = 'row'
 }: {
   rows?: number
-  variant?: 'row' | 'conversation'
+  variant?: 'row' | 'conversation' | 'plugin'
 }) {
   return (
     <div className="flex flex-col gap-0.5" aria-busy="true" aria-hidden="true">
       {Array.from({ length: rows }, (_, i) =>
-        variant === 'conversation' ? (
+        variant === 'plugin' ? (
+          <div key={i} className="flex items-center gap-2.5 px-2 py-2">
+            <Skeleton className="size-10 shrink-0 rounded-lg" />
+            <div className="min-w-0 flex-1 space-y-2">
+              <Skeleton className={cn('h-3', i % 2 === 0 ? 'w-1/2' : 'w-2/3')} />
+              <Skeleton className={cn('h-2.5', i % 2 === 0 ? 'w-4/5' : 'w-full')} />
+            </div>
+          </div>
+        ) : variant === 'conversation' ? (
           /*
            * 三行版式：每条假行的高度必须等于会话行（76px）。
            * 三块都钉 `h-5`（`leading-5` 的行盒高度），内部只放细条 —— 行高不随条的粗细变。

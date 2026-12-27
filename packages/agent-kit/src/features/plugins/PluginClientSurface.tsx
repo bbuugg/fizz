@@ -350,6 +350,8 @@ export function PluginClientSurface({
             targetSurface.title
           )
         : ''
+      // 常驻面不能再开成标签页，否则会重复创建播放器等长生命周期实例。
+      if (targetSurface?.placement === 'statusBar') return
       if (targetSurface?.placement === 'settings') {
         openPluginSettingsPage(pluginId, localizePluginText(targetSurface.pluginI18n, language, 'name', targetSurface.pluginName))
         return

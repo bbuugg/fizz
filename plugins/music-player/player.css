@@ -1,0 +1,23 @@
+/* 音频柱只改变高度，不改变与歌名对齐的垂直中心。 */
+.fizz-music-bar {
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: currentColor;
+  transform-origin: center;
+}
+
+.fizz-music-bar:nth-child(odd) { height: 8px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .fizz-music-bar {
+    animation: fizz-music-level 460ms ease-in-out infinite alternate;
+  }
+  .fizz-music-bar:nth-child(2) { animation-delay: -240ms; }
+  .fizz-music-bar:nth-child(3) { animation-delay: -480ms; }
+}
+
+@keyframes fizz-music-level {
+  from { transform: scaleY(0.4); }
+  to { transform: scaleY(1.2); }
+}
