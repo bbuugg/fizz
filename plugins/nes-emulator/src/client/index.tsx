@@ -2,15 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
 import { Gamepad2, FolderOpen, Library, Maximize2, Minimize2, RotateCcw } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { acceptsEmulatorOrigin, getEmulatorHtml } from './emulator-html'
-import { bytesToBase64, validateRomFile } from './rom'
+import { base64ToBytes, bytesToBase64, validateRomFile } from './rom'
 import { RomLibrary } from './library'
 import { messages, type MessageKey } from './messages'
+import { ALL_ROM_EXTENSIONS, DEFAULT_SYSTEM, SYSTEMS, getSystem, isSystemId, resolveRomSystem, type SystemId } from '../systems'
 import './nes-emulator.css'
 
 export { messages }
 type Translate = (key: MessageKey) => string
-type Rom = { name: string; bytes: ArrayBuffer }
+type Rom = { name: string; bytes: ArrayBuffer; system: SystemId }
+type CoreData = { system: SystemId; core: string; report: string; bytes: ArrayBuffer }
+type CoreResponse = { system: SystemId; core: string; report: string; base64: string }
 
 function NesEmulator({ ctx }: { ctx: Context }) {
   const tr = ctx.i18n.t as Translate
@@ -18,15 +22,20 @@ function NesEmulator({ ctx }: { ctx: Context }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const readId = useRef(0)
-  const uploadInFlight = useRef(false)
+  const busyRef = useRef(false)
+  const coreCache = useRef<Map<SystemId, Promise<CoreData>>>(new Map())
+  const [selectedSystem, setSelectedSystem] = useState<SystemId>(DEFAULT_SYSTEM)
   const [rom, setRom] = useState<Rom | null>(null)
+  const [core, setCore] = useState<CoreData | null>(null)
   const [replay, setReplay] = useState(0)
   const [error, setError] = useState('')
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [reading, setReading] = useState(false)
+  const [loadingCore, setLoadingCore] = useState(false)
+  const busy = reading || loadingCore
 
   useEffect(() => {
-    ctx.setTitle?.(tr('FC 模拟器'))
+    ctx.setTitle?.(tr('多平台模拟器'))
     // ctx 是渲染快照，不放进 effect 依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -40,7 +49,7 @@ function NesEmulator({ ctx }: { ctx: Context }) {
   useEffect(() => () => { readId.current++ }, [])
 
   useEffect(() => {
-    if (!rom) return
+    if (!rom || !core) return
     let sent = false
     const listener = (event: MessageEvent) => {
       // srcdoc 使用同源以支持核心 worker / IndexedDB，同时锁定具体窗口与消息协议。
@@ -53,6 +62,7 @@ function NesEmulator({ ctx }: { ctx: Context }) {
         const hostOrigin = window.location.origin
         frameRef.current?.contentWindow?.postMessage({
           source: 'nes-emulator-parent', type: 'boot', rom: rom.bytes, name: rom.name,
+          system: rom.system, core: core.core, report: core.report, coreBytes: core.bytes,
           language: ctx.i18n.language
         }, hostOrigin === 'null' || hostOrigin === 'file://' ? '*' : hostOrigin)
       } else if (data.type === 'error') {
@@ -61,34 +71,70 @@ function NesEmulator({ ctx }: { ctx: Context }) {
     }
     window.addEventListener('message', listener)
     return () => window.removeEventListener('message', listener)
-  }, [rom, replay, ctx.i18n.language])
+  }, [rom, core, replay, ctx.i18n.language])
+
+  function loadCore(system: SystemId): Promise<CoreData> {
+    const cached = coreCache.current.get(system)
+    if (cached) return cached
+    const pending = ctx.rpc<CoreResponse>('core.load', { system }).then(result => ({
+      system, core: result.core, report: result.report, bytes: base64ToBytes(result.base64)
+    }))
+    coreCache.current.set(system, pending)
+    pending.catch(() => {
+      if (coreCache.current.get(system) === pending) coreCache.current.delete(system)
+    })
+    return pending
+  }
+
+  async function openRom(next: Rom, id: number) {
+    setError('')
+    setLoadingCore(true)
+    try {
+      const nextCore = await loadCore(next.system)
+      if (id !== readId.current) return
+      setSelectedSystem(next.system)
+      setCore(nextCore)
+      setRom(next)
+      setReplay(value => value + 1)
+    } catch {
+      if (id === readId.current) ctx.notify.error(tr('加载模拟器核心失败，请重试'))
+    } finally {
+      if (id === readId.current) setLoadingCore(false)
+    }
+  }
 
   const loadFile = async (file: File) => {
-    if (uploadInFlight.current) return
+    if (busyRef.current) return
     const id = ++readId.current
-    const problem = validateRomFile(file)
-    if (problem) { setReading(false); ctx.notify.error(tr(problem)); return }
-    uploadInFlight.current = true
+    const system = resolveRomSystem(file.name, selectedSystem)
+    const problem = validateRomFile(file, system)
+    if (problem) { ctx.notify.error(tr(problem)); return }
+    busyRef.current = true
     setReading(true)
     try {
       const bytes = await file.arrayBuffer()
       if (id !== readId.current) return
       try {
-        await ctx.rpc('rom.save', { name: file.name, base64: bytesToBase64(bytes) })
+        await ctx.rpc('rom.save', { name: file.name, base64: bytesToBase64(bytes), system })
         if (id === readId.current) ctx.notify.success(tr('ROM 已保存到游戏库'))
       } catch {
         if (id === readId.current) ctx.notify.error(tr('ROM 保存失败（库满或网络异常），本次仍可游玩；请稍后重新导入。'))
       }
       if (id !== readId.current) return
-      setError('')
-      setRom({ name: file.name, bytes })
-      setReplay(value => value + 1)
+      await openRom({ name: file.name, bytes, system }, id)
     } catch {
       if (id === readId.current) ctx.notify.error(tr('读取 ROM 失败'))
     } finally {
-      uploadInFlight.current = false
+      busyRef.current = false
       if (id === readId.current) setReading(false)
     }
+  }
+
+  const playSaved = (saved: Rom) => {
+    if (busyRef.current) return
+    const id = ++readId.current
+    busyRef.current = true
+    void openRom(saved, id).finally(() => { busyRef.current = false })
   }
 
   const restart = () => { setError(''); setReplay(value => value + 1) }
@@ -99,6 +145,9 @@ function NesEmulator({ ctx }: { ctx: Context }) {
     } catch { ctx.notify.error(tr('全屏失败')) }
   }
 
+  const currentSystem = rom?.system ?? selectedSystem
+  const currentExtensions = getSystem(selectedSystem).extensions.map(ext => `.${ext}`).join(' / ')
+
   return (
     <div className="nes-emulator-root">
       <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card/60 px-2 py-2 sm:px-3">
@@ -106,14 +155,14 @@ function NesEmulator({ ctx }: { ctx: Context }) {
           <Gamepad2 className="size-4" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-foreground">{rom?.name || tr('FC 模拟器')}</div>
-          <div className="hidden truncate text-xs text-muted-foreground sm:block">{tr('WASM 模拟器 · FC / NES')}</div>
+          <div className="truncate text-sm font-semibold text-foreground">{rom?.name || tr('多平台模拟器')}</div>
+          <div className="hidden truncate text-xs text-muted-foreground sm:block">{tr('WASM 模拟器')} · {tr(getSystem(currentSystem).labelKey)}</div>
         </div>
-        <span className="hidden truncate text-xs text-muted-foreground lg:block">{tr('方向键移动 · Z=A · X=B · Enter 开始')}</span>
-        <Button variant="ghost" size="sm" disabled={reading} title={tr('游戏库')} aria-label={tr('游戏库')} onClick={() => { setRom(null); setError('') }}>
+        <span className="hidden truncate text-xs text-muted-foreground lg:block">{tr('支持键盘、触屏与手柄操作')}</span>
+        <Button variant="ghost" size="sm" disabled={busy} title={tr('游戏库')} aria-label={tr('游戏库')} onClick={() => { setRom(null); setCore(null); setError('') }}>
           <Library aria-hidden="true" /><span className="hidden md:inline">{tr('游戏库')}</span>
         </Button>
-        <Button variant="ghost" size="sm" disabled={reading} title={tr('更换 ROM')} aria-label={tr('更换 ROM')} onClick={() => inputRef.current?.click()}>
+        <Button variant="ghost" size="sm" disabled={busy} title={tr('更换 ROM')} aria-label={tr('更换 ROM')} onClick={() => inputRef.current?.click()}>
           <FolderOpen aria-hidden="true" /><span className="hidden md:inline">{tr('更换 ROM')}</span>
         </Button>
         <Button variant="ghost" size="sm" disabled={!rom} title={tr('重新开始')} aria-label={tr('重新开始')} onClick={restart}>
@@ -123,7 +172,7 @@ function NesEmulator({ ctx }: { ctx: Context }) {
           {isFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
         </Button>
       </div>
-      <input ref={inputRef} type="file" accept=".nes,.unf,.zip" hidden onChange={event => {
+      <input ref={inputRef} type="file" accept={ALL_ROM_EXTENSIONS.map(ext => `.${ext}`).join(',')} hidden onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
         if (file) void loadFile(file)
@@ -133,7 +182,7 @@ function NesEmulator({ ctx }: { ctx: Context }) {
         const file = event.dataTransfer.files[0]
         if (file) void loadFile(file)
       }}>
-        {rom ? <iframe key={replay} ref={frameRef} title={tr('FC 模拟器')} srcDoc={getEmulatorHtml()}
+        {rom && core ? <iframe key={replay} ref={frameRef} title={tr('多平台模拟器')} srcDoc={getEmulatorHtml()}
           sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"
           allow="autoplay *; fullscreen *; gamepad *" allowFullScreen /> : (
           <div className="nes-emulator-empty">
@@ -142,16 +191,29 @@ function NesEmulator({ ctx }: { ctx: Context }) {
                 <h2 className="text-base font-semibold">{tr('游戏库')}</h2>
                 <p className="text-xs text-muted-foreground">{tr('选择已上传的游戏开始玩，也可以下载原始 ROM 文件。')}</p>
               </div>
-              <Button disabled={reading} onClick={() => inputRef.current?.click()}><FolderOpen aria-hidden="true" />{reading ? tr('正在读取并保存 ROM…') : tr('上传 ROM')}</Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select value={selectedSystem} onValueChange={value => { if (isSystemId(value)) setSelectedSystem(value) }}>
+                  <SelectTrigger variant="muted" className="h-9 w-40" aria-label={tr('平台')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SYSTEMS.map(def => <SelectItem key={def.id} value={def.id}>{tr(def.labelKey)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Button disabled={busy} onClick={() => inputRef.current?.click()}>
+                  <FolderOpen aria-hidden="true" />
+                  {reading ? tr('正在读取并保存 ROM…') : loadingCore ? tr('正在加载模拟器核心…') : tr('上传 ROM')}
+                </Button>
+              </div>
             </div>
-            <div className="nes-emulator-home-help text-left">
-              <p className="text-xs text-muted-foreground" role="status">{tr('支持 .nes / .unf / .zip，最大 32 MiB；导入后自动上传并保存到服务端游戏库。')}</p>
+            <div className="nes-emulator-home-help space-y-1 text-left">
+              <p className="text-xs text-muted-foreground" role="status">
+                {loadingCore ? tr('正在加载模拟器核心…') : `${tr(getSystem(selectedSystem).labelKey)} · ${currentExtensions}`}
+              </p>
+              <p className="text-xs text-muted-foreground">{tr('支持 FC / NES、SFC / SNES、GBA、GB / GBC、MD / Genesis 与街机（FBNeo）；单文件最大 32 MiB；导入后自动上传并保存到服务端游戏库。')}</p>
               <p className="text-xs text-muted-foreground">{tr('也可以把 ROM 文件拖到这里')}</p>
             </div>
-            <RomLibrary ctx={ctx} busy={reading} onLoad={saved => {
-              if (uploadInFlight.current) return
-              setError(''); setRom(saved); setReplay(value => value + 1)
-            }} />
+            <RomLibrary ctx={ctx} busy={busy} onLoad={playSaved} />
           </div>
         )}
         {error && <div className="nes-emulator-error" role="alert"><strong>{tr('启动失败')}</strong><p>{error}</p><Button size="sm" onClick={restart}>{tr('重试')}</Button></div>}

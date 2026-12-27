@@ -5,8 +5,6 @@ declare module 'virtual:nes-emulator-assets' {
     locale: string
     extract7z: string
     extractzip: string
-    coreBase64: string
-    report: string
   }
   export const emulatorAssets: EmulatorAssets
 }

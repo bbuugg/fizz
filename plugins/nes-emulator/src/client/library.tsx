@@ -4,12 +4,13 @@ import { Download, ExternalLink, Play, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { openExternal, triggerBlobDownload } from '@fizz/plugin-sdk/utils'
 import type { SavedRom, StoredRom } from '../library'
+import { getSystem, type SystemId } from '../systems'
 import { base64ToBytes } from './rom'
 import { downloadSavedRom } from './download'
 import type { MessageKey } from './messages'
 
 export function RomLibrary({ ctx, busy, onLoad }: {
-  ctx: Context; busy: boolean; onLoad: (rom: { name: string; bytes: ArrayBuffer }) => void
+  ctx: Context; busy: boolean; onLoad: (rom: { name: string; bytes: ArrayBuffer; system: SystemId }) => void
 }) {
   const tr = ctx.i18n.t as (key: MessageKey) => string
   const [entries, setEntries] = useState<SavedRom[]>([])
@@ -55,7 +56,7 @@ export function RomLibrary({ ctx, busy, onLoad }: {
         if (action === 'download') {
           downloadSavedRom(stored, triggerBlobDownload)
           ctx.notify.success(tr('已发起 ROM 下载'))
-        } else onLoad({ name: stored.name, bytes: base64ToBytes(stored.base64) })
+        } else onLoad({ name: stored.name, bytes: base64ToBytes(stored.base64), system: stored.system })
       }
     } catch {
       if (alive.current) setError(tr('游戏库操作失败，请刷新后重试'))
@@ -80,7 +81,7 @@ export function RomLibrary({ ctx, busy, onLoad }: {
       <div className="nes-emulator-games">
       {entries.map(entry => <div key={entry.id} className="nes-emulator-game">
         <div className="nes-emulator-game-name text-sm font-medium text-foreground">{entry.name}</div>
-        <span className="text-xs text-muted-foreground">{(entry.size / 1024 / 1024).toFixed(2)} MiB</span>
+        <span className="text-xs text-muted-foreground">{tr(getSystem(entry.system).labelKey)} · {(entry.size / 1024 / 1024).toFixed(2)} MiB</span>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" disabled={loading || busy} aria-label={`${tr('开始游戏')} ${entry.name}`} onClick={() => void run(entry, 'play')}><Play aria-hidden="true" />{tr('开始游戏')}</Button>
           <Button size="sm" variant="outline" disabled={loading || busy} aria-label={`${tr('下载 ROM')} ${entry.name}`} onClick={() => void run(entry, 'download')}><Download aria-hidden="true" />{tr('下载 ROM')}</Button>
@@ -99,7 +100,7 @@ export function RomLibrary({ ctx, busy, onLoad }: {
       <p className="text-xs text-muted-foreground">{tr('最多 128 个文件 / 256 MiB；同一服务端的使用者共享此游戏库。')}</p>
     </section>
     <section className="space-y-2 border-t border-border pt-4 text-left">
-      <h3 className="text-sm font-semibold">{tr('获取 NES 游戏')}</h3>
+      <h3 className="text-sm font-semibold">{tr('获取游戏 ROM')}</h3>
       <Button variant="link" className="h-auto px-0" onClick={() => void visit('https://itch.io/games/tag-nes')}>itch.io — {tr('NES 游戏分类')}<ExternalLink aria-hidden="true" /></Button>
       <p className="text-xs text-muted-foreground">{tr('有免费和付费的 NES 自制游戏，选择明确提供 .nes ROM 下载的作品。')}</p>
       <Button variant="link" className="h-auto px-0" onClick={() => void visit('https://morphcatgames.itch.io/')}>{tr('Morphcat Games 官方页面')}<ExternalLink aria-hidden="true" /></Button>

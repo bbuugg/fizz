@@ -1,12 +1,11 @@
-/** 防止 srcdoc 的 null URL origin 拦掉合法启动，以及可选常亮权限失败遮住正常游戏。 */
+/** 防止 srcdoc 的 null URL origin 拦掉合法启动、平台/核心映射丢失，以及可选常亮权限失败遮住正常游戏。 */
 import { Script, createContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('virtual:nes-emulator-assets', () => ({
   emulatorAssets: {
     scripts: ['window.example = "</script><div>";'],
-    css: '/* </style> */', locale: '{}', extract7z: '', extractzip: '',
-    coreBase64: '', report: '{}'
+    css: '/* </style> */', locale: '{}', extract7z: '', extractzip: ''
   }
 }))
 import { acceptsEmulatorOrigin, getEmulatorHtml } from './emulator-html'
@@ -36,9 +35,13 @@ function bootstrapHarness(hostOrigin = 'https://fizz.test', extra: Record<string
     ...extra
   })
   new Script(scripts.at(-1)![1]).runInContext(context)
-  const boot = (source = parent, origin = 'https://fizz.test') => listeners.get('message')!({
+  const boot = (source = parent, origin = 'https://fizz.test', extraBoot: Record<string, unknown> = {}) => listeners.get('message')!({
     source, origin,
-    data: { source: 'nes-emulator-parent', type: 'boot', rom: new Uint8Array([1]), language: 'en' }
+    data: {
+      source: 'nes-emulator-parent', type: 'boot', rom: new Uint8Array([1]), name: 'game.nes',
+      system: 'nes', core: 'fceumm', report: '{}', coreBytes: new Uint8Array([1]), language: 'en',
+      ...extraBoot
+    }
   })
   return { parent, construct, listeners, emulatorEvents, boot }
 }
@@ -65,6 +68,24 @@ describe('emulator iframe', () => {
       system: 'nes', startOnLoad: false, threads: false, language: 'en-US'
     }))
     expect(listeners.has('message')).toBe(false)
+  })
+  it('按启动消息里的平台与核心名映射本地核心、报告和解压 worker', () => {
+    const { construct, boot } = bootstrapHarness()
+    boot(undefined, undefined, {
+      system: 'gba', core: 'mgba', report: '{"core":"mgba"}', coreBytes: new Uint8Array([7, 8])
+    })
+    expect(construct).toHaveBeenCalledWith(expect.objectContaining({ system: 'gba' }))
+    const config = construct.mock.calls[0][0] as { filePaths: Record<string, string> }
+    expect(config.filePaths['mgba.json']).toBe('blob:test')
+    expect(config.filePaths['mgba-legacy-wasm.data']).toBe('blob:test')
+    expect(config.filePaths['mgba-wasm.data']).toBe('blob:test')
+    expect(config.filePaths['extract7z.js']).toBe('blob:test')
+  })
+  it('缺少核心字节时报告失败而不是构造模拟器', () => {
+    const { parent, construct, boot } = bootstrapHarness()
+    boot(undefined, undefined, { coreBytes: new Uint8Array() })
+    expect(construct).not.toHaveBeenCalled()
+    expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error' }), '*')
   })
   it('桌面端 file:// 宿主接受 null / file:// 事件来源启动', () => {
     for (const hostOrigin of ['file://', 'null']) {

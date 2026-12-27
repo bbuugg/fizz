@@ -1,13 +1,13 @@
 /**
- * 生成承载 EmulatorJS（WASM 版 RetroArch fceumm 核心）的 iframe HTML。
+ * 生成承载 EmulatorJS（WASM 版 RetroArch 核心）的 iframe HTML。
  *
  * 为什么要把全部资源内联进 srcdoc：
  * - 插件前端 bundle 是 `new Function` 执行的单文件，没有相对 URL 可 fetch；
  * - 内联后离线可玩，也不会向第三方 CDN 发请求（ROM 文件只留在用户浏览器里）。
  *
  * 启动脚本不加载 EmulatorJS 的 loader.js，而是按 loader 的顺序直接内联各个源码文件；
- * 核心 7z 包 / 解压 worker / 语言包都通过 `EJS_paths`（config.filePaths）映射为
- * iframe 内部的 Blob URL，EmulatorJS 的 downloadFile 会直接走 fetch(blob:)。
+ * 所选平台的核心（含 7z 包）与构建报告由父页面经插件 RPC 从服务端取来，随 boot 消息传入，
+ * 再映射为 iframe 内部的 Blob URL，EmulatorJS 的 downloadFile 会直接走 fetch(blob:)。
  */
 import { emulatorAssets } from 'virtual:nes-emulator-assets'
 
@@ -47,11 +47,9 @@ export function getEmulatorHtml(): string {
   }
 
   const config = {
-    coreBase64: emulatorAssets.coreBase64,
     locale,
     extract7z: emulatorAssets.extract7z,
-    extractzip: emulatorAssets.extractzip,
-    report: emulatorAssets.report
+    extractzip: emulatorAssets.extractzip
   }
 
   const bootstrap = `
@@ -101,14 +99,6 @@ export function getEmulatorHtml(): string {
     post('error', { message: reason && reason.message ? reason.message : String(reason || 'Unknown error') });
   });
 
-  function base64ToBlobUrl(base64, type) {
-    var binary = atob(base64);
-    var length = binary.length;
-    var bytes = new Uint8Array(length);
-    for (var i = 0; i < length; i++) bytes[i] = binary.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: type }));
-  }
-
   function textToBlobUrl(text, type) {
     return URL.createObjectURL(new Blob([text], { type: type }));
   }
@@ -118,15 +108,21 @@ export function getEmulatorHtml(): string {
       if (typeof window.EmulatorJS !== 'function') throw new Error('EmulatorJS runtime not loaded');
       var romBytes = data.rom instanceof ArrayBuffer ? new Uint8Array(data.rom) : data.rom;
       if (!romBytes || !romBytes.length) throw new Error('Empty ROM');
+      var coreBytes = data.coreBytes instanceof ArrayBuffer ? new Uint8Array(data.coreBytes) : data.coreBytes;
+      if (!coreBytes || !coreBytes.length) throw new Error('Empty core');
+      var coreName = String(data.core || '');
+      var system = String(data.system || 'nes');
+      if (!coreName) throw new Error('Missing core name');
 
-      var coreUrl = base64ToBlobUrl(CONFIG.coreBase64, 'application/octet-stream');
-      var filePaths = {
-        'fceumm.json': textToBlobUrl(CONFIG.report, 'application/json'),
-        'fceumm-legacy-wasm.data': coreUrl,
-        'fceumm-wasm.data': coreUrl,
-        'extract7z.js': textToBlobUrl(CONFIG.extract7z, 'application/javascript'),
-        'extractzip.js': textToBlobUrl(CONFIG.extractzip, 'application/javascript')
-      };
+      var coreUrl = URL.createObjectURL(new Blob([coreBytes], { type: 'application/octet-stream' }));
+      var filePaths = {};
+      // EmulatorJS 固定按 basename 在 filePaths 里查本地资源；forceLegacyCores 只取 legacy 文件，
+      // 这里把两个候选名都指向同一份核心，避免上游回落到 CDN。
+      filePaths[coreName + '.json'] = textToBlobUrl(data.report || '{}', 'application/json');
+      filePaths[coreName + '-legacy-wasm.data'] = coreUrl;
+      filePaths[coreName + '-wasm.data'] = coreUrl;
+      filePaths['extract7z.js'] = textToBlobUrl(CONFIG.extract7z, 'application/javascript');
+      filePaths['extractzip.js'] = textToBlobUrl(CONFIG.extractzip, 'application/javascript');
 
       // 禁止上游在 localhost 上自动联网检查更新，版本由插件更新管理。
       class OfflineEmulator extends window.EmulatorJS {
@@ -140,7 +136,7 @@ export function getEmulatorHtml(): string {
       var emulator = new OfflineEmulator('#game', {
         gameUrl: romBytes,
         dataPath: '',
-        system: 'nes',
+        system: system,
         gameName: data.name || 'game',
         color: '#22c55e',
         startOnLoad: false,
@@ -204,7 +200,7 @@ export function getEmulatorHtml(): string {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; worker-src blob:; connect-src blob: data:; img-src blob: data:; media-src blob: data:; font-src data:">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NES Emulator · WASM</title>
+<title>Multi-platform Emulator · WASM</title>
 <style>
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #05070d; }
 #game { width: 100%; height: 100%; }

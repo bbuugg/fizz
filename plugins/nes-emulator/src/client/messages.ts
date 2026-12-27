@@ -1,7 +1,14 @@
 const en = {
-  'FC 模拟器': 'NES Emulator',
-  'WASM 模拟器 · FC / NES': 'WASM emulator · FC / NES',
-  '方向键移动 · Z=A · X=B · Enter 开始': 'Arrows move · Z=A · X=B · Enter start',
+  '多平台模拟器': 'Multi-platform Emulator',
+  'WASM 模拟器': 'WASM emulator',
+  'FC / NES': 'FC / NES',
+  'SFC / SNES': 'SFC / SNES',
+  'GBA': 'GBA',
+  'GB / GBC': 'GB / GBC',
+  'MD / Genesis': 'MD / Genesis',
+  '街机': 'Arcade',
+  '平台': 'System',
+  '支持键盘、触屏与手柄操作': 'Keyboard, touch and gamepad supported',
   '选择 ROM 文件': 'Choose ROM file',
   '更换 ROM': 'Change ROM',
   '重新开始': 'Restart',
@@ -11,14 +18,13 @@ const en = {
   '正在启动 WASM 核心…': 'Starting WASM core…',
   '启动失败': 'Failed to start',
   '重试': 'Retry',
-  '选择 NES / FC ROM 文件': 'Choose an NES / FC ROM file',
-  '支持 .nes / .unf / .zip，最大 32 MiB；导入后自动上传并保存到服务端游戏库。':
-    'Supports .nes / .unf / .zip, up to 32 MiB. Imported ROMs are uploaded and saved to the server library.',
-  '插件不内置商业游戏 ROM；请选择你有权使用的 FC / NES ROM 文件开始游戏。':
-    'Commercial game ROMs are not bundled; choose an FC / NES ROM you are authorized to use.',
-
+  '支持 FC / NES、SFC / SNES、GBA、GB / GBC、MD / Genesis 与街机（FBNeo）；单文件最大 32 MiB；导入后自动上传并保存到服务端游戏库。':
+    'Supports FC / NES, SFC / SNES, GBA, GB / GBC, MD / Genesis and Arcade (FBNeo) ROMs, up to 32 MiB. Imported ROMs are uploaded and saved to the server library.',
+  '插件不内置商业游戏 ROM；请选择你有权使用的 ROM 文件开始游戏。':
+    'Commercial game ROMs are not bundled; choose a ROM file you are authorized to use.',
   '也可以把 ROM 文件拖到这里': 'You can also drop a ROM file here',
-  '只支持 .nes / .unf / .zip 文件': 'Only .nes / .unf / .zip files are supported',
+
+  '不支持的文件格式': 'Unsupported file format',
   'ROM 文件过大': 'ROM file is too large',
   '读取 ROM 失败': 'Could not read the ROM file',
   '游戏库': 'Game library',
@@ -34,6 +40,8 @@ const en = {
   '取消': 'Cancel',
   '正在处理…': 'Working…',
   '正在读取并保存 ROM…': 'Reading and saving ROM…',
+  '正在加载模拟器核心…': 'Loading emulator core…',
+  '加载模拟器核心失败，请重试': 'Could not load the emulator core. Please try again.',
   'ROM 已保存到游戏库': 'ROM saved to the library',
   'ROM 保存失败（库满或网络异常），本次仍可游玩；请稍后重新导入。': 'Could not save the ROM (library full or network error). You can still play this time; import it again later.',
   '游戏库加载失败，请重试': 'Could not load the library. Please try again.',
@@ -43,7 +51,7 @@ const en = {
   '最多 128 个文件 / 256 MiB；同一服务端的使用者共享此游戏库。': 'Up to 128 files / 256 MiB. Users of the same server share this library.',
   '还没有保存的游戏，导入 ROM 后会自动保存。': 'No saved games yet. Imported ROMs are saved automatically.',
   '仅删除服务端 ROM，不会删除浏览器中的进度存档。确认删除？': 'Only the server ROM will be deleted, not browser game saves. Delete it?',
-  '获取 NES 游戏': 'Get NES games',
+  '获取游戏 ROM': 'Get game ROMs',
   'NES 游戏分类': 'NES games',
   'Morphcat Games 官方页面': 'Morphcat Games official page',
   '有免费和付费的 NES 自制游戏，选择明确提供 .nes ROM 下载的作品。': 'Free and paid NES homebrew games. Choose titles that explicitly offer .nes ROM downloads.',

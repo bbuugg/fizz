@@ -1,9 +1,15 @@
 import { MAX_ROM_BYTES } from '../library'
+import { fileExtension, getSystem, resolveRomSystem, type SystemId } from '../systems'
 import type { MessageKey } from './messages'
 
-/** 在读取前限制文件大小，避免在渲染进程复制不受限的大文件。 */
-export function validateRomFile(file: { name: string; size: number }): MessageKey | null {
-  if (!/\.(nes|unf|zip)$/i.test(file.name)) return '只支持 .nes / .unf / .zip 文件'
+/**
+ * 在读取前限制文件大小与格式，避免在渲染进程复制不受限的大文件。
+ * 传入 system 时按该平台校验扩展名；缺省时按文件名自动推断。
+ */
+export function validateRomFile(file: { name: string; size: number }, system?: SystemId): MessageKey | null {
+  const target = system ?? resolveRomSystem(file.name)
+  const ext = fileExtension(file.name)
+  if (!ext || !getSystem(target).extensions.includes(ext)) return '不支持的文件格式'
   if (file.size > MAX_ROM_BYTES) return 'ROM 文件过大'
   if (file.size === 0) return '读取 ROM 失败'
   return null
