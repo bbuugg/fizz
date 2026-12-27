@@ -24,7 +24,7 @@ import {
   type SpeechServerMessage
 } from '@fizz/contracts'
 import { appLog } from '@fizz/workspace'
-import { rejectSocket } from '../lib/ws'
+import { attachSocketHeartbeat, rejectSocket } from '../lib/ws'
 import { verifyWsToken } from '../auth'
 import { openTranscription, type SpeechTranscription } from './service'
 
@@ -73,6 +73,7 @@ export function handleSpeechUpgrade(
 }
 
 function attach(ws: WebSocket): void {
+  attachSocketHeartbeat(ws, 'speech')
   let session: SpeechTranscription | null = null
   let closed = false
   /** 收到的字节数（对齐 `SPEECH_MAX_BYTES`：一段录音的上限） */

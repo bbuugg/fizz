@@ -29,6 +29,7 @@ import {
   type SpeechClientMessage,
   type SpeechServerMessage
 } from '@fizz/contracts'
+import { createLiveness } from '@fizz/agent-client/socket-liveness'
 import type { WorkbenchSocket } from '@fizz/agent-client/host'
 import { openSpeechSocket } from '@fizz/agent-client/web-host'
 import { startPcmCapture, type PcmCapture } from '../pcm-capture'
@@ -86,7 +87,12 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
       /** 最后一次「听到声音」的时间戳（静音超时的判据） */
       let lastVoiceAt = Date.now()
 
+      const heartbeat = createLiveness({
+        ping: () => socket?.send(JSON.stringify({ type: 'ping' })),
+        declareDead: () => fail('语音通道已断开')
+      })
       const clearTimers = (): void => {
+        heartbeat.stop()
         if (finalTimer !== null) {
           clearTimeout(finalTimer)
           finalTimer = null
@@ -237,9 +243,12 @@ export function createServerVoiceAdapter(providerId: string): VoiceAdapter {
         return null
       }
       socket = created
+      heartbeat.start()
 
       created.onMessage((data, binary) => {
-        if (binary || socket !== created) return
+        if (socket !== created) return
+        heartbeat.noteFrame()
+        if (binary) return
         handleServerMessage(String(data))
       })
       created.onClose((reason) => {

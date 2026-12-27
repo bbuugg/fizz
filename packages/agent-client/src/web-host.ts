@@ -36,7 +36,7 @@ import {
   type ZmodemBridge,
   type ZmodemFile
 } from './host'
-import { createLiveness } from './terminal-liveness'
+import { createLiveness } from './socket-liveness'
 import { createPendingResize } from './terminal-resize'
 import { connectTerminal, type PersistentOptions } from './persistent-terminal'
 export type { PersistentOptions, TerminalControl } from './persistent-terminal'
@@ -265,7 +265,7 @@ function openTerminalWs(wsUrl: string): TerminalProcess {
   /**
    * 保活：定时发 `ping`（撑过代理空闲超时）+ 用回帧探活。
    *
-   * 判定逻辑在 `lib/terminal-liveness.ts` 里，单独成模块是为了能在 Node 里用假时钟
+   * 判定逻辑在 `socket-liveness.ts` 里，单独成模块是为了能在 Node 里用假时钟
    * 复现「页面切后台、定时器被浏览器节流」这个场景。
    */
   const liveness = createLiveness({

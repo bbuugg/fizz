@@ -7,6 +7,26 @@
  */
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
+import type { WebSocket } from 'ws'
+
+/** 协议帧不进入业务消息。30s 撑过代理空闲超时，连续两轮没回 pong 才回收。 */
+export function attachSocketHeartbeat(ws: WebSocket, scope: string): void {
+  let missed = 0
+  const timer = setInterval(() => {
+    if (missed >= 2) {
+      clearInterval(timer)
+      console.warn(`[${scope}] 连续两轮心跳无响应，断开连接`)
+      ws.terminate()
+      return
+    }
+    missed++
+    try { ws.ping() } catch { /* 正在关闭 */ }
+  }, 30_000)
+  timer.unref()
+  ws.on('pong', () => { missed = 0 })
+  ws.on('close', () => clearInterval(timer))
+  ws.on('error', () => clearInterval(timer))
+}
 
 /** `serve()` 返回值里我们唯一要用的能力：挂一个 upgrade 监听 */
 export interface UpgradeableServer {

@@ -24,7 +24,7 @@ import {
   type TerminalServerMessage
 } from '@fizz/contracts/agent-api'
 import { appLog } from '@fizz/workspace'
-import { rejectSocket } from '../lib/ws'
+import { attachSocketHeartbeat, rejectSocket } from '../lib/ws'
 import { verifyWsToken } from '../auth'
 import { domain } from '../state'
 import { terminalSessions, type Attachment } from './persistent'
@@ -182,35 +182,8 @@ function attach(ws: WebSocket, options: TerminalChannelOptions): void {
     else if (message.type === 'ping') sendJson(ws, { type: 'pong' })
   })
 
-  /*
-   * 心跳保活：终端是**静默**通道 —— 用户不敲键、程序没输出时链路上一个字节都没有。
-   * 走域名时前面通常有 nginx，其 `proxy_read_timeout` 默认 60s：空闲连接会被代理直接掐掉，
-   * 用户看到的就是「终端莫名其妙断了」。每 30s 发一个协议层 ping（浏览器自动回 pong）。
-   *
-   * 回收僵死连接：上一轮 pong 没回来就 terminate，免得 PTY 一直挂着。但**一轮不回不算数**，
-   * 得连着两轮都空（≈60~90s 毫无回包）才收：丢一个 pong 的场景很日常（手机息屏、系统休眠、
-   * 代理缓冲、弱网），而 terminate 的代价是用户的终端连同里面跑着的程序一起没了。
-   */
-  let missedPongs = 0
-  const heartbeat = setInterval(() => {
-    if (missedPongs >= 2) {
-      console.warn(`[${logScope}] 连续两轮心跳无响应，断开连接`)
-      ws.terminate()
-      return
-    }
-    missedPongs += 1
-    try {
-      ws.ping()
-    } catch {
-      // 正在关闭：close 会清场
-    }
-  }, 30_000)
-  ws.on('pong', () => {
-    missedPongs = 0
-  })
-
+  attachSocketHeartbeat(ws, logScope)
   const cleanup = (): void => {
-    clearInterval(heartbeat)
     if (attachment) attachment.detach()
     else session?.kill()
     session = null

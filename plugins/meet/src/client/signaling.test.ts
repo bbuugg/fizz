@@ -32,6 +32,10 @@ class FakeWebSocket {
     set.add(cb)
   }
 
+  removeEventListener(type: string, cb: (event: unknown) => void): void {
+    this.listeners.get(type)?.delete(cb)
+  }
+
   send(data: string): void {
     if (this.readyState !== FakeWebSocket.OPEN) throw new Error('not open')
     this.sent.push(data)

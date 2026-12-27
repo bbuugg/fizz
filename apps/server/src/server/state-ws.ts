@@ -53,7 +53,7 @@ import { terminalSessions } from './terminal/persistent'
 import { listTerminalAgentStatuses } from './terminal/agent-status'
 import { listCliAgents } from './terminal/agent-resolver'
 import { listOrchestrationSnapshot } from './orchestration'
-import { rejectSocket } from './lib/ws'
+import { attachSocketHeartbeat, rejectSocket } from './lib/ws'
 import { errorDetail } from './lib/http'
 import { appLog } from '@fizz/workspace'
 import { verifyWsToken } from './auth'
@@ -309,6 +309,7 @@ async function sendInit(ws: WebSocket): Promise<void> {
 }
 
 function onConnect(ws: WebSocket): void {
+  attachSocketHeartbeat(ws, 'state')
   clients.add(ws)
   initializing.add(ws)
   void sendInit(ws)

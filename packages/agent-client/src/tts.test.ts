@@ -12,6 +12,9 @@ const options = (synthesize: TtsSpeakOptions['synthesize']): TtsSpeakOptions => 
   text: 'hello', providerId: 'test', providers: [provider], synthesize
 })
 
+/** 浏览器测试环境没有 Buffer 的假设：这里只把 UTF-8 文本编成 base64 供假合成器返回。 */
+const base64Utf8 = (text: string): string => Buffer.from(text, 'utf8').toString('base64')
+
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -125,8 +128,7 @@ describe('TTS prefetch preparation and playback', () => {
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const playback = new TtsPlaybackController()
     const done = playback.playPrepared({ bytes: new Uint8Array([1]), mime: 'audio/mpeg', providerId: 'test' })
-    await Promise.resolve()
-    expect(playback.getState()).toBe('speaking')
+    await vi.waitFor(() => expect(playback.getState()).toBe('speaking'))
     expect(play).toHaveBeenCalledTimes(1)
     expect(createUrl).toHaveBeenCalledTimes(1)
     audios[0]?.onended?.()
@@ -167,6 +169,7 @@ describe('TTS pause checkpoints', () => {
     const playback = new TtsPlaybackController()
     const first = playback.playPrepared({ bytes: new Uint8Array([1]), mime: 'audio/mpeg', providerId: 'test' })
       .catch(error => error)
+    await vi.waitFor(() => expect(audios).toHaveLength(1))
     audios[0]!.currentTime = 4.2
     expect(playback.pause()).toEqual({ seconds: 4.2 })
     expect((await first).name).toBe('AbortError')
@@ -176,6 +179,7 @@ describe('TTS pause checkpoints', () => {
       { bytes: new Uint8Array([1]), mime: 'audio/mpeg', providerId: 'test' },
       { resume: { seconds: 4.2 } }
     )
+    await vi.waitFor(() => expect(audios).toHaveLength(2))
     expect(audios[1]!.currentTime).toBe(4.2)
     audios[1]!.onended?.()
     await second
@@ -256,7 +260,7 @@ describe('TTS long text segmentation', () => {
         calls.push(input.text)
         return {
           providerId: 'small', providerName: 'Small', format: 'mp3',
-          audioBase64: btoa(input.text), mime: 'audio/mpeg'
+          audioBase64: base64Utf8(input.text), mime: 'audio/mpeg'
         }
       }
     })
@@ -307,7 +311,7 @@ describe('TTS long text segmentation', () => {
         calls.push(input.text)
         return {
           providerId: 'small', providerName: 'Small', format: 'mp3',
-          audioBase64: btoa(input.text), mime: 'audio/mpeg'
+          audioBase64: base64Utf8(input.text), mime: 'audio/mpeg'
         }
       }
     })
@@ -354,7 +358,7 @@ describe('TTS long text segmentation', () => {
     }
     const synthesize = async (input: TtsSynthesizeInput): Promise<TtsSynthesizeResult> => ({
       providerId: 'small', providerName: 'Small', format: 'mp3',
-      audioBase64: btoa(input.text), mime: 'audio/mpeg'
+      audioBase64: base64Utf8(input.text), mime: 'audio/mpeg'
     })
     const prepared = await synthesizeTtsAudio({
       text: '一二三四五六。七八九十十一。',
@@ -364,6 +368,7 @@ describe('TTS long text segmentation', () => {
     })
     const playback = new TtsPlaybackController()
     const first = playback.playPrepared(prepared).catch((error) => error)
+    await vi.waitFor(() => expect(audios).toHaveLength(1))
     audios[0]!.currentTime = 1.5
     expect(playback.pause()).toEqual({ seconds: 1.5 })
     expect((await first).name).toBe('AbortError')

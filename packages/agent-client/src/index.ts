@@ -14,5 +14,6 @@
 export * from './api'
 export * from './host'
 export * from './download-file'
-export * from './terminal-liveness'
+export * from './socket-liveness'
+export * from './managed-socket'
 export * from './tts'

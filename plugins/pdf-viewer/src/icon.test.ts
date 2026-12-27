@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 describe('pdf-viewer icon', () => {
   it('使用显式颜色而不是 currentColor', () => {
     const svg = readFileSync(new URL('../icon.svg', import.meta.url), 'utf8')
-    expect(svg).toContain('#ef4444')
+    expect(svg).toMatch(/#ef4444/i)
     expect(svg).not.toContain('currentColor')
   })
 })

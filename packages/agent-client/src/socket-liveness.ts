@@ -1,5 +1,5 @@
 /**
- * 终端 WS 的应用层保活：定时发 `ping`，用服务端回的任何一帧探活。
+ * WS 的应用层保活：定时发 `ping`，用服务端回的任何一帧探活。
  *
  * 为什么要应用层心跳：终端是**静默**通道（不敲键、程序没输出时链路上一个字节都没有），
  * 走域名时前面通常是 nginx，其 `proxy_read_timeout` 默认 60s —— 空闲连接会被代理掐掉，
@@ -23,6 +23,8 @@ export interface LivenessOptions {
   ping(): void
   /** 判定对端已死：断掉连接 */
   declareDead(): void
+  intervalMs?: number
+  timeoutMs?: number
   /** 当前时刻（毫秒）。测试注入假时钟 */
   now?: () => number
   /** 装定时器。测试注入假定时器 */
@@ -38,6 +40,8 @@ export interface Liveness {
   stop(): void
   /** 收到服务端的**任何一帧**时叫一下：能收到字节就说明链路是活的 */
   noteFrame(): void
+  /** 回到前台时合并重复探测；可选的过期阈值用于可直接重建的状态流。 */
+  probe(staleMs?: number): void
 }
 
 export function createLiveness(options: LivenessOptions): Liveness {
@@ -50,6 +54,12 @@ export function createLiveness(options: LivenessOptions): Liveness {
       clearInterval(handle as ReturnType<typeof setInterval>)
     })
 
+  const timeout = options.timeoutMs ?? DEAD_AFTER_MS
+  let probeTimer: ReturnType<typeof setTimeout> | undefined
+  function cancelProbe(): void {
+    clearTimeout(probeTimer)
+    probeTimer = undefined
+  }
   let handle: unknown = null
   /** 最后一次收到服务端帧的时刻 */
   let lastFrame = 0
@@ -57,9 +67,19 @@ export function createLiveness(options: LivenessOptions): Liveness {
   let lastTick = 0
 
   const stop = (): void => {
+    cancelProbe()
     if (handle === null) return
     clearTimer(handle)
     handle = null
+  }
+
+  function dead(): void {
+    stop()
+    options.declareDead()
+  }
+
+  function ping(): void {
+    try { options.ping() } catch { dead() }
   }
 
   const tick = (): void => {
@@ -75,18 +95,11 @@ export function createLiveness(options: LivenessOptions): Liveness {
      * 所以判死的前提是**这一轮 tick 本身是准点的**（gap 也在探活窗口内）：
      * 钟都不准了，就没资格判对端死活。
      */
-    if (gap > DEAD_AFTER_MS) {
-      // 只补发一次 ping 重新探活：链路真死了，下一轮准点的 tick 就会判死（迟一轮，仅一次 ping 的时间）
-      options.ping()
+    if (gap <= timeout && at - lastFrame > timeout) {
+      dead()
       return
     }
-    if (at - lastFrame > DEAD_AFTER_MS) {
-      // 判死只做一次：定时器先摘掉，别每轮都去 close 一遍
-      stop()
-      options.declareDead()
-      return
-    }
-    options.ping()
+    ping()
   }
 
   return {
@@ -94,11 +107,21 @@ export function createLiveness(options: LivenessOptions): Liveness {
       if (handle !== null) return
       lastFrame = now()
       lastTick = lastFrame
-      handle = setTimer(tick, PING_INTERVAL_MS)
+      handle = setTimer(tick, options.intervalMs ?? PING_INTERVAL_MS)
+      ;(handle as { unref?: () => void })?.unref?.()
     },
     stop,
     noteFrame: () => {
       lastFrame = now()
+      if (probeTimer !== undefined) cancelProbe()
+    },
+    probe(staleMs) {
+      if (handle === null || probeTimer !== undefined) return
+      if (staleMs !== undefined && now() - lastFrame > staleMs) return dead()
+      // 先挂定时器，再发 ping，兼容同步回帧的桥接实现。
+      lastTick = now()
+      probeTimer = setTimeout(dead, 5000)
+      ping()
     }
   }
 }

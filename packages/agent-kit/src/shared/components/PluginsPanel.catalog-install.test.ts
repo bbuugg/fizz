@@ -20,7 +20,7 @@ describe('插件安装流程', () => {
     expect(source).toContain("setPendingInstall({ kind: 'catalog', item })")
     expect(source).toContain("setPendingInstall({ kind: 'git', url })")
     expect(source).toContain("kind: 'directory'")
-    expect(source).toContain("setPendingInstall({ kind: 'zip', archive })")
+    expect(source).toMatch(/setPendingInstall\(\{\s*kind: 'zip',\s*archive/)
     const start = source.indexOf('const confirmPendingInstall')
     const end = source.indexOf('const installConfirmDialog', start)
     expect(start).toBeGreaterThan(-1)
@@ -28,7 +28,7 @@ describe('插件安装流程', () => {
     const confirmSlice = source.slice(start, end)
     expect(confirmSlice).toContain('void installCatalog(pending.item)')
     expect(confirmSlice).toContain('void installDirectory(pending)')
-    expect(confirmSlice).toContain('void installZip(pending.archive)')
+    expect(confirmSlice).toMatch(/void installZip\(pending\.archive/)
     expect(confirmSlice).toContain("source: 'git'")
     // 安装任务只在确认回调里启动，卡片 / 表单 / 文件选择不直接触发
     expect(source.match(/void installCatalog\(/g)?.length).toBe(1)

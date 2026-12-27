@@ -12,7 +12,7 @@
  * 只留**最新一份**：尺寸是状态不是事件，中间那几帧被后一次覆盖才是对的（把 3 次接错的
  * 尺寸依次发给 shell 只会让它跟着抖三下）。
  *
- * 单独成模块与 `terminal-liveness.ts` 同一理由：纯逻辑，能在 Node 里直接单测。
+ * 单独成模块与 `socket-liveness.ts` 同一理由：纯逻辑，能在 Node 里直接单测。
  */
 export interface TerminalSize {
   cols: number

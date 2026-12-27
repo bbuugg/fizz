@@ -10,7 +10,7 @@ import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { PLUGIN_WS_PATH } from '@fizz/contracts/agent-api'
 import { withPluginCallContext, type PluginWsConnection, type WorkspaceInfo } from '@fizz/plugin'
-import { rejectSocket } from './lib/ws'
+import { attachSocketHeartbeat, rejectSocket } from './lib/ws'
 import { verifyWsToken } from './auth'
 import { domain } from './state'
 import { discoverServerPlugins } from './plugin-roots'
@@ -91,6 +91,7 @@ export async function handlePluginWsUpgrade(
   })
 
   wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+    attachSocketHeartbeat(ws, 'plugin')
     const messageSubs = new Set<(data: string | Uint8Array) => void>()
     const closeSubs = new Set<(code?: number, reason?: string) => void>()
     const tracked = {

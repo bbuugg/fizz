@@ -28,6 +28,8 @@ import {
   type MediaFlags
 } from './protocol'
 
+import { createLiveness } from '@fizz/agent-client/socket-liveness'
+
 export interface MeetingSocket {
   send(data: string | ArrayBuffer | Uint8Array): void
   onMessage(cb: (data: string | ArrayBufferLike, binary: boolean) => void): () => void
@@ -170,7 +172,12 @@ export class MeshMeetingClient {
 
   private socket: MeetingSocket | null = null
   private offSocket: (() => void) | null = null
-  private pingTimer: ReturnType<typeof setInterval> | null = null
+  private readonly heartbeat = createLiveness({
+    intervalMs: 25_000,
+    timeoutMs: 75_000,
+    ping: () => this.sendServer({ type: 'ping' }),
+    declareDead: () => this.failAndClose('信令连接已断开')
+  })
   private iceServers: IceServerConfig[] = [{ urls: 'stun:stun.l.google.com:19302' }]
   private status: MeetingSnapshot['status'] = 'connecting'
   private errorText: string | null = null
@@ -245,6 +252,7 @@ export class MeshMeetingClient {
     }
     this.socket = socket
     socket.onMessage((data, binary) => {
+      this.heartbeat.noteFrame()
       if (binary) return
       this.handleServerMessage(typeof data === 'string' ? data : String(data))
     })
@@ -252,9 +260,7 @@ export class MeshMeetingClient {
       if (this.closed || this.leftCleanly) return
       this.failAndClose(reason ? `信令连接已断开：${reason}` : '信令连接已断开')
     })
-    this.pingTimer = setInterval(() => {
-      this.sendServer({ type: 'ping' })
-    }, 25000)
+    this.heartbeat.start()
     navigator.mediaDevices?.addEventListener?.('devicechange', this.onDeviceChange)
     void this.refreshDevices()
   }
@@ -264,8 +270,7 @@ export class MeshMeetingClient {
     if (this.closed) return
     this.closed = true
     this.leftCleanly = true
-    if (this.pingTimer !== null) clearInterval(this.pingTimer)
-    this.pingTimer = null
+    this.heartbeat.stop()
     navigator.mediaDevices?.removeEventListener?.('devicechange', this.onDeviceChange)
     this.offSocket?.()
     this.offSocket = null

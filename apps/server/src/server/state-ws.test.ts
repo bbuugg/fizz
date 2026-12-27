@@ -34,7 +34,7 @@ vi.mock('./state', () => ({
 }))
 vi.mock('./skill-roots', () => ({ listServerSkills: async () => ({ skills: [] }) }))
 vi.mock('./acp-agent-views', () => ({ acpAgentViews: () => [] }))
-vi.mock('./lib/ws', () => ({ rejectSocket: vi.fn() }))
+vi.mock('./lib/ws', () => ({ rejectSocket: vi.fn(), attachSocketHeartbeat: vi.fn() }))
 vi.mock('./auth', () => ({ verifyWsToken: async () => null }))
 vi.mock('./chat-run', () => ({ listActiveRuns: () => f.activeRuns }))
 vi.mock('./ssh/tunnels', () => ({ tunnelManager: { snapshot: () => [] } }))

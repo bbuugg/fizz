@@ -14,7 +14,7 @@ import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { BrowserClientMessage, BrowserEvent } from '@fizz/contracts'
-import { rejectSocket } from './lib/ws'
+import { attachSocketHeartbeat, rejectSocket } from './lib/ws'
 import { verifyWsToken } from './auth'
 import {
   browserRuntimeInfo,
@@ -49,6 +49,7 @@ function sendJson(ws: WebSocket, message: BrowserEvent): void {
 }
 
 function handleConnection(ws: WebSocket, url: URL): void {
+  attachSocketHeartbeat(ws, 'browser')
   const sessionId = url.searchParams.get('sessionId') ?? ''
   if (!sessionId) {
     ws.close(1011, '缺少 sessionId')
