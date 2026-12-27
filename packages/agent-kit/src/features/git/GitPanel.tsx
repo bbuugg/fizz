@@ -46,6 +46,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { COMPACT_TOAST_OPTIONS } from '@fizz/agent-kit/shared/lib/compact-toast'
 import type {
   GitChange,
   GitCommit,
@@ -172,44 +173,13 @@ function lastLine(text: string): string {
   return lines[lines.length - 1] ?? ''
 }
 
-/**
- * git 操作的提示统一走**顶部居中的小 toast**：位置 / 时长用 sonner 的**逐条**选项覆盖，
- * 不动全局 `<AppToaster>`（web / 桌面固定右下角、手机顶部，被其余所有提示共用）。
- *
- * 为什么单独一个位置：git 是高频的本地操作，提示做小、做短、顶中 —— 顶中不与桌面右下角
- * 那些全局消息（任务完成 / 更新提醒 / 报错）抢同一块，也不挡输入框。
- *
- * 宽度得用内联 `style` 覆盖 —— sonner 注入的样式没放进 `@layer`，优先级高于 Tailwind 工具类，
- * 靠 className 改宽度改不动。`fit-content` + maxWidth：一句话的提示只占一小块，
- * 长的 git 报错也不会撑出屏幕。
- */
-const GIT_TOAST = {
-  position: 'top-center',
-  duration: 2600,
-  style: {
-    // 不能用 fit-content：toast 是绝对定位在 356px 宽的列里、又设了 left: 50%，
-    // 可用宽度只剩 178px，fit-content 会按这半列去收缩，一句话也会被提前折行。
-    // max-content 先按内容撑开，再由 maxWidth 兜底限制最宽。
-    width: 'max-content',
-    maxWidth: 'min(92vw, 420px)',
-    // sonner 只把 356px 的列居中，宽度 fit-content 的 toast 仍贴列左缘，看起来偏右；
-    // 用独立的 translate 属性把它居中（不动 sonner 动画占用的 transform）。
-    left: '50%',
-    translate: '-50% 0',
-    padding: '6px 12px',
-    // **rem 不是 px**：这条内联样式落在 toast 的 DOM 上，走 rem 就跟着根字号一起缩放 ——
-    // 手机端根字号被抬到 18px（见 `styles.css` 的「手机端整体放大」），写死 `12px` 的话
-    // 界面长大了、只有这条提示还是原来那么大。`0.75rem` 在桌面端就是原来的 12px。
-    fontSize: '0.75rem'
-  }
-} as const
-
+/** git 提示用与会话状态同款的紧凑样式，2.6s 自动消失（高频本地操作，短促不挡视线） */
 function gitToast(message: string): void {
-  toast.success(message, GIT_TOAST)
+  toast.success(message, { ...COMPACT_TOAST_OPTIONS, duration: 2600 })
 }
 
 function gitToastError(message: string): void {
-  toast.error(message, GIT_TOAST)
+  toast.error(message, { ...COMPACT_TOAST_OPTIONS, duration: 2600 })
 }
 
 /** 历史提交每页条数：点「加载更多」时按这个值用 `skip` 往后翻 */
