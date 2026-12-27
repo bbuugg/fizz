@@ -1039,7 +1039,7 @@ export function MessageList({
         />
       ) : null}
 
-      {/* 会话内查找（Ctrl/Cmd+F）：浮在消息区右上角，不开时不占位（见 chat-find.tsx） */}
+      {/* 会话内查找（Ctrl/Cmd+Shift+F）：浮在消息区右上角，不开时不占位（见 chat-find.tsx） */}
       <ChatFind
         panelRef={panelRef}
         messages={messages}

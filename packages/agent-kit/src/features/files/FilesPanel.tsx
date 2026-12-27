@@ -154,11 +154,9 @@ import {
   openWorkspaceFileWithPlugin,
   useOpenFileRequest
 } from '@fizz/agent-kit/features/files/open-file'
-import {
-  consumeFilesContentSearch,
-  useFilesContentSearchRequest
-} from '@fizz/agent-kit/features/files/content-search-request'
 import { scheduleContentSearch } from '@fizz/agent-kit/features/files/content-search-run'
+import { formatPanelFindShortcut, isPanelFindKey } from '@fizz/agent-kit/shared/lib/panel-find-shortcut'
+import { useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useShowIgnored, setShowIgnored } from '@fizz/agent-kit/shared/lib/fs-tree-prefs'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentFsEntry, FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult, FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
@@ -355,6 +353,8 @@ export function FilesPanel({
   const [nameResultQuery, setNameResultQuery] = useState('')
   const searchRunRef = useRef<ReturnType<typeof scheduleContentSearch> | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
+  /** 订阅快捷键配置：改了「在当前面板中查找」后，按钮提示文案跟着更新 */
+  const shortcuts = useShortcuts()
   /** 待确认刷新的脏标签：刷新要用磁盘上的最新内容覆盖本地未保存的改动，先问一句 */
   const [pendingReload, setPendingReload] = useState<string | null>(null)
   /** 图片放大预览的源（null = 关着）；点预览区里的图片时设成它的 URL */
@@ -973,6 +973,12 @@ export function FilesPanel({
   const canSearchContent = typeof fsSource?.searchContent === 'function'
   const canSearchFiles = typeof fsSource?.searchFiles === 'function'
   const canSearch = canSearchContent || canSearchFiles
+  const findShortcutLabel = formatPanelFindShortcut(shortcuts)
+  const searchButtonLabel = searchOpen
+    ? t('关闭搜索')
+    : findShortcutLabel
+      ? t('搜索文件（{shortcut}）', { shortcut: findShortcutLabel })
+      : t('搜索文件')
   const activeSearchMode: 'filename' | 'content' =
     searchMode === 'filename'
       ? canSearchFiles ? 'filename' : 'content'
@@ -1007,31 +1013,6 @@ export function FilesPanel({
     setSearching(false)
     setSearchOpen(false)
   }
-
-  /**
-   * 全局快捷键（Ctrl / ⌘ + Shift + F）递来的「打开正文搜索」请求（见
-   * `content-search-request.ts`）。
-   *
-   * 只认 `panelKey` 对得上的那一条：分屏 / 后台标签里可能同时挂着好几套文件面板，
-   * 谁先跑 effect 谁弹搜索框的话，用户会看着自己这一栏毫无反应。
-   *
-   * 先消费再打开：不消费的话每次重渲染都会把搜索框重新打开一遍；能力不可用时也要消费掉，
-   * 否则请求一直挂着，等 `fsSource` 就绪后会莫名弹一次。
-   *
-   * ⚠️ `openSearch` 每次渲染都是新函数，不能进依赖（每帧重跑）；它读的 setState 都是稳定的。
-   */
-  const contentSearchRequest = useFilesContentSearchRequest()
-  useEffect(() => {
-    if (!contentSearchRequest || !panelKey) return
-    if (contentSearchRequest.panelKey !== panelKey) return
-    consumeFilesContentSearch(contentSearchRequest.nonce)
-    if (!canSearchContent) {
-      toast.info(t('当前环境不支持搜索文件内容'))
-      return
-    }
-    openSearch(undefined, 'content')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contentSearchRequest, panelKey, canSearchContent])
 
   /**
    * 文件 / 正文搜索：300ms 防抖，回车立即重搜，丢弃过期响应。
@@ -1485,6 +1466,19 @@ export function FilesPanel({
       e.preventDefault()
       e.stopPropagation()
       void save()
+      return
+    }
+    // 面板内查找统一用 Ctrl/Cmd+Shift+F：打开正文搜索（不可用时退回文件名搜索）。
+    // 焦点在 Monaco 里时不抢：编辑器有自己的查找浮层。
+    if (isPanelFindKey(e.nativeEvent)) {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.monaco-editor')) return
+      if (!canSearch) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (searchOpen) focusSearchInput()
+      else if (canSearchContent) openSearch(undefined, 'content')
+      else openSearch(undefined, 'filename')
       return
     }
     // Alt+Z：切自动换行（与单个文件标签的快捷键一致）
@@ -3014,12 +3008,12 @@ export function FilesPanel({
           </span>
           <div className="flex min-w-0 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
             {canSearch && (
-              <IconTip label={searchOpen ? t('关闭搜索') : t('搜索文件（Ctrl / ⌘ + Shift + F 搜内容）')}>
+              <IconTip label={searchButtonLabel}>
                 <Button
                   variant="ghost"
                   size="icon-sm"
                   className={cn('size-7!', searchOpen ? 'text-primary' : 'text-muted-foreground')}
-                  aria-label={searchOpen ? t('关闭搜索') : t('搜索文件（Ctrl / ⌘ + Shift + F 搜内容）')}
+                  aria-label={searchButtonLabel}
                   aria-pressed={searchOpen}
                   onClick={() =>
                     searchOpen

@@ -9,6 +9,7 @@
  */
 import type { DiffRow, DiffRowLine } from '@fizz/agent-kit/shared/lib/diff'
 import type { DiffSplitEntry, DiffSplitRow } from '@fizz/agent-kit/shared/lib/diff-split'
+import { isPanelFindKey } from '@fizz/agent-kit/shared/lib/panel-find-shortcut'
 
 /** 一行参与搜索的文本；`gapKey` 表示它当前折叠在哪个 gap 里 */
 export interface DiffFindLine {
@@ -46,7 +47,7 @@ export interface DiffFindHighlight {
 
 export const EMPTY_DIFF_FIND_RESULT: DiffFindResult = { matches: [], ranges: new Map() }
 
-/** diff 面板快捷键判定（Alt+Z 切折行 / Ctrl/Cmd+F 查找）；消息流工具卡不挂这套监听 */
+/** diff 面板快捷键判定（Alt+Z 切折行 / Ctrl/Cmd+Shift+F 查找）；消息流工具卡不挂这套监听 */
 export type DiffPanelShortcut = 'find' | 'toggle-wrap'
 
 export function diffPanelShortcutOf(event: {
@@ -57,9 +58,7 @@ export function diffPanelShortcutOf(event: {
   altKey: boolean
   shiftKey: boolean
 }): DiffPanelShortcut | null {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.code === 'KeyF') {
-    return 'find'
-  }
+  if (isPanelFindKey(event)) return 'find'
   if (
     event.altKey &&
     !event.ctrlKey &&

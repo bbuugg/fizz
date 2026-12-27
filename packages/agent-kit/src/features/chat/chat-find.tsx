@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 会话内查找（Ctrl/Cmd+F）：在当前会话面板的**消息区**里找文本，Enter / Shift+Enter 上下跳，
+ * 会话内查找（Ctrl/Cmd+Shift+F）：在当前会话面板的**消息区**里找文本，Enter / Shift+Enter 上下跳，
  * Esc 关闭。命中项用 CSS Custom Highlight API 上色（见 `chat-find.css`），不动 DOM。
  *
  * ## 为什么自己不挂进全局快捷键表（`shared/lib/shortcuts.ts`）
@@ -32,6 +32,7 @@ import { Button } from '@fizz/ui/button'
 import type { AgentChatMessage } from '@fizz/contracts/agent-api'
 import '@fizz/agent-kit/features/chat/chat-find.css'
 import { matchTextChunks, searchMessages, type MessageSearchHit } from '@fizz/agent-kit/shared/lib/message-search'
+import { isPanelFindKey } from '@fizz/agent-kit/shared/lib/panel-find-shortcut'
 import { revealSearchRange, trackSearchMatch } from './chat-find-dom'
 
 /** 重算匹配的最小间隔（ms）：流式期间靠它把「每帧重扫」压成「每 250ms 扫一次」 */
@@ -239,7 +240,7 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: 
     [setActive]
   )
 
-  // Ctrl/Cmd+F 开查找、Esc 关查找（捕获阶段：优先于输入框 / 终端自己的按键处理）
+  // Ctrl/Cmd+Shift+F 开查找、Esc 关查找（捕获阶段：优先于输入框 / 终端自己的按键处理）
   useEffect(() => {
     /** 焦点落在本面板里？（编辑器 / 终端除外：它们自己的按键有语义） */
     const focusInside = (): boolean => {
@@ -260,9 +261,7 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: 
     const isPanelTarget = (): boolean =>
       focusInside() || (focusIsLoose() && (hoverRef.current || lastTouched === idRef.current))
     const onKey = (event: KeyboardEvent): void => {
-      if (event.isComposing) return
-      const mod = event.ctrlKey || event.metaKey
-      if (mod && !event.altKey && !event.shiftKey && event.code === 'KeyF') {
+      if (isPanelFindKey(event)) {
         if (!isPanelTarget()) return
         event.preventDefault()
         event.stopPropagation()

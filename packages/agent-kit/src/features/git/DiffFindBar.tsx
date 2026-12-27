@@ -1,5 +1,5 @@
 /**
- * diff 面板右上角的查找条（Ctrl/Cmd + F 打开）。
+ * diff 面板右上角的查找条（Ctrl/Cmd + Shift + F 打开）。
  *
  * 只吃受控状态；匹配 / 高亮 / 自动展开折叠块在 `FileDiffView` + `diff-find.ts` 里。
  * 观感与会话内查找条（`chat-find.tsx`）保持一致，方便在两个面板之间切换时不用重新认。

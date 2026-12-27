@@ -57,7 +57,15 @@ function setup({ selection = '' }: { selection?: string } = {}) {
 }
 
 describe('终端搜索快捷键', () => {
-  it.each([{ ctrlKey: true }, { metaKey: true }])('Ctrl/Cmd+F 打开终端搜索，阻止页面查找且不写 shell', (modifiers) => {
+  it.each([{ ctrlKey: true }, { metaKey: true }])('Ctrl/Cmd+F 不拦截，交还给 PTY（less/vim 的下一页）', (modifiers) => {
+    const { press, openSearch } = setup()
+    const { handled, event } = press(modifiers)
+    expect(handled).toBe(true)
+    expect(openSearch).not.toHaveBeenCalled()
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    expect(event.stopPropagation).not.toHaveBeenCalled()
+  })
+  it.each([{ ctrlKey: true, shiftKey: true }, { metaKey: true, shiftKey: true }])('Ctrl/Cmd+Shift+F 打开终端搜索，阻止页面查找且不写 shell', (modifiers) => {
     const { press, openSearch, proc } = setup()
     const { handled, event } = press(modifiers)
     expect(handled).toBe(false)
@@ -67,9 +75,9 @@ describe('终端搜索快捷键', () => {
     expect(proc.write).not.toHaveBeenCalled()
   })
   it.each([
-    { ctrlKey: true, shiftKey: true }, { ctrlKey: true, altKey: true },
-    { ctrlKey: true, metaKey: true }, { ctrlKey: true, isComposing: true },
-    { ctrlKey: true, keyCode: 229 }, { ctrlKey: true, type: 'keyup' }, {}
+    { ctrlKey: true, shiftKey: true, key: 'a' }, { ctrlKey: true, shiftKey: true, altKey: true },
+    { ctrlKey: true, shiftKey: true, metaKey: true }, { ctrlKey: true, shiftKey: true, isComposing: true },
+    { ctrlKey: true, shiftKey: true, keyCode: 229 }, { ctrlKey: true, shiftKey: true, type: 'keyup' }, {}
   ])('不接管其他修饰键、输入法和普通输入 %j', (event) => {
     const { press, openSearch } = setup()
     expect(press(event).handled).toBe(true)
