@@ -22,7 +22,7 @@
  * 只读类工具（read / glob / grep / skill）在任何模式下都不拦。
  */
 import { spawn } from 'node:child_process'
-import { tool, type ToolSet } from 'ai'
+import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import { gitBashPath } from '@fizz/shells'
 import { buildReadSkillTool, type AgentSkill } from '@fizz/skills'
@@ -651,7 +651,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
     read: tool({
       description:
         'Read a UTF-8 text file and return line-numbered content.',
-      inputSchema: z.object({
+      parameters: z.object({
         file_path: z.string().describe('Path to read.'),
         offset: z.number().optional().describe('1-based first line to return. Defaults to 1.'),
         limit: z
@@ -711,7 +711,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
     write: tool({
       description:
         'Create or fully replace a UTF-8 text file.',
-      inputSchema: z.object({
+      parameters: z.object({
         file_path: z
           .string()
           .describe(
@@ -745,7 +745,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
     edit: tool({
       description:
         'Edit an existing UTF-8 text file by replacing a single literal text occurrence (or all occurrences with replace_all).',
-      inputSchema: z.object({
+      parameters: z.object({
         file_path: z
           .string()
           .describe(
@@ -798,7 +798,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
     glob: tool({
       description:
         `Find files, not directories, whose paths match a glob pattern, including hidden and ignored files. Returns up to ${GLOB_MAX_RESULTS} paths.`,
-      inputSchema: z.object({
+      parameters: z.object({
         pattern: z
           .string()
           .describe(
@@ -848,7 +848,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
     grep: tool({
       description:
         `Search file contents with a regular expression. Returns matching lines with line numbers, grouped by file. Returns up to ${GREP_MAX_MATCHES} matches.`,
-      inputSchema: z.object({
+      parameters: z.object({
         pattern: z.string().describe('Regular expression to search for.'),
         path: z
           .string()
@@ -922,7 +922,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
         'it is not affected by this turn\'s timeout or stop, and its output shows in the task panel above the input box; do NOT set it when the current turn needs the output.' +
         shellNote +
         sandboxNote,
-      inputSchema: z.object({
+      parameters: z.object({
         // 不设 description：「这一步做什么」统一由引擎注入的 `intent` 表达，
         // 两个字段并存时模型只会填一个，另一个必填就会把整次调用卡在校验阶段。
         command: z.string().describe('The command to execute.'),

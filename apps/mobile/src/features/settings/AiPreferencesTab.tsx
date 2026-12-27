@@ -28,7 +28,6 @@ import {
   Layers,
   MessageSquareText,
   RotateCcw,
-  Shield,
   Shrink,
   Timer,
   Wrench
@@ -40,16 +39,13 @@ import type { CommandSandboxMode } from '@fizz/contracts/types'
 import {
   DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
-  DEFAULT_COMPACTION_SAFETY_MARGIN,
   DEFAULT_MAX_STEPS,
   DEFAULT_TOOL_CALL_CONCURRENCY,
   MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
-  MAX_COMPACTION_SAFETY_MARGIN,
   MAX_MAX_STEPS,
   MIN_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_COMPACTION_MAX_OUTPUT_TOKENS,
-  MIN_COMPACTION_SAFETY_MARGIN,
   MIN_MAX_STEPS
 } from '@fizz/contracts'
 import {
@@ -181,7 +177,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           <SettingsRow
             icon={<Shrink className="size-3.5" />}
             title={tr('上下文压缩')}
-            description={tr('摘要长度上限与附件兼容预算')}
+            description={tr('Pi 摘要与输出长度上限')}
             onClick={() => nav.openSubpage('compaction', { title: tr('上下文压缩') })}
           />
           <SettingsRow
@@ -281,7 +277,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
             <SettingsRow
               icon={<Shrink className="size-3.5" />}
               title={tr('上下文压缩')}
-              description={tr('摘要长度上限与附件兼容预算')}
+              description={tr('Pi 摘要与输出长度上限')}
               onClick={() => nav.openSubpage('compaction', { title: tr('上下文压缩') })}
             />
           </SettingsGroup>
@@ -342,7 +338,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
         <SettingsGroup
           title={tr('上下文压缩')}
           description={tr('上下文接近模型预留阈值时自动压缩较早历史；摘要由 Pi 生成，完整请求超出预算时保留原上下文并报告原因。')}
-          footer={tr('摘要最大输出限制摘要长度；估算安全余量仅用于附件兼容压缩路径的尾部预算。')}
+          footer={tr('摘要最大输出限制摘要长度；上下文预留与最近消息保留预算由 Pi 管理。')}
         >
           <SettingsRow
             icon={<MessageSquareText className="size-3.5" />}
@@ -363,31 +359,6 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
                     max: MAX_COMPACTION_MAX_OUTPUT_TOKENS
                   })}
                   aria-label={tr('摘要最大输出 token')}
-                  className="w-24 font-mono"
-                />
-                <span className="text-xs text-muted-foreground">token</span>
-              </span>
-            )}
-          />
-          <SettingsRow
-            icon={<Shield className="size-3.5" />}
-            title={tr('估算安全余量')}
-            description={tr('仅用于附件兼容压缩路径的尾部预算')}
-            trailing={(
-              <span className="flex shrink-0 items-center gap-1.5">
-                <NumberField
-                  variant="muted"
-                  value={app.compactionSafetyMargin}
-                  min={MIN_COMPACTION_SAFETY_MARGIN}
-                  max={MAX_COMPACTION_SAFETY_MARGIN}
-                  onValueChange={(next) =>
-                    app.setCompactionSafetyMargin(next ?? DEFAULT_COMPACTION_SAFETY_MARGIN)
-                  }
-                  invalidHint={tr('需为 {min}–{max} 的整数，离开输入框会夹到最近的边界', {
-                    min: MIN_COMPACTION_SAFETY_MARGIN,
-                    max: MAX_COMPACTION_SAFETY_MARGIN
-                  })}
-                  aria-label={tr('估算安全余量')}
                   className="w-24 font-mono"
                 />
                 <span className="text-xs text-muted-foreground">token</span>

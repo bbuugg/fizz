@@ -1,5 +1,6 @@
 /** Git 面板的单次文本生成。无工具、无会话历史，仓库内容只作为待总结的数据。 */
-import { generateText, type LanguageModel } from 'ai'
+import type { AiModelConfig } from '@fizz/contracts/types'
+import { completePiText } from './pi-completion'
 import type { AppLanguage } from '@fizz/contracts'
 
 /** 单次补全与 ACP 一次性会话共用的约束提示词。 */
@@ -34,15 +35,14 @@ export function cleanCommitSubject(raw: string): string {
 }
 
 export async function generateGitCommitMessage(input: {
-  model: LanguageModel
+  model: AiModelConfig
   language: AppLanguage
   context: string
   abortSignal: AbortSignal
 }): Promise<string> {
-  const result = await generateText({
+  const result = await completePiText({
     model: input.model,
     abortSignal: input.abortSignal,
-    maxRetries: 1,
     maxOutputTokens: 2048,
     system: commitSubjectInstructions(input.language),
     prompt: input.context

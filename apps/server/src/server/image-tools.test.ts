@@ -1,6 +1,6 @@
 // 防回归：图片经工作区真路径校验后独立落盘；只发 Markdown，不请求共享用户屏幕。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ToolExecuteFunction } from 'ai'
+import type { WorkspaceTool } from '@fizz/plugin'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 import { UPLOAD_MAX_BYTES } from '@fizz/contracts/agent-api'
 import { imageExtension, imageTools, readWorkspaceImage } from './image-tools'
@@ -14,7 +14,7 @@ const deliver = vi.fn()
 const options = { conversationId: 'chat', deliver, browser: true }
 const context = { toolCallId: 'call', messages: [], context: undefined }
 function execute(tools: ReturnType<typeof imageTools>, name: string, input: Record<string, string>) {
-  const run: ToolExecuteFunction<typeof input, string, unknown> = tools[name].execute!
+  const run: NonNullable<WorkspaceTool['execute']> = tools[name].execute!
   return run(input, context)
 }
 
@@ -53,7 +53,7 @@ describe('image delivery', () => {
     const screenshot = vi.fn(async () => png)
     mocks.session.mockReturnValue({ getPage: () => ({ screenshot }), agent: (_name: string, _signal: unknown, fn: () => Promise<Buffer>) => fn() })
     const tools = imageTools(options)
-    const run: ToolExecuteFunction<{ fullPage: boolean; selector?: string }, string, unknown> = tools.send_browser_screenshot.execute!
+    const run: NonNullable<WorkspaceTool['execute']> = tools.send_browser_screenshot.execute!
     await run({ fullPage: true }, context)
     expect(screenshot).toHaveBeenCalledWith(expect.objectContaining({ fullPage: true }))
     await expect(run({ fullPage: true, selector: '#card' }, context)).rejects.toThrow(/not both/)

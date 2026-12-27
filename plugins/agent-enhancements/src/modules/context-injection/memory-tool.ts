@@ -1,4 +1,4 @@
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 import { z } from 'zod'
 import { changeMemory, listMemory, readMemory, searchMemory } from './memory-store'
 
@@ -45,7 +45,7 @@ export function memoryTool(
         ].filter(Boolean).join(' ')
   return tool({
     description,
-    inputSchema: schema,
+    parameters: schema,
     execute: async (input: z.infer<typeof schema>) => {
       const { scope, action, file, query, limit, content, oldText, newText } = schema.parse(input)
       const root = scope === 'global' ? home : projectRoot()

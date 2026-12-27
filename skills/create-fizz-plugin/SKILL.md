@@ -88,18 +88,18 @@ export default function myPlugin(ctx) {
 
 ### 3.1 注册工具（`ctx.tools`）
 
-工具对象按 AI SDK 的形状写：`{ description, inputSchema, execute }`。
+工具参数直接使用 Pi 的 JSON Schema：`{ description, parameters, execute }`。作者侧可以用 `defineTool()` 把 Zod 转为 JSON Schema 并保留 refinements / transforms 的执行校验。
 
 ```ts
 import { z } from 'zod'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 
 export default function (ctx) {
   ctx.tools.register(
     'word_count',
     tool({
       description: '数一段文本的字符数',
-      inputSchema: z.object({ text: z.string().describe('要数的文本') }),
+      parameters: z.object({ text: z.string().describe('要数的文本') }),
       execute: async ({ text }) => `${text.length} 字`
     }),
     { source: 'word-count', mutating: false, label: '统计字数', icon: 'file-text' }
@@ -119,17 +119,7 @@ export default function (ctx) {
 
 **要给所有工具统一加字段 / 改 schema**，用 `ctx.tools.decorate(fn)`（整表进、整表出，允许异步；装配期在套审批 / 钩子壳之前跑完，所以注入的字段会进模型请求与上下文估算）。范例见插件 `plugins/agent-enhancements/src/modules/tool-intent`。
 
-**工具对象必须是 AI SDK 的形状 —— 少了 `execute` 会被当场拒绝**（真实踩过的坑）：
-
-| 你写的 | 结果 |
-| --- | --- |
-| `{ description, execute }` | ✅ **无参工具就这样写**（省略 `inputSchema`，SDK 会补一个空对象 schema） |
-| `{ description, inputSchema: z.object({...}), execute }` | ✅ 需要能 `import { z } from 'zod'`（见第 4 节） |
-| `{ description, inputSchema: jsonSchema({...}), execute }` | ✅ 需要能 `import { jsonSchema } from 'ai'` |
-| `{ description, inputSchema: { type: 'object', ... }, execute }` | ❌ 裸 JSON Schema 会被 SDK 当函数调用 → 发请求时 `TypeError: schema is not a function` |
-| `{ description, handler }` / 任何**没有 `execute`** 的对象 | ❌❌ **最坑**：`ctx.tools.register()` **装配期直接抛错**（报错点明工具名与 `execute`），错误显示在「项目插件」弹窗顶部 —— 这个插件本轮不生效，但**不会拖垮会话**。为什么非得是 `execute`：以前这种形状能混进工具表，AI SDK 把它当「客户端工具」——不执行、不产出 tool-result，那一轮在 tool-call 之后就结束，前端**永远显示「执行中」**。`handler` 是别家的叫法，这里必须叫 `execute` |
-
-`inputSchema` 的这几种边界都不是猜的：`scripts/verify-plugin-tool-shape.mjs` 直接问 AI SDK 的 `asSchema` 钉死了它们。
+**原生工具声明**：`parameters` 是普通 JSON Schema（无参也写 `{ type: 'object', properties: {} }`），不再使用 AI SDK 的 `inputSchema` / `jsonSchema` / `asSchema`。需要 Zod 时使用 `defineTool({ parameters: z.object(...), execute })`。工具必须有 `execute`，不能写成 `handler`；宿主负责权限与工作区，Pi 负责调度。
 
 **工具会不会改动东西，要如实申报**：`ctx.tools.register(name, tool, { source, mutating })` 里的 `mutating: true` 表示「它会写盘 / 执行命令 / 改远端 / 把数据发出去」。宿主据此在装配期套审批闸门（`packages/agent/src/plugins.ts` 的 `wrapToolsWithApproval`）：
 
@@ -501,19 +491,19 @@ export function dispose() {}
 4. **弹窗**用 `import { Dialog, ... } from '@fizz/ui/dialog'`（或 `host.ui` 的 `Dialog*`）那一套：`Dialog` / `DialogContent` / `DialogHeader` / `DialogTitle` / `DialogDescription` / `DialogFooter` / `DialogClose`，别自绘遮罩（focus trap、Esc、滚动锁都在原语里）。
 5. **头部（含顶栏按钮）由插件自己画**：宿主不替它渲染顶栏，`PluginTabContent` 往下整块都是插件的，宿主只画标签条。
 6. **样式**：`injectStyle(css)`（项目模式由构建脚本自动调用；原始契约里手动调）按插件打 `data-fizz-plugin` 标记，停用 / 热更新时整段摘掉；别往 `document.head` 裸插 `<style>`。不认识的组件自己写原生元素 + 类名即可。
-7. **npm 依赖按标准语义写插件根 `package.json`（`plugin.json` 不再有 `dependencies` 字段）**：`dependencies` 是服务端 `index.ts` 的运行期 npm 包，装进**本插件目录**自己的 `node_modules`（非扁平，每个插件独立一份；禁止写 `@fizz/*`、`zod`/`ai`/`ws`），走「安装插件」时服务端执行 `npm install --omit=dev` 自动装，失败会**撤回插件**；手工拷进目录的插件点设置页的「安装依赖」。`devDependencies` 是前端构建期依赖与工具，只用于本地构建并打进 `client.js`，运行期安装（`--omit=dev`）不会装它们。
+7. **npm 依赖按标准语义写插件根 `package.json`（`plugin.json` 不再有 `dependencies` 字段）**：`dependencies` 是服务端 `index.ts` 的运行期 npm 包，装进**本插件目录**自己的 `node_modules`（非扁平，每个插件独立一份；禁止写 `@fizz/*`、`zod`/`@earendil-works/pi-ai`/`ws`），走「安装插件」时服务端执行 `npm install --omit=dev` 自动装，失败会**撤回插件**；手工拷进目录的插件点设置页的「安装依赖」。`devDependencies` 是前端构建期依赖与工具，只用于本地构建并打进 `client.js`，运行期安装（`--omit=dev`）不会装它们。
 
 ## 4. import 解析
 
-插件由 jiti 直接跑 TS 源码。裸包名能不能解析，**取决于从插件文件往上找不找得到 `node_modules`** —— 但 `zod`、`ai`、`ws` 是例外：**宿主给它们配了别名**（`packages/plugin/src/loader.ts` 的 `hostSharedAliases`），所以这几个不管插件放在哪都能 import：
+插件由 jiti 直接跑 TS 源码。裸包名能不能解析，**取决于从插件文件往上找不找得到 `node_modules`** —— 但 `zod`、`@fizz/plugin/tool-definition`、`@earendil-works/pi-ai`、`ws` 是例外：**宿主给它们配了别名**（`packages/plugin/src/loader.ts` 的 `hostSharedAliases`），所以这几个不管插件放在哪都能 import：
 
 | 导入的包 | 仓库内 / 项目级 / `~/.fizz/plugins` |
 | --- | --- |
-| `zod`、`ai`、`ws` | ✅ 都行（宿主别名，版本与宿主一致）—— 带参数的工具 / 插件自建 WebSocket 服务因此可以放在**任意位置** |
-| `@fizz/*`（仓库内部包） | 只在「沿目录树能命中仓库」时可用（`<仓库>/.fizz/plugins`），别指望 |
+| `zod`、`@fizz/plugin/tool-definition`、`@earendil-works/pi-ai`、`ws` | ✅ 都行（宿主别名，版本与宿主一致）—— 带参数的工具 / 插件自建 WebSocket 服务因此可以放在**任意位置** |
+| 其它 `@fizz/*`（仓库内部包） | 只在「沿目录树能命中仓库」时可用（`<仓库>/.fizz/plugins`），别指望 |
 | 其它第三方包 | 先写进插件根 `package.json` 的 `dependencies`（见 3.7），装好后由插件目录的 `node_modules` 解析；没声明就是 `Cannot find module 'x'` |
 
-所以：**带参数的工具就用 `zod`**（`inputSchema: z.object({...})`），它现在不挑插件位置。写 `import { z } from 'zod'` / `import { tool } from 'ai'` 都行；只想要最少的依赖面，就别用 `tool()` 包装，直接给 `{ description, inputSchema, execute }`（两者都对，见 3.1 的形态表）。
+所以：带 Zod 的工具用 `defineTool({ parameters: z.object({...}), execute })`；裸 JSON Schema 可直接作为 `parameters`。这些公共包不挑插件目录。
 
 同理，用字符串字面量（`'tool:call'`）代替从 `@fizz/plugin` 导入 `HOOKS` 常量、用 `ctx.get('x')` 代替 import 类型，能让插件少一层对仓库的依赖。
 
@@ -544,7 +534,7 @@ plugins:
    - `node scripts/verify-plugins-discovery.mjs` —— 发现与 `enabled` 合并
    - `node scripts/verify-plugin-ui.mjs` —— UI 声明收集
    - `node scripts/verify-plugin-hot-reload.mjs` —— 热重载（改文件 / 改依赖 / 坏插件自愈）
-   - `node scripts/verify-plugin-tool-shape.mjs` —— 工具形态（缺 `execute` 装配期报错并进 `errors`）+ `inputSchema` 边界
+   - 工具声明与执行使用相邻 Vitest 单元测试验证，不启动应用。
    - `node scripts/verify-agent-plugins.mjs` —— 装配结果等价 + **插件逐个隔离**（坏插件不影响同轮其它插件）
    - `node scripts/verify-oss-signature.mjs` —— 手写 AWS SigV4 的签名验证（AWS 官方示例向量，不联网、不需要凭据）
 4. 改完存盘即可，无需重启服务端 —— 新代码在**下一轮对话**生效（正在跑的那一轮不算）。设置页的插件声明同理，点「刷新」就会重跑一遍。

@@ -14,7 +14,7 @@
  */
 import { promises as fs } from 'node:fs'
 import { basename } from 'node:path'
-import { tool, type ToolSet } from 'ai'
+import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import { resolveInside } from '@fizz/contracts/workspace'
 
@@ -87,7 +87,7 @@ export function buildReadSkillTool(skills: AgentSkill[]): ToolSet {
     skill: tool({
       description:
         'Read a skill’s full instructions (the SKILL.md body). The system prompt lists available skills and their purposes. When a task relates to a skill, read its instructions before acting and follow them. Use the optional file parameter to read other files inside the skill directory (for example references/xxx.md or scripts/xxx.mjs).',
-      inputSchema: z.object({
+      parameters: z.object({
         name: z.string().describe('Skill name (as listed in the system prompt)'),
         file: z
           .string()

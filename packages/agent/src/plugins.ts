@@ -106,7 +106,7 @@ export function rawToolsPlugin(
  * 给工具集套上钩子：`tool:call` 可改写入参、`tool:result` 可改写返回
  * （钩子名与范式见 `@fizz/plugin` 的 hooks.ts）。
  *
- * 只包「有 `execute` 的工具」——AI SDK 的工具约定；没有 `execute` 的对象
+ * 只包「有 `execute` 的工具」——宿主的工具约定；没有 `execute` 的对象
  * **原样返回**，保持引用不变（测试里的假工具就是这种）。
  *
  * 钩子里抛的错**不吞**：照常冒出去变成一次 tool-error（仓库「不许静默失败」的价值观）。
@@ -227,7 +227,7 @@ async function guardToolCall(
  * `tool:result` 走**异步** waterfall 并带上本次入参：插件要按路径追加内容（子目录规则）
  * 必须现读文件，同步钩子做不到；不带 `input` 也认不出「刚读的是哪个文件」。
  *
- * 只包「有 `execute` 的工具」——AI SDK 的工具约定；没有 `execute` 的对象
+ * 只包「有 `execute` 的工具」——宿主的工具约定；没有 `execute` 的对象
  * **原样返回**，保持引用不变（测试里的假工具就是这种）。
  *
  * 钩子里抛的错**不吞**：照常冒出去变成一次 tool-error（仓库「不许静默失败」的价值观）。

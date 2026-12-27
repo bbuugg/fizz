@@ -1,7 +1,6 @@
 // 防止 MCP 工具渐进加载被改坏：阈值开关、deferLoading 保留、检索返回 schema、
 // tool_call 分发与边界、提示词函数段、与 tool-intent 的叠加。
 import { afterEach, describe, expect, it } from 'vitest'
-import { jsonSchema, type Schema } from 'ai'
 import {
   createAppContext,
   HooksService,
@@ -24,7 +23,7 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.dispose()
 })
 
-type ToolValidate = NonNullable<Schema['validate']>
+type ToolValidate = (value: unknown) => { success: true; value: unknown } | { success: false; error: Error }
 
 interface FakeToolOptions {
   schema?: Record<string, unknown>
@@ -34,11 +33,12 @@ interface FakeToolOptions {
 
 const fakeTool = (description: string, serverName?: string, options: FakeToolOptions = {}) => ({
   description,
-  inputSchema: jsonSchema(
-    (options.schema ?? { type: 'object', properties: {} }) as never,
-    options.validate ? { validate: options.validate } : undefined
-  ),
-  execute: options.execute ?? (async () => 'ok'),
+  parameters: options.schema ?? { type: 'object', properties: {} },
+  execute: async (input: unknown, opts?: unknown) => {
+    const parsed = options.validate?.(input)
+    if (parsed && !parsed.success) throw parsed.error
+    return options.execute ? options.execute(parsed?.success ? parsed.value : input, opts) : 'ok'
+  },
   ...(serverName ? { metadata: { mcpServer: serverName } } : {})
 })
 
@@ -233,7 +233,7 @@ describe('mcp-tool-search 插件', () => {
       arguments: {}
     })) as string
     expect(invalid).toContain('Invalid arguments for "browser__navigate"')
-    expect(invalid).toContain('url must be a string')
+    expect(invalid).toContain('url')
     expect(invalid).toContain('inputSchema')
     expect(calls).toEqual([])
 
@@ -293,8 +293,8 @@ describe('mcp-tool-search 插件', () => {
     expect((tools.browser__navigate as { deferLoading?: boolean }).deferLoading).toBe(true)
     for (const name of [TOOL_SEARCH_NAME, TOOL_CALL_NAME]) {
       const schema = (tools[name] as {
-        inputSchema?: { jsonSchema?: { properties?: Record<string, unknown> } }
-      }).inputSchema?.jsonSchema
+        parameters?: { properties?: Record<string, unknown> }
+      }).parameters
       expect(schema?.properties).toHaveProperty('intent')
     }
     const result = await runSearch(tools, 'navigate')

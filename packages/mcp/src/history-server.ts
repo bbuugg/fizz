@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { HISTORY_CHARACTER_LIMIT, HISTORY_QUERY_LIMIT, type HistoryLookupUsage } from '@fizz/contracts/types'
-import { historyTools, recordLookup, type HistoryEntry } from './history'
+import { historyInputSchema, historyTools, recordLookup, type HistoryEntry } from './history'
 
 export interface HistoryTurn extends HistoryLookupUsage {
   evidence(): readonly HistoryEntry[] | undefined
@@ -17,7 +17,7 @@ export async function historyMcpResponse(request: Request, current: () => Histor
     return entries
   })
   server.registerTool('read_handoff_history', {
-    description: tool.description, inputSchema: tool.inputSchema, annotations: { readOnlyHint: true, openWorldHint: false }
+    description: tool.description, inputSchema: historyInputSchema, annotations: { readOnlyHint: true, openWorldHint: false }
   }, args => {
     const turn = current()
     const failure = (text: string) => ({ isError: true, content: [{ type: 'text' as const, text }] })

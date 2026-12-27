@@ -1,7 +1,7 @@
 {
   "name": "@fizz/agent",
   "version": "0.1.0",
-  "description": "Fizz 的对话编排：基于 AI SDK 的单轮 agent 循环、系统提示词 / 历史消息转换 / 流事件适配、项目约束文档、上游模型探测，源码直接被打包",
+  "description": "Fizz 的 Pi Agent 编排：工作区权限、插件 hooks、会话持久化与上下文压缩",
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
@@ -18,11 +18,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.53",
-    "@ai-sdk/deepseek": "^3.0.44",
-    "@ai-sdk/google": "^4.0.69",
-    "@ai-sdk/openai": "^4.0.66",
-    "@ai-sdk/openai-compatible": "3.0.80",
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",
     "@fizz/contracts": "*",
@@ -31,7 +26,6 @@
     "@fizz/plugin": "*",
     "@fizz/skills": "*",
     "@fizz/tools": "*",
-    "ai": "^7.0.99",
     "zod": "^4.6.7"
   },
   "devDependencies": {

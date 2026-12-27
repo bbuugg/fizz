@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { dynamicTool, jsonSchema } from 'ai'
+import { defineTool as dynamicTool } from '@fizz/plugin'
 import type { ClientToolSpec } from '@fizz/contracts/agent-api'
 import type { AgentConfirmInput, AiPermissionMode } from '@fizz/contracts/types'
 import { emit, type ChatRun } from './chat-run'
@@ -149,7 +149,7 @@ export function buildClientToolset(
       : { type: 'object', properties: {} }
     tools[name] = dynamicTool({
       description: spec.description || name,
-      inputSchema: jsonSchema(inputSchema),
+      parameters: inputSchema,
       execute: async (args: unknown, options: { toolCallId?: string } | undefined) =>
         spec.mutating === true
           ? gate.invoke(name, args, { approval, toolCallId: options?.toolCallId ?? '' })

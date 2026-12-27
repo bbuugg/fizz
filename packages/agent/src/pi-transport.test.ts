@@ -1,6 +1,7 @@
+import { historyAssistant } from './model-messages'
 /** 防回归：Pi 原生请求必须走配置的网关、不泄露 key 到正文，不重放工具或失败请求。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
 import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
 import { runPiEngine } from './pi-engine'
@@ -9,8 +10,7 @@ import { compactionSummaryMessage, toModelMessageGroups } from './model-messages
 import { compactContext } from './compaction'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
-vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock, resolveModel: () => ({ modelId: 'custom-model' }) }))
-vi.mock('./retry', async original => ({ ...await original<typeof import('./retry')>(), sleepWithSignal: async () => true }))
+vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock }))
 
 function options() {
   const execute = vi.fn(async () => 'host result')
@@ -18,8 +18,8 @@ function options() {
     system: 'host instructions', maxSteps: 2,
     piModel: { kind: 'openai-compatible', baseURL: 'https://example.invalid/gateway/v1/', apiKey: 'test-only',
       model: 'custom-model', models: [] } as unknown as AiModelConfig,
-    messages: [{ role: 'user', content: 'hello' }],
-    tools: { inspect: tool({ description: 'test', inputSchema: z.object({}), execute }) },
+    messages: [{ timestamp: 0, role: 'user', content: 'hello' }],
+    tools: { inspect: tool({ description: 'test', parameters: z.object({}), execute }) },
     onStepBoundary: ({ stepNumber }) => stepNumber ? { toolChoice: 'none' } : undefined
   }
   return { opts, execute }
@@ -112,7 +112,7 @@ describe('Pi native transport', () => {
     let checkpoint = opts.messages
     opts.onStepBoundary = ({ messages, stepNumber }) => {
       if (!stepNumber) return
-      checkpoint = [...messages, { role: 'user', content: 'step reminder' }]
+      checkpoint = [...messages, { timestamp: 0, role: 'user', content: 'step reminder' }]
       return { messages: checkpoint, toolChoice: 'none' }
     }
     fetchMock.mockResolvedValueOnce(completion(true))
@@ -265,7 +265,7 @@ describe('Pi native transport', () => {
   it('preserves Fizz schema refinements that cannot be expressed in Pi JSON Schema', async () => {
     fetchMock.mockResolvedValueOnce(completion(true)).mockResolvedValueOnce(completion(false))
     const { opts, execute } = options()
-    opts.tools.inspect = tool({ inputSchema: z.object({}).refine(() => false, 'forbidden'), execute })
+    opts.tools.inspect = tool({ parameters: z.object({}).refine(() => false, 'forbidden'), execute })
     const result = await runPiEngine(opts).done
     expect(result.finishReason).toBe('stop')
     expect(execute).not.toHaveBeenCalled()
@@ -302,7 +302,7 @@ describe('Pi native transport', () => {
     data.steps[0].content.unshift({ type: 'thinking', thinking: 'thought', thinkingSignature: 'native-signature' })
     opts.piSession = { id: 'conversation', history: [{ role: 'assistant', id: 'a', createdAt: 1,
       parts: [{ type: 'text', text: 'answer' }], [PI_TURN_STATE]: JSON.stringify(data) }] }
-    opts.messages.push(...(await toModelMessageGroups(opts.piSession.history)).flat(), { role: 'user', content: 'next' })
+    opts.messages.push(...(await toModelMessageGroups(opts.piSession.history)).flat(), { timestamp: 0, role: 'user', content: 'next' })
     expect((await runPiEngine(opts).done).finishReason).toBe('stop')
     expect(starts[1]).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'custom', customType: 'progress', data: { step: 1 } }),
@@ -325,7 +325,7 @@ describe('Pi native transport', () => {
     }] }
     if (change === 'endpoint') opts.piModel = { ...opts.piModel!, baseURL: 'https://different.invalid/v1' }
     const [previous] = (await toModelMessageGroups(opts.piSession.history)).flat()
-    opts.messages.push(change === 'unbound' ? structuredClone(previous!) : previous!, { role: 'user', content: 'next' })
+    opts.messages.push(change === 'unbound' ? structuredClone(previous!) : previous!, { timestamp: 0, role: 'user', content: 'next' })
     let branch = ''
     opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => { branch = JSON.stringify(ctx.sessionManager.getBranch()) }) }]
     expect((await runPiEngine(opts).done).finishReason).toBe('stop')
@@ -402,7 +402,7 @@ describe('Pi native transport', () => {
     const history = await measuredHistory(85000)
     opts.piSession = { history }
     opts.messages = (await toModelMessageGroups(history)).flat()
-    if (change === 'edited') opts.messages[0] = { role: 'user', content: 'edited' }
+    if (change === 'edited') opts.messages[0] = { timestamp: 0, role: 'user', content: 'edited' }
     else opts.messages.unshift(compactionSummaryMessage('checkpoint'))
     let used: number | undefined
     opts.onStepBoundary = async boundary => { used = boundary.piTokens; return {} }
@@ -417,8 +417,8 @@ describe('Pi native transport', () => {
     const settings = vi.fn()
     fetchMock.mockResolvedValueOnce(completion(false))
     const result = await compactContext({ piModel: opts.piModel, piWindow: 100000,
-      messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'recent' }, { role: 'user', content: 'latest' }],
-      userMessageIds: ['old', 'recent', 'latest'], maxTailTokens: 0, maxContextTokens: 1, safetyMarginTokens: 99999,
+      messages: [{ timestamp: 0, role: 'user', content: 'old' }, { timestamp: 0, role: 'user', content: 'recent' }, { timestamp: 0, role: 'user', content: 'latest' }],
+      userMessageIds: ['old', 'recent', 'latest'], maxTailTokens: 0, maxContextTokens: 1,
       piExtensions: [pi => { pi.on('session_before_compact', e => { settings(e.preparation.settings) }) }], onDelta: vi.fn() })
     expect(settings).toHaveBeenCalledWith({ enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 })
     expect(result?.retainedFrom).toBe('recent')
@@ -432,7 +432,7 @@ describe('Pi native transport', () => {
       piExtensions: [pi => {
         pi.on('session_before_compact', e => { seen.push(e.preparation.previousSummary!); return { cancel: true } })
         pi.on('session_compact_failed', e => { if (e.aborted) seen.push('aborted') })
-      }], messages: [compactionSummaryMessage('previous'), { role: 'user', content: 'old' }, { role: 'user', content: 'new' }],
+      }], messages: [compactionSummaryMessage('previous'), { timestamp: 0, role: 'user', content: 'old' }, { timestamp: 0, role: 'user', content: 'new' }],
       maxTailTokens: 512, onDelta: vi.fn() })
     expect(result).toBeUndefined()
     expect(seen).toEqual(['previous', 'aborted'])
@@ -450,13 +450,13 @@ describe('Pi native transport', () => {
           return { compaction: { summary: 'updated', firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } }
         })
         pi.on('session_compact', e => { seen.push(e.compactionEntry.summary) })
-      }], messages: [{ role: 'user', content: 'discarded' }, { role: 'user', content: 'keep' }],
+      }], messages: [{ timestamp: 0, role: 'user', content: 'discarded' }, { timestamp: 0, role: 'user', content: 'keep' }],
       userMessageIds: ['a', 'b'], maxTailTokens: 512, onDelta: vi.fn() })
     expect(result?.retainedFrom).toBe('b')
     expect(seen).toEqual(['before', 'updated'])
     expect(fetchMock).not.toHaveBeenCalled()
     opts.piSession = { id: 'test', history: [{ id: 'summary', createdAt: 1, role: 'assistant', parts: [], [PI_TURN_STATE]: state.pending }] }
-    opts.messages = [compactionSummaryMessage(result!.text), ...result!.kept, { role: 'user', content: 'next' }]
+    opts.messages = [compactionSummaryMessage(result!.text), ...result!.kept, { timestamp: 0, role: 'user', content: 'next' }]
     const restored = vi.fn()
     opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => { restored(ctx.sessionManager.getBranch()) }) }]
     fetchMock.mockResolvedValueOnce(completion(false))
@@ -471,7 +471,7 @@ describe('Pi native transport', () => {
   it('shares one SDK session and provider lifecycle across automatic compaction and chat', async () => {
     const { opts } = options()
     const seen: string[] = []
-    opts.messages.unshift({ role: 'user', content: 'earlier request' })
+    opts.messages.unshift({ timestamp: 0, role: 'user', content: 'earlier request' })
     opts.piSession = { id: 'auto', history: [] }
     opts.piExtensions = [pi => {
       pi.on('session_start', () => { seen.push('start') })
@@ -500,11 +500,11 @@ describe('Pi native transport', () => {
     const { opts } = options()
     fetchMock.mockResolvedValueOnce(completion(false))
     const result = await compactContext({ piModel: opts.piModel,
-      messages: [{ role: 'user', content: 'request' },
-        { role: 'assistant', content: [{ type: 'tool-call', toolName: 'inspect', toolCallId: 't', input: {} }] },
-        { role: 'tool', content: [{ type: 'tool-result', toolName: 'inspect', toolCallId: 't', output: { type: 'text', value: 'x'.repeat(5000) } }] },
-        { role: 'assistant', content: 'kept response' }], userMessageIds: ['u'], maxTailTokens: 100, onDelta: vi.fn() })
-    expect(result).toMatchObject({ retainedFrom: 'u', compactedThrough: 't', kept: [{ content: 'request' }, { content: 'kept response' }] })
+      messages: [{ timestamp: 0, role: 'user', content: 'request' },
+        { ...historyAssistant([]), role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'inspect', arguments: {} }] },
+        {role:'toolResult',timestamp:0,toolCallId:'t',toolName:'inspect',isError:false,content:[{type:'text',text:'x'.repeat(5000)}]},
+        { ...historyAssistant([]), role: 'assistant', content: [{type:'text',text:'kept response'}] }], userMessageIds: ['u'], maxTailTokens: 100, onDelta: vi.fn() })
+    expect(result).toMatchObject({ retainedFrom: 'u', compactedThrough: 't', kept: [{ content: 'request' }, { content: [{ type: 'text', text: 'kept response' }] }] })
     expect(result?.text).toContain('Turn Context')
     expect(fetchMock).toHaveBeenCalledOnce()
   })
@@ -514,10 +514,10 @@ describe('Pi native transport', () => {
     const failed = vi.fn()
     const result = await compactContext({ piModel: opts.piModel,
       piExtensions: [pi => { pi.on('session_compact_failed', () => { failed() }) }],
-      messages: [{ role: 'user', content: 'old' },
-        { role: 'assistant', content: [{ type: 'tool-call', toolName: 'inspect', toolCallId: 't', input: {} }] },
-        { role: 'tool', content: [{ type: 'tool-result', toolName: 'unexpected', toolCallId: 't', output: { type: 'text', value: 'ok' } }] },
-        { role: 'user', content: 'keep' }], maxTailTokens: 512, onDelta: vi.fn() })
+      messages: [{ timestamp: 0, role: 'user', content: 'old' },
+        { ...historyAssistant([]), role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'inspect', arguments: {} }] },
+        {role:'toolResult',timestamp:0,toolCallId:'t',toolName:'unexpected',isError:false,content:[{type:'text',text:'ok'}]},
+        { timestamp: 0, role: 'user', content: 'keep' }], maxTailTokens: 512, onDelta: vi.fn() })
     expect(result).toBeUndefined()
     expect(failed).toHaveBeenCalledOnce()
     expect(fetchMock).not.toHaveBeenCalled()
@@ -530,7 +530,7 @@ describe('Pi native transport', () => {
       piExtensions: [pi => {
         pi.on('session_before_compact', () => ({ compaction: { summary: 'bad', firstKeptEntryId: 'unknown', tokensBefore: 1 } }))
         pi.on('session_compact_failed', e => { failed(e.fromExtension) })
-      }], messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'keep' }],
+      }], messages: [{ timestamp: 0, role: 'user', content: 'old' }, { timestamp: 0, role: 'user', content: 'keep' }],
       maxTailTokens: 512, onDelta: vi.fn() })
     expect(result).toBeUndefined()
     expect(failed).toHaveBeenCalledExactlyOnceWith(true)
@@ -542,9 +542,9 @@ describe('Pi native transport', () => {
     const { opts } = options()
     const onDelta = vi.fn()
     const result = await compactContext({ piModel: opts.piModel,
-      messages: [{ role: 'user', content: 'old task' }, { role: 'user', content: 'new task' }],
+      messages: [{ timestamp: 0, role: 'user', content: 'old task' }, { timestamp: 0, role: 'user', content: 'new task' }],
       userMessageIds: ['a', 'b'], maxOutputTokens: 512, maxTailTokens: 1024, onDelta })
-    expect(result).toMatchObject({ text: 'answer', retainedFrom: 'b', kept: [{ role: 'user', content: 'new task' }] })
+    expect(result).toMatchObject({ text: 'answer', retainedFrom: 'b', kept: [{ timestamp: 0, role: 'user', content: 'new task' }] })
     expect(onDelta).toHaveBeenCalledWith('answer', expect.any(Number))
     expect(fetchMock).toHaveBeenCalledOnce()
     const body = String(fetchMock.mock.calls[0][1]?.body)
@@ -557,7 +557,7 @@ describe('Pi native transport', () => {
     const { opts } = options()
     fetchMock.mockResolvedValueOnce(completion(false))
     const seen = vi.fn()
-    opts.onStepBoundary = () => ({ messages: [{ role: 'user', content: 'updated history' }] })
+    opts.onStepBoundary = () => ({ messages: [{ timestamp: 0, role: 'user', content: 'updated history' }] })
     opts.piExtensions = [pi => {
       pi.on('context_with_system', ({ messages }) => {
         const first = messages[0]
@@ -597,7 +597,7 @@ describe('Pi native transport', () => {
     const { opts } = options()
     const onDelta = vi.fn()
     const result = await compactContext({ piModel: opts.piModel,
-      messages: [{ role: 'user', content: 'old' }, { role: 'user', content: 'current' }],
+      messages: [{ timestamp: 0, role: 'user', content: 'old' }, { timestamp: 0, role: 'user', content: 'current' }],
       maxTailTokens: 1024, onDelta })
     expect(onDelta).toHaveBeenCalled()
     expect(result).toBeUndefined()

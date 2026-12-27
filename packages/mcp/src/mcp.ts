@@ -1,6 +1,6 @@
 /**
  * MCP 工具集构建（无 Electron）：按配置连接 MCP server（stdio / http / sse），
- * 把工具转成 AI SDK ToolSet。
+ * 把工具转成 宿主 ToolSet。
  *
  * 设计上与桌面端 `services/ai/mcp.ts` 同构，但**不依赖 storage**——配置由调用方传入，
  * 这样 server / cli 都能用同一份逻辑，桌面端换成 server 后端后也无需再维护自己那份。
@@ -11,7 +11,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import { dynamicTool, jsonSchema, type ToolSet } from 'ai'
+import { defineTool as dynamicTool, type ToolSet } from '@fizz/plugin'
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import type { McpOAuthProvider } from './oauth'
@@ -307,7 +307,7 @@ function normalizeMcpContent(content: unknown): McpContentPart[] {
 /**
  * 连一个 MCP server 并返回**可复用**的客户端句柄（列工具 / 多次调用 / 显式关闭）。
  *
- * 与 {@link buildMcpToolset} 的区别：这里不把工具包成 AI SDK ToolSet，也不把结果压成
+ * 与 {@link buildMcpToolset} 的区别：这里不把工具包成 宿主 ToolSet，也不把结果压成
  * 纯文本 —— 给内置浏览器桥接（`@playwright/mcp`）和 hosted MCP 出口复用同一套 stdio
  * 启动排障（PATH / stderr 尾巴）与内容归一化。
  */
@@ -384,7 +384,7 @@ export async function connectMcpClient(
 }
 
 /**
- * 构建合并后的 AI SDK ToolSet（工具名冲突时以 server 名为前缀）。
+ * 构建合并后的 宿主 ToolSet（工具名冲突时以 server 名为前缀）。
  * 同时返回工具信息与连接错误，供 MCP 设置页预览。
  *
  * ⚠️ **调用方负责筛选**：这里不做任何启用 / 白名单过滤，传进来的都会去连。
@@ -432,7 +432,7 @@ export async function buildMcpToolset(
           const name = dupe ? `${config.name}__${t.name}` : t.name
           tools[name] = dynamicTool({
             description: t.description ?? `MCP tool ${t.name}`,
-            inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0]),
+            parameters: t.inputSchema as Record<string, unknown>,
             // 来源标记：只随工具对象在进程内流转，不发给模型。内置插件 mcp-tool-search
             // 靠它识别 MCP 工具并拿 server 名做检索加权（注册来源 `mcp` 是另一个信号）。
             metadata: { mcpServer: config.name },

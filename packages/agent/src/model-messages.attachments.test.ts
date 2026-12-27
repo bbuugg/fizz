@@ -4,8 +4,8 @@
  * 防四个回归：
  *
  * 1. **缺少附件读取器时回退 URL**：只接受已内联的 base64，绝不让模型抓取外部地址。
- * 2. **内联把形状写错**：图片与文档统一走 `FilePart.data`，写成别的字段名不会报错，
- *    只会被 AI SDK 静默丢掉（用户看到的是「图没发出去」）。
+ * 2. **内联把形状写错**：图片直接使用 Pi `ImageContent.data`（base64）与 `mimeType`，
+ *    不再通过文件 part 或 URL 中转；不支持的文档附明确说明。
  * 3. **预算按「先到先得」扣**：逐条消息各规划一次的话，最旧的图先吃满预算、最新的被挤掉，
  *    与用户预期正好相反。必须是整轮从新到旧。
  * 4. **同一张图跨两次组装重复扣预算**：一轮里重建一次上下文就全被降级成说明了。
@@ -43,7 +43,7 @@ describe('不传 resolveAttachment：不回退到 URL', () => {
       { ...PDF, url: 'data:application/pdf;base64,AID/' }
     ])
     expect(parts).toHaveLength(1)
-    expect(parts[0]).toMatchObject({ type: 'file', data: new Uint8Array([0, 128, 255]), mediaType: 'image/png', filename: 'a.png' })
+    expect(parts[0]).toMatchObject({ type: 'image', data: 'AID/', mimeType: 'image/png' })
     expect(notes.join(' ')).toContain('b.pdf')
   })
 
@@ -76,8 +76,8 @@ describe('按原始消息分组转换', () => {
     const groups = await toModelMessageGroups(history)
 
     expect(groups).toHaveLength(2)
-    expect(groups[0]).toEqual([{ role: 'user', content: 'hello' }])
-    expect(groups[1]?.map((message) => message.role)).toEqual(['assistant', 'tool'])
+    expect(groups[0]).toEqual([{ timestamp: 0, role: 'user', content: 'hello' }])
+    expect(groups[1]?.map((message) => message.role)).toEqual(['assistant', 'toolResult'])
     expect(groups.flat()).toEqual(await toModelMessages(history))
   })
 })
@@ -98,10 +98,10 @@ describe('内联 / 省略的形状', () => {
       [user([{ type: 'file', ...PIC }, { type: 'file', ...PDF }])],
       { resolveAttachment: async () => ({ kind: 'inline', bytes }) }
     )
-    const content = messages[0].content as Array<Record<string, unknown>>
-    expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png', filename: 'a.png' })
-    expect(content[0].data).toBe(bytes)
-    expect(content.some((p) => p.type === 'file' && p.filename === 'b.pdf')).toBe(false)
+    const content = messages[0].content as (import('@earendil-works/pi-ai').ImageContent | import('@earendil-works/pi-ai').TextContent)[]
+    expect(content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    expect(content[0].type === 'image' && content[0].data).toBe(Buffer.from(bytes).toString('base64'))
+    expect(content.some((p) => p.type === 'image' && p.mimeType === 'application/pdf')).toBe(false)
     expect(content.some((p) => p.type === 'text' && String(p.text).includes('unsupported type'))).toBe(true)
   })
 
@@ -171,8 +171,8 @@ describe('整轮内联预算', () => {
     // 旧的那条：只剩一行说明（两张 10MB 塞不进 15MB）
     expect(String(messages[0].content)).toContain('exceeds this turn\'s size limit')
     // 新的那条：仍是图片 file part
-    const content = messages[1].content as Array<Record<string, unknown>>
-    expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
+    const content = messages[1].content as (import('@earendil-works/pi-ai').ImageContent | import('@earendil-works/pi-ai').TextContent)[]
+    expect(content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
     expect(budget.remainingBytes).toBe(15 * 1024 * 1024 - BIG)
   })
 
@@ -190,8 +190,8 @@ describe('整轮内联预算', () => {
     })
     expect(budget.remainingBytes).toBe(afterFirst)
     // 第二次组装不能因为「预算已被扣过」而把这张图降级掉
-    expect((first[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
-    expect((second[0].content as Array<Record<string, unknown>>)[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
+    expect((first[0].content as (import('@earendil-works/pi-ai').ImageContent | import('@earendil-works/pi-ai').TextContent)[])[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+    expect((second[0].content as (import('@earendil-works/pi-ai').ImageContent | import('@earendil-works/pi-ai').TextContent)[])[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
   })
 
   it('同一 URL 在历史重复出现时只内联一次，避免重复字节绕过预算', async () => {
@@ -207,8 +207,8 @@ describe('整轮内联预算', () => {
 
     const inlineParts = messages.flatMap((message) =>
       Array.isArray(message.content)
-        ? (message.content as Array<Record<string, unknown>>).filter(
-            (part) => part.type === 'file' && String(part.mediaType ?? '').startsWith('image/')
+        ? (message.content as (import('@earendil-works/pi-ai').ImageContent | import('@earendil-works/pi-ai').TextContent)[]).filter(
+            (part) => part.type === 'image' && part.mimeType.startsWith('image/')
           )
         : []
     )

@@ -4,14 +4,14 @@
  * ## 干什么
  *
  * 会话选中的 MCP 工具较多时，不再把它们的完整 schema 一次性塞进请求：
- * - 给这些工具打上 AI SDK 的 `deferLoading: true`（SDK 会一直把它们挡在 provider 的
+ * - 给这些工具打上宿主的 `deferLoading: true`（Pi 工具装配会把它们挡在 provider 的
  *   工具定义之外）；
  * - 注册一个常驻的 `tool_search`：模型按关键词检索，返回命中工具的名称、说明与
  *   inputSchema（JSON Schema），作为普通 tool-result 进入对话历史；
  * - 注册一个常驻的 `tool_call`：模型按返回的 name + arguments 调用真实 MCP 工具，
  *   由插件在这里分发执行。
  *
- * 为什么不用 AI SDK 的 `toolSearch()`：SDK 的「直接调用」模式会在检索命中后把工具加入
+ * 为什么不把检索命中的工具动态加进工具表：那会把新定义加入
  * 下一步的 provider 工具定义。工具定义位于请求最前面，每搜出一个工具就改一次，prompt
  * 前缀缓存整段失效。这里让 provider 看到的工具列表在整轮 / 整个会话里保持恒定（内置工具
  * + `tool_search` + `tool_call`），检索结果只追加在消息末尾。
@@ -41,17 +41,13 @@
  *
  * 设置 →「插件」里关掉「MCP 工具渐进加载」：整颗不挂，MCP 工具回到全部直出。
  *
- * ⚠️ 插件目录不 import `@fizz/*`（目录可能不在仓库里）；`ai` 是例外（宿主别名提供）。
+ * 公共工具声明与 Pi 校验由宿主别名提供，插件无需打包另一份模型 SDK。
  */
 import type { Context as PluginCtx } from '@fizz/plugin'
 import { isRemoteWorkspace } from '../../workspace'
-import {
-  asSchema,
-  dynamicTool,
-  jsonSchema,
-  type FlexibleSchema,
-  type JSONSchema7
-} from 'ai'
+import { defineTool as dynamicTool } from '@fizz/plugin/tool-definition'
+import type { ToolParameters as JSONSchema7 } from '@fizz/plugin'
+import { validateToolArguments } from '@earendil-works/pi-ai'
 
 export const TOOL_SEARCH_NAME = 'tool_search'
 export const TOOL_CALL_NAME = 'tool_call'
@@ -184,16 +180,8 @@ function stripInjectedIntent(schema: JSONSchema7): JSONSchema7 {
 
 async function readInputSchema(tool: unknown): Promise<JSONSchema7 | undefined> {
   if (!tool || typeof tool !== 'object') return undefined
-  const raw = (tool as { inputSchema?: unknown }).inputSchema
-  if (raw == null) return undefined
-  try {
-    const schema = asSchema(raw as FlexibleSchema<unknown>)
-    const json = await schema.jsonSchema
-    return json ? stripInjectedIntent(json) : undefined
-  } catch {
-    // 认不出的 schema：检索结果里不带 schema，调用时交给工具自己处理
-    return undefined
-  }
+  const raw = (tool as { parameters?: JSONSchema7 }).parameters
+  return raw ? stripInjectedIntent(raw) : undefined
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -298,7 +286,7 @@ function collectMcpNames(ctx: PluginCtx, tools: Record<string, unknown>): Set<st
 function createSearchTool(state: ToolSearchState, maxResults: number, description: string) {
   return dynamicTool({
     description,
-    inputSchema: jsonSchema({
+    parameters: {
       type: 'object',
       properties: {
         query: {
@@ -307,7 +295,7 @@ function createSearchTool(state: ToolSearchState, maxResults: number, descriptio
         }
       },
       required: ['query']
-    }),
+    },
     execute: async (input: unknown) => {
       const query = isPlainObject(input) && typeof input.query === 'string' ? input.query : ''
       if (!state.active) return { tools: [] }
@@ -335,7 +323,7 @@ function createSearchTool(state: ToolSearchState, maxResults: number, descriptio
 function createCallTool(state: ToolSearchState, description: string) {
   return dynamicTool({
     description,
-    inputSchema: jsonSchema({
+    parameters: {
       type: 'object',
       properties: {
         name: {
@@ -350,7 +338,7 @@ function createCallTool(state: ToolSearchState, description: string) {
         }
       },
       required: ['name']
-    }),
+    },
     execute: async (input: unknown, options?: unknown) => {
       if (!isPlainObject(input) || typeof input.name !== 'string' || !input.name.trim()) {
         return 'Missing `name`: call tool_search first, then pass the exact tool name to tool_call.'
@@ -378,21 +366,14 @@ async function invokeDeferredTool(
   rawArguments: unknown,
   options: unknown
 ): Promise<unknown> {
-  const rawSchema =
-    tool && typeof tool === 'object' ? (tool as { inputSchema?: unknown }).inputSchema : undefined
-  let args: unknown = rawArguments ?? {}
-  if (rawSchema !== undefined) {
+  const rawSchema = tool && typeof tool === 'object' ? (tool as { parameters?: JSONSchema7 }).parameters : undefined
+  let args = rawArguments ?? {}
+  if (rawSchema) {
     try {
-      const schema = asSchema(rawSchema as FlexibleSchema<unknown>)
-      if (schema.validate) {
-        const result = await schema.validate(args)
-        if (!result.success) {
-          return `Invalid arguments for "${name}": ${result.error.message}. Expected inputSchema: ${JSON.stringify(entry.inputSchema)}`
-        }
-        args = result.value
-      }
-    } catch {
-      // 认不出的 schema：跳过本地校验，交给工具自己处理
+      args = validateToolArguments({ name, description: entry.description ?? '', parameters: rawSchema },
+        { type: 'toolCall', id: name, name, arguments: args as Record<string, unknown> })
+    } catch (error) {
+      return `Invalid arguments for "${name}": ${error instanceof Error ? error.message : String(error)}. Expected inputSchema: ${JSON.stringify(entry.inputSchema)}`
     }
   }
   const execute =

@@ -29,7 +29,6 @@ import {
   loadActiveWorkspaceId,
   loadBackgroundHardTimeout,
   loadCompactionMaxOutputTokens,
-  loadCompactionSafetyMargin,
   loadConfirmTimeout,
   loadMaxRetries,
   loadMaxSteps,
@@ -94,7 +93,6 @@ export const createConversationSlice: StateCreator<
     toolCallConcurrency: loadToolCallConcurrency(),
     maxSteps: loadMaxSteps(),
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
-    compactionSafetyMargin: loadCompactionSafetyMargin(),
     subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec(),
     pluginRpcTimeoutSec: loadPluginRpcTimeoutSec(),
 

@@ -16,11 +16,10 @@
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dynamicTool, jsonSchema, type ToolSet } from 'ai'
+import { defineTool as dynamicTool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import {
   agentBrowserSessionId,
-  isToolContentOutput,
   type ToolContentOutput,
   type ToolContentPart
 } from '@fizz/contracts'
@@ -303,7 +302,7 @@ function flattenText(content: McpContentPart[]): string {
 
 /**
  * 转成工具输出：纯文本仍返回字符串（保持旧面板 / 文本模型习惯）；带图片等媒体时
- * 返回 `ToolContentOutput`，由 `toModelOutput` 与 `model-messages` 还原给模型。
+ * 返回 `ToolContentOutput`，由 Pi 事件映射与 `model-messages` 还原给模型。
  */
 function toBrowserToolResult(content: McpContentPart[], imageAllowed: boolean): BrowserToolResult {
   const parts: ToolContentPart[] = []
@@ -568,41 +567,20 @@ function isZodSchema(value: unknown): value is z.ZodType {
   )
 }
 
-function toolResultToModelOutput(output: unknown) {
-  if (isToolContentOutput(output)) {
-    return {
-      type: 'content' as const,
-      value: output.content.map((part) =>
-        part.type === 'text'
-          ? { type: 'text' as const, text: part.text }
-          : {
-              type: 'file' as const,
-              data: { type: 'data' as const, data: part.data },
-              mediaType: part.mimeType
-            }
-      )
-    }
-  }
-  const text =
-    typeof output === 'string' ? output : output == null ? '' : JSON.stringify(output)
-  return { type: 'text' as const, value: text }
-}
-
-function toAiSdkTool(opts: BrowserToolOptions, def: BrowserMcpToolDefinition) {
+function toPiTool(opts: BrowserToolOptions, def: BrowserMcpToolDefinition) {
   const inputSchema = isZodSchema(def.inputSchema)
     ? def.inputSchema
-    : jsonSchema(def.inputSchema as Parameters<typeof jsonSchema>[0])
+    : def.inputSchema as Record<string, unknown>
   return dynamicTool({
     description: def.description,
-    inputSchema,
+    parameters: inputSchema,
     execute: (input: unknown, options?: { abortSignal?: AbortSignal }) =>
       def.execute(input, options),
-    toModelOutput: ({ output }: { output: unknown }) => toolResultToModelOutput(output)
   })
 }
 
 /**
- * 构建给内置 Agent 的浏览器工具集（AI SDK ToolSet）。
+ * 构建给内置 Agent 的浏览器工具集（Pi 参数声明）。
  * 注意：调用是异步的（要起 Playwright MCP 并 listTools），浏览器本身这时还没启动。
  */
 export async function buildBrowserToolSet(
@@ -610,7 +588,7 @@ export async function buildBrowserToolSet(
 ): Promise<BrowserToolSetBundle> {
   const { tools: definitions, source, errors } = await listBrowserMcpTools(opts)
   const tools = Object.fromEntries(
-    definitions.map((def) => [def.name, toAiSdkTool(opts, def)])
+    definitions.map((def) => [def.name, toPiTool(opts, def)])
   ) as ToolSet
   return { tools, source, errors }
 }

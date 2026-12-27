@@ -15,6 +15,7 @@
  * - ctx.ws.handle：插件自己的 WebSocket 端点（前端 ctx.openSocket）
  */
 import { z } from 'zod'
+import { defineTool } from '@fizz/plugin/tool-definition'
 
 export default {
   name: 'Hello World',
@@ -70,13 +71,13 @@ export default {
       ctx.inject(['tools'], (c: any) => {
         c.tools.register(
           'hello_world_greet',
-          {
+          defineTool({
             description: greetDescription,
-            inputSchema: z.object({
+            parameters: z.object({
               name: z.string().optional().describe('要问候的名字')
             }),
             execute: async ({ name }: { name?: string }) => buildGreeting(name)
-          },
+          }),
           { source: 'hello-world', mutating: false, icon: 'message' }
         )
       })
@@ -87,6 +88,7 @@ export default {
           'hello_world_context',
           {
             description: contextDescription,
+            parameters: { type: 'object', properties: {} },
             execute: async () =>
               JSON.stringify({
                 workspace: {

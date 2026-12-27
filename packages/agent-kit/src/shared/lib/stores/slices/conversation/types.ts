@@ -321,8 +321,6 @@ export interface ConversationSlice {
   maxSteps: number;
   /** 摘要生成 token 上限。 */
   compactionMaxOutputTokens: number;
-  /** 压缩后估算安全余量。 */
-  compactionSafetyMargin: number;
   /** 子智能体空闲看门狗（秒；0 = 关闭）。服务端从偏好表读 */
   subagentIdleTimeoutSec: number;
   /** 插件 RPC 调用超时（秒）。服务端从偏好表读 */
@@ -438,7 +436,6 @@ export interface ConversationSlice {
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
   setCompactionMaxOutputTokens: (value: number) => void;
-  setCompactionSafetyMargin: (value: number) => void;
   setSubagentIdleTimeoutSec: (value: number) => void;
   setPluginRpcTimeoutSec: (value: number) => void;
   loadMessages: (

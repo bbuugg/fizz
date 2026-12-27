@@ -7,7 +7,7 @@
  *   约定（挂载布局 / safe.directory / 行尾转换，见 `WORKTREE_CONFIG` 与容器 Dockerfile）。
  *
  * 所以它必须零依赖（只用 node 内置）—— 容器 / 独立 runner 是打进镜像单独跑的，
- * 引不动包里的其它部分（那会拖进 simple-git / AI SDK 一整套）。
+ * 引不动包里的其它部分（那会拖进 simple-git / Pi 运行时 一整套）。
  *
  * ⚠️ 三个踩过的坑，都在下面各函数里处理了，别绕过它们直接 spawn git：
  * 1. **一律用 `spawn` / `execFile` 传参数数组**，绝不拼 shell 字符串 —— 路径带空格 / 中文 /

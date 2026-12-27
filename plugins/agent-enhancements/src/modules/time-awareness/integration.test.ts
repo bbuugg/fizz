@@ -8,10 +8,6 @@ const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
 vi.mock('../../../../../packages/agent/src/resolve-model', () => ({
   debugHttpFetch: fetchMock, resolveModel: () => ({ modelId: 'mock' })
 }))
-vi.mock('../../../../../packages/agent/src/retry', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../packages/agent/src/retry')>()),
-  sleepWithSignal: async () => true
-}))
 
 type Part = Record<string, unknown>
 
@@ -71,7 +67,7 @@ function fakeStream(parts: Part[], opts: { finish?: string; usage?: Record<strin
 const workPlugin = () => {
   let count = 0
   return (ctx: { tools: { register: (name: string, tool: unknown) => void } }) => {
-    ctx.tools.register('work', { execute: async () => `ok-${++count}` })
+    ctx.tools.register('work', { parameters: { type: 'object', properties: {} }, execute: async () => `ok-${++count}` })
   }
 }
 
@@ -139,7 +135,7 @@ describe('时间感知插件接入', () => {
       }
       if (call === 24) {
         snapshots.push(JSON.stringify(body.messages))
-        return fakeStream([{ type: 'error', error: new Error('connection reset') }])
+        return new Response('temporarily unavailable', { status: 503 })
       }
       if (call === 25) {
         snapshots.push(JSON.stringify(body.messages))

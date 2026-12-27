@@ -313,7 +313,7 @@ function detectDefaultLanguage(): AppLanguage {
   return detectLanguageFromLocale(locale)
 }
 
-const DATA_VERSION = 9
+const DATA_VERSION = 10
 
 function emptyData(): CoreData {
   return {
@@ -641,6 +641,10 @@ export class JsonStore {
               'fizz.web.compactionTarget': _target,
               ...rest
             } = prefs ?? {}
+            prefs = rest
+          }
+          if (version < 10) {
+            const { 'fizz.web.compactionSafetyMargin': _margin, ...rest } = prefs ?? {}
             prefs = rest
           }
           return prefs

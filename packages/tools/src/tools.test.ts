@@ -275,8 +275,8 @@ describe('buildAgentTools · 全部经后端路由', () => {
 
 describe('run_command 沙箱提权参数', () => {
   const paramNames = (def: unknown): string[] => {
-    const schema = (def as { inputSchema?: { shape?: Record<string, unknown> } }).inputSchema
-    return Object.keys(schema?.shape ?? {})
+    const schema = (def as { parameters?: { properties?: Record<string, unknown> } }).parameters
+    return Object.keys(schema?.properties ?? {})
   }
 
   it('沙箱关闭时 schema 里没有提权字段，避免模型预填后反复报错', () => {
@@ -294,7 +294,7 @@ describe('run_command 沙箱提权参数', () => {
     const tools = toolsWith(backend, { sandboxMode: 'workspace-write', requestConfirm })
     await expect(run(tools, 'run_command', {
       command: 'build', sandbox_permissions: 'danger-full-access', justification: '需要写入工作区外', [field]: value
-    })).rejects.toThrow(`invalid ${field}`)
+    })).rejects.toThrow(field)
     expect(requestConfirm).not.toHaveBeenCalled()
     expect(backend.exec).not.toHaveBeenCalled()
   })

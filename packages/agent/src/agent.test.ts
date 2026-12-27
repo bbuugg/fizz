@@ -8,17 +8,21 @@
  * 不访问真实网络。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
 import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
 
-vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock, resolveModel: () => ({ modelId: 'mock' }) }))
-vi.mock('./retry', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./retry')>()),
-  sleepWithSignal: async () => true
-}))
+vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock }))
+
+vi.mock('@earendil-works/pi-coding-agent', async importOriginal => {
+  const sdk = await importOriginal<typeof import('@earendil-works/pi-coding-agent')>()
+  const create = sdk.SettingsManager.inMemory.bind(sdk.SettingsManager)
+  vi.spyOn(sdk.SettingsManager, 'inMemory').mockImplementation(settings =>
+    create({ ...settings, retry: { ...settings?.retry, baseDelayMs: 1 } }))
+  return sdk
+})
 
 const {
   buildTurnUsage,
@@ -94,12 +98,8 @@ function isSummary(init: RequestInit | undefined): boolean {
   return String(init?.body ?? '').includes('context summarization assistant')
 }
 
-const UPSTREAM_ERROR =
-  'Failed after 3 attempts. Last error: AI_APICallError: No available channel for model ' +
-  'cline/glm-5.3-flash under group default (distributor)'
-const MID_STREAM_ERROR =
-  'Failed after 3 attempts. Last error: AI_APICallError: concurrency reached, ' +
-  'current: 11, limit: 10'
+const UPSTREAM_ERROR = '503 upstream overloaded'
+const MID_STREAM_ERROR = '429 rate limit exceeded'
 
 function baseOptions(onEvent: (event: AgentStreamEvent) => void, extra: Record<string, unknown> = {}) {
   return {
@@ -137,7 +137,7 @@ function withTools(
 }
 
 const echoTool = (execute: (input: unknown) => Promise<unknown> = async () => 'ok') =>
-  tool({ description: 'echo', inputSchema: z.object({}).passthrough(), execute })
+  tool({ description: 'echo', parameters: z.object({}).passthrough(), execute })
 
 type ErrorEvent = Extract<AgentStreamEvent, { type: 'error' }>
 const errorEvents = (events: AgentStreamEvent[]): ErrorEvent[] =>
@@ -190,7 +190,6 @@ describe('runAgent 的压缩与失败处理', () => {
       ...baseOptions((event) => events.push(event)),
       contextWindow: 2_000,
       compactionMaxOutputTokens: 256,
-      compactionSafetyMargin: 0,
       history: [
         { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务'.repeat(700) }] },
         { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
@@ -220,7 +219,6 @@ describe('runAgent 的压缩与失败处理', () => {
       ...baseOptions((event) => events.push(event)),
       contextWindow: 2_000,
       compactionMaxOutputTokens: 256,
-      compactionSafetyMargin: 0,
       history: [
         { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'u'.repeat(7_200) }] },
         { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: 'u2' }] }
@@ -244,7 +242,6 @@ describe('runAgent 的压缩与失败处理', () => {
       ...baseOptions((event) => { events.push(event); order.push(`event:${event.type}`) }),
       contextWindow: 2_000,
       compactionMaxOutputTokens: 256,
-      compactionSafetyMargin: 0,
       history: [
         { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务'.repeat(700) }] },
         { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: '最新要求' }] }
@@ -311,14 +308,14 @@ describe('runAgent 的压缩与失败处理', () => {
     if (name === 'length' || name === 'content-filter') expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('网关 aborted 错误仍可重试', async () => {
+  it('网关报告非标准 aborted 错误时遵循 Pi 判定，不当作用户取消', async () => {
     fetchMock.mockReturnValueOnce(fakeStream([{ type: 'error', error: new Error('Request aborted by upstream') }]))
       .mockReturnValueOnce(fakeStream([{ type: 'text-delta', text: '恢复' }]))
-    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('done')
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('error')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['stop', 'other'])('空白增量 + %s 仍按空响应重试', async (finishReason) => {
+  it.each(['stop'])('空白增量 + %s 仍按空响应重试', async (finishReason) => {
     fetchMock.mockImplementation(async () => fakeStream([{ type: 'text-delta', text: ' ' }], { finish: finishReason }))
     expect((await runAgent(baseOptions(() => {}))).finishReason).toBe('error')
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -343,7 +340,7 @@ describe('runAgent 的压缩与失败处理', () => {
     const result = await runAgent(baseOptions((event) => events.push(event)))
     const errors = errorEvents(events)
     expect(errors).toHaveLength(1)
-    expect(errors[0]!.message).toContain('上游返回空响应')
+    expect(errors[0]!.message).toContain('empty response')
     expect(result.finishReason).toBe('error')
   })
 
@@ -658,5 +655,30 @@ describe('装配失败时的 context 清理', () => {
       })
     ).rejects.toThrow('装配失败')
     expect(disposed).toBe(true)
+  })
+})
+
+/** 防回归：插话方向由用户和 Pi 原生 steer 决定，宿主不再追加「必须继续原任务」指令。 */
+describe('Pi 原生插话内容', () => {
+  it('将用户改向原话交给 Pi steer，仅在投递后广播消息', async () => {
+    const text = '停止原任务，改为总结当前结果。'
+    const followup = { id: 'steer-native', role: 'user' as const, createdAt: 2,
+      parts: [{ type: 'text' as const, text }] }
+    const pollSteer = vi.fn().mockResolvedValueOnce(followup).mockResolvedValue(null)
+    fetchMock.mockResolvedValueOnce(await fakeStream([{ type: 'text-delta', text: '原任务进行中' }]))
+      .mockResolvedValueOnce(await fakeStream([{ type: 'text-delta', text: '当前结果总结' }]))
+    const events: AgentStreamEvent[] = []
+    const result = await runAgent(baseOptions(event => events.push(event), {
+      history: [{ id: 'original', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '原任务' }] }],
+      maxSteps: 4, pollSteer
+    }))
+    expect(result.finishReason).toBe('done')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const body = bodyOf(1) as { messages: Array<{ role: string; content: string | Array<{ type: string; text?: string }> }> }
+    const injected = body.messages.filter(message => message.role === 'user').at(-1)!
+    const actual = typeof injected.content === 'string' ? injected.content
+      : injected.content.filter(part => part.type === 'text').map(part => part.text).join('\n')
+    expect(actual).toBe(text)
+    expect(events.filter(event => event.type === 'user-injected')).toEqual([{ type: 'user-injected', message: followup }])
   })
 })

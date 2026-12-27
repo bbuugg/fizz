@@ -27,7 +27,7 @@
  */
 import type { Context as PluginCtx } from '@fizz/plugin'
 import { isRemoteWorkspace } from '../../workspace'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 import { z } from 'zod'
 
 export const TODOWRITE_DESCRIPTION = `Create and maintain a structured task list for the current coding session. Tracks progress, organizes multi-step work, and surfaces status to the user.
@@ -126,7 +126,7 @@ export default {
         'todowrite',
         tool({
           description: toolDescription,
-          inputSchema: z.object({
+          parameters: z.object({
             todos: z
               .array(
                 z.object({

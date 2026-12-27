@@ -1,5 +1,5 @@
 /** Goal 只定义本轮提示词、验收工具与续轮策略。检查点和预算由 ctx.tasks 管理。 */
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 import { z } from 'zod'
 import type { Context } from '@fizz/plugin'
 import { messages } from '../locales'
@@ -108,7 +108,7 @@ export default {
               turnCtx.prompt.section('goal:rules', GOAL_RULES, { priority: 50 })
               turnCtx.tools.register('goal_report', tool({
                 description: reportDescription,
-                inputSchema: reportSchema,
+                parameters: reportSchema,
                 execute: async input => {
                   const report = reportSchema.parse(input)
                   await checkpoint(current => {

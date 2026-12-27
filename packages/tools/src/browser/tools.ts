@@ -13,7 +13,7 @@
  */
 import { promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
 import type { BrowserChannel } from '@fizz/contracts'
 import { agentBrowserSessionId } from '@fizz/contracts'
@@ -43,7 +43,7 @@ export interface BrowserToolOptions {
   imageInput?: boolean
 }
 
-/** 与传输无关的浏览器工具定义：AI SDK 与内置 MCP 共用同一份 schema / 执行逻辑。 */
+/** 与传输无关的浏览器工具定义：Pi 与内置 MCP 共用同一份 schema / 执行逻辑。 */
 export interface BrowserToolAction {
   description: string
   inputSchema: z.ZodType
@@ -249,7 +249,7 @@ export function buildBrowserActions(opts: BrowserToolOptions): Record<string, Br
 }
 
 /**
- * 执行单个浏览器动作：AI SDK 工具与内置 MCP 都经过这里，统一走会话的接管闸门
+ * 执行单个浏览器动作：Pi 工具与内置 MCP 都经过这里，统一走会话的接管闸门
  * （手动接管时等待、标记 busy / activity / 面板日志，浏览器关闭后不再拉起）。
  */
 export async function executeBrowserAction(
@@ -275,7 +275,7 @@ export function buildLegacyBrowserToolSet(opts: BrowserToolOptions): Record<stri
     name,
     tool({
       description: action.description,
-      inputSchema: action.inputSchema,
+      parameters: action.inputSchema,
       execute: (input: unknown, options: { abortSignal?: AbortSignal } = {}) =>
         executeBrowserAction(opts, name, action, input, options)
     })

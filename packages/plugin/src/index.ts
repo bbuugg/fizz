@@ -110,3 +110,5 @@ export type {
   TurnStartListener,
   TurnStartPayload
 } from './hooks'
+
+export * from './tool-definition'

@@ -3,7 +3,6 @@ import { fork, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { jsonSchema } from 'ai'
 import { withContext } from './scope'
 import { ProcessWire, releaseWireResult } from './process-wire'
 import { clearChildListenOwner, handleChildListenEvent } from './listen-registry'
@@ -185,7 +184,7 @@ function installSnapshot(ctx: Context, snapshot: any, fail: (error: Error) => vo
     ? () => withDeadline(`插件 ${ctx.name} 提示词`, () => section.text(), 15_000,
       () => fail(new Error('插件提示词渲染超时'))) : section.text, section)
   for (const registration of snapshot.tools) {
-    const tool = { ...registration.tool, inputSchema: jsonSchema(registration.tool.inputSchema),
+    const tool = { ...registration.tool, parameters: registration.tool.parameters,
       execute: async (...args: unknown[]) => {
         try { return await registration.tool.execute(...args) }
         catch (error) { ctx.logger.warn(`插件工具 ${registration.name} 调用失败：`, error); throw error }

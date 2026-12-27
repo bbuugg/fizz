@@ -3,7 +3,7 @@
  *
  * 协调者用它把任务派给终端里的 CLI agent worker、等待结果、发消息或终止。
  */
-import { asSchema, tool, type ToolSet } from 'ai'
+import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 
 export const ORCHESTRATION_HINT = [
@@ -56,7 +56,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
         'Returns the task id and dispatch id; use worker_wait to collect its result. ' +
         'Do NOT call this for follow-up steps when an existing worker is still alive (completed round with no processEndedAt) — ' +
         'continue that worker with worker_send instead, unless the user explicitly asked for a new/another agent.',
-      inputSchema: z.object({
+      parameters: z.object({
         prompt: z.string().describe('The complete task instructions for the worker'),
         title: z.string().optional().describe('Short task title'),
         agentId: z.string().optional().describe('CLI agent id from worker_agents (default: claude)'),
@@ -73,7 +73,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
         'terminalAgents is a LIVE snapshot: terminals can be opened/closed and CLI agents launched by hand at any time, ' +
         'so call this tool again in the current turn before answering about running agents or before worker_start / worker_adopt — ' +
         'never rely on an earlier worker_list result in the conversation.',
-      inputSchema: z.object({}),
+      parameters: z.object({}),
       execute: async () => stringify(await callbacks.list())
     }),
     worker_adopt: tool({
@@ -81,7 +81,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
         'Attach an already-running terminal CLI agent (usually manually launched; see terminalAgents in worker_list) ' +
         'to an orchestration task as a worker. Does not restart the terminal or send a prompt; if awaitingInstruction is true, use worker_send before waiting. ' +
         'Call worker_list in the current turn first to get the fresh terminalAgents list.',
-      inputSchema: z.object({
+      parameters: z.object({
         terminalId: z
           .string()
           .optional()
@@ -96,7 +96,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
     }),
     worker_dispatch: tool({
       description: 'Dispatch a ready task (e.g. one previously returned as pending) to a CLI agent worker.',
-      inputSchema: z.object({
+      parameters: z.object({
         taskId: z.string().describe('Task id returned by worker_start'),
         agentId: z.string().optional(),
         prompt: z.string().optional()
@@ -111,7 +111,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
         'Returns early for awaitingInstruction (send the task with worker_send) or waitingForInput (ask the user to resolve the terminal prompt). Neither means completed. ' +
         'After handling the result, call worker_wait again with the remaining running ids. ' +
         'Reuse completed dispatches only when neither processEndedAt nor detachedAt is set.',
-      inputSchema: z.object({
+      parameters: z.object({
         dispatchIds: z
           .array(z.string())
           .optional()
@@ -135,7 +135,7 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
         'and also on a completed dispatch as long as its terminal process is still alive: that reopens the dispatch ' +
         'for another round (use worker_wait again to collect the new result). ' +
         'This is the default way to give a live worker its next task/step — do not spawn a new worker for follow-up work.',
-      inputSchema: z.object({
+      parameters: z.object({
         dispatchId: z.string(),
         message: z.string()
       }),
@@ -144,12 +144,12 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
     worker_stop: tool({
       description:
         'Cancel a running worker round and stop its terminal process. Also stops the terminal process of a completed worker.',
-      inputSchema: z.object({ dispatchId: z.string() }),
+      parameters: z.object({ dispatchId: z.string() }),
       execute: async (input) => stringify(await callbacks.stop(input))
     }),
     worker_agents: tool({
       description: 'List CLI profiles enabled for delegation, their purpose, preset and installation status. Several profiles can share a preset; use the profile id.',
-      inputSchema: z.object({}),
+      parameters: z.object({}),
       execute: async () => stringify(await callbacks.agents())
     })
   }
@@ -171,11 +171,11 @@ export async function buildOrchestrationHostedTools(
   for (const [name, entry] of Object.entries(tools)) {
     const candidate = entry as {
       description?: string
-      inputSchema?: Parameters<typeof asSchema>[0]
+      parameters?: Record<string, unknown>
       execute?: (input: unknown, options: unknown) => unknown
     }
-    if (!candidate.description || !candidate.inputSchema || typeof candidate.execute !== 'function') continue
-    const json = (await asSchema(candidate.inputSchema).jsonSchema) as Record<string, unknown>
+    if (!candidate.description || !candidate.parameters || typeof candidate.execute !== 'function') continue
+    const json = candidate.parameters
     const run = candidate.execute
     out.push({
       name,

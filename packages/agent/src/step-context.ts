@@ -1,18 +1,18 @@
 /** 插件的动态状态只进消息尾部，用内容标记更新，不能改系统提示词或拆开工具调用与结果。 */
-import type { ModelMessage } from 'ai'
+import type { Message } from '@earendil-works/pi-ai'
 
 export const STEP_CONTEXT_MARKER = '[System notice: step context]'
 export const LOOP_GUARD_MARKER = '[System notice: loop guard]'
 
 /** SDK 会把 prepareStep 返回的消息带到下一步。压缩、断点和插话处理之前先撤掉临时提醒。 */
-export function withoutLoopHint(messages: ModelMessage[]): ModelMessage[] {
-  const isHint = (message: ModelMessage) => message.role === 'user' &&
+export function withoutLoopHint(messages: Message[]): Message[] {
+  const isHint = (message: Message) => message.role === 'user' &&
     typeof message.content === 'string' && message.content.startsWith(LOOP_GUARD_MARKER)
   return messages.some(isHint) ? messages.filter(message => !isHint(message)) : messages
 }
 
-export function applyStepContext(messages: ModelMessage[], text: string): ModelMessage[] {
-  const isContext = (message: ModelMessage): boolean => {
+export function applyStepContext(messages: Message[], text: string): Message[] {
+  const isContext = (message: Message): boolean => {
     if (message.role !== 'user') return false
     const content = typeof message.content === 'string'
       ? message.content : message.content.find((part) => part.type === 'text')?.text ?? ''
@@ -20,8 +20,8 @@ export function applyStepContext(messages: ModelMessage[], text: string): ModelM
   }
   const index = messages.findLastIndex(isContext)
   if (!text) return index < 0 ? messages : messages.filter((message) => !isContext(message))
-  const reminder: ModelMessage = {
-    role: 'user',
+  const reminder: Message = {
+    role: 'user', timestamp: 0,
     content: `${STEP_CONTEXT_MARKER} Runtime status, not a new user request. Continue the original task; do not repeat this notice.\n${text}`
   }
   const out = [...messages]

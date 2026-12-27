@@ -1,12 +1,12 @@
 /** 防止待办清单的工具名 / schema 字段 / 原样返回语义被改动（界面与提示词都按它约定）。 */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { asSchema } from 'ai'
+import type { ToolParameters } from '@fizz/plugin'
 import plugin, { TODOWRITE_DESCRIPTION, TODOWRITE_PLANNING_SECTION } from './index'
 
 interface ToolLike {
   description?: string
-  inputSchema?: Parameters<typeof asSchema>[0]
+  parameters: ToolParameters
   execute(input: { todos: unknown[] }, options: unknown): Promise<unknown>
 }
 
@@ -90,7 +90,7 @@ describe('todowrite 插件', () => {
     expect(tool.description).toBe(TODOWRITE_DESCRIPTION)
     expect(tool.description).toContain("don't batch completions")
     expect(tool.description).toContain('cancelled')
-    const schema = JSON.stringify(await asSchema(tool.inputSchema!).jsonSchema)
+    const schema = JSON.stringify(tool.parameters)
     expect(schema).toContain('Priority level of the task: high, medium, low')
     expect(schema).toContain('Brief description of the task')
     expect(schema).toContain('Current status of the task: pending, in_progress, completed, cancelled')

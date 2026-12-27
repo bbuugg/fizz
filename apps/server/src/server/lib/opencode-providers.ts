@@ -24,7 +24,7 @@ import { store } from '../state'
 export const OPENCODE_PROVIDERS_ENV = 'AGENT_OPENCODE_PROVIDERS'
 
 /**
- * opencode 的自定义 provider 走 AI SDK 的包，kind → npm 包名（与主会话 ai-sdk 后端同一族）。
+ * opencode 的自定义 provider 走 AI SDK 的包，kind → npm 包名（仅用于生成外部 OpenCode 的配置，不是 Fizz 的运行时依赖）。
  * 容器里没预装这些包 —— opencode 在首次使用该 provider 时自己拉（与现有 custom 包装同机制）。
  */
 const KIND_NPM: Record<AiProviderKind, string> = {

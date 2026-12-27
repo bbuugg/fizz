@@ -13,7 +13,7 @@
  * 整体要不要露出来」，细看哪一步由用户自己点，不做嵌套自动展开。
  *
  * 我们的事件模型是服务端自定义的 `AgentMessagePart`，这里负责把它翻译成
- * ai-elements 期望的形状（`ToolUIPart['type']` / `['state']`）。
+ * ai-elements 期望的形状（`ToolDisplay['type']` / `['state']`）。
  */
 import { useMessageImage } from './MessageImageGallery'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -28,7 +28,7 @@ import { processFailed } from '@fizz/agent-kit/shared/lib/process-adapters'
 import { Button } from '@fizz/ui/button'
 import { ImageViewer } from '@fizz/ui/image-viewer'
 import { useOpenSubagent } from '@fizz/agent-kit/features/chat/subagent-view'
-import type { ToolUIPart } from 'ai'
+import type { ToolDisplay } from "@fizz/agent-kit/shared/ai-elements/types"
 import { useStickToBottom } from 'use-stick-to-bottom'
 import { saveImageLocally } from '@fizz/agent-kit/shared/lib/image-download'
 import { fitMessageImageSize } from '@fizz/agent-kit/shared/lib/message-image-size'
@@ -218,8 +218,8 @@ function ToolCallCard({
   children
 }: {
   title: string
-  type: ToolUIPart['type']
-  state: ToolUIPart['state']
+  type: ToolDisplay['type']
+  state: ToolDisplay['state']
   /** ACP 工具类别：工具名认不出时给头部兜底那颗图标（见 `ToolHeaderProps.acpKind`） */
   acpKind?: string
   /** 插件工具声明的图标名（见 `ToolHeaderProps.toolIcon`） */
@@ -1016,7 +1016,7 @@ function PartViewInner({
     const command = typeof cmdRaw === 'string' ? cmdRaw.trim() : ''
     return (
       <ToolCallCard
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
+        type={`tool-${part.toolName}` as ToolDisplay['type']}
         state="approval-requested"
         live={turnLive}
         turnDone={turnDone}
@@ -1054,7 +1054,7 @@ function PartViewInner({
     if (pluginContent !== null && pluginContent !== undefined && pluginContent !== false) {
       return (
         <ToolCallCard
-          type={`tool-${part.toolName}` as ToolUIPart['type']}
+          type={`tool-${part.toolName}` as ToolDisplay['type']}
           state={state}
           live={turnLive}
           turnDone={turnDone}
@@ -1108,7 +1108,7 @@ function PartViewInner({
     const delegationFailed = part.delegation?.status === 'failed' || part.delegation?.status === 'empty' || part.delegation?.status === 'aborted'
     return (
       <ToolCallCard
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
+        type={`tool-${part.toolName}` as ToolDisplay['type']}
         state={delegationLive ? 'input-available' : state}
         live={turnLive}
         turnDone={turnDone}
@@ -1183,7 +1183,7 @@ function PartViewInner({
       (part as { liveOutput?: { stdout: string; stderr: string } }).liveOutput ?? { stdout: '', stderr: '' }
     return (
       <ToolCallCard
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
+        type={`tool-${part.toolName}` as ToolDisplay['type']}
         state={state}
         live={turnLive}
         turnDone={turnDone}
@@ -1211,7 +1211,7 @@ function PartViewInner({
     const preview = streamingToolPreview(part)
     return (
       <ToolCallCard
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
+        type={`tool-${part.toolName}` as ToolDisplay['type']}
         state={state}
         live={turnLive}
         turnDone={turnDone}
@@ -1247,7 +1247,7 @@ function PartViewInner({
     const hasBody = Boolean(isError || fileDiff || acpDirect?.content || adaptedDirect?.content)
     return (
       <ToolCallCard
-        type={`tool-${part.toolName}` as ToolUIPart['type']}
+        type={`tool-${part.toolName}` as ToolDisplay['type']}
         state={state}
         live={turnLive}
         turnDone={turnDone}
@@ -1292,7 +1292,7 @@ function PartViewInner({
     // 保留「中文工具名 + 状态徽章」的折叠卡，展开是原始参数与结果
     <ToolCallCard
       // ai-elements 的头部按 `tool-xxx` 前缀推断图标/文案，我们补一个中文标题覆盖它
-      type={`tool-${part.toolName}` as ToolUIPart['type']}
+      type={`tool-${part.toolName}` as ToolDisplay['type']}
       state={state}
       live={turnLive}
       turnDone={turnDone}

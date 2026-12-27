@@ -16,7 +16,8 @@
  * 入口归一化成 Core 的 `Plugin`（默认导出：函数 / 类 / `{ apply }` 对象）。
  */
 import { parsePluginPalette } from '@fizz/contracts'
-import { promises as fs } from 'node:fs'
+import { promises as fs, existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { createJiti } from 'jiti'
@@ -92,7 +93,7 @@ const CLIENT_EXT = new Set(['.js', '.mjs'])
  * 两个处都要用：别名映射（加载期）+ dependencies 校验（发现期）。
  * `ws` 给需要自建 WebSocket 服务的插件使用（如视频会议的内置信令监听）。
  */
-const HOST_ALIAS_PACKAGES = new Set(['zod', 'ai', 'ws'])
+const HOST_ALIAS_PACKAGES = new Set(['zod', '@fizz/plugin/tool-definition', '@earendil-works/pi-ai', 'ws'])
 /** npm 包名（含 scope）；故意比 npm 官方校验松一点，但挡掉 URL / `file:` / 路径 */
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 /**
@@ -518,7 +519,7 @@ function parseDependencies(raw: unknown): Record<string, string> | undefined {
     if (name.startsWith('@fizz/')) {
       throw new Error(`dependencies 不能声明宿主的包「${name}」（它由宿主提供，自带一份会让 ctx 分裂）`)
     }
-    // zod / ai / ws 走宿主别名（见 HOST_SHARED_PACKAGES）：写进 dependencies 也不会生效，
+    // Zod / Pi / WebSocket 走宿主别名（见 HOST_SHARED_PACKAGES）：写进 dependencies 也不会生效，
     // 静默忽略比报错更难查 —— 「为什么我锁的版本没起作用」会查一整天。
     if (HOST_ALIAS_PACKAGES.has(name)) {
       throw new Error(`dependencies 不能声明「${name}」：它由宿主提供（别名指向宿主那份），写了也不会生效`)
@@ -537,7 +538,7 @@ function parseDependencies(raw: unknown): Record<string, string> | undefined {
  * 前端构建期依赖写同一个 `package.json` 的 `devDependencies`，不在这里读取：
  * 运行期安装走 `npm install --omit=dev`，天然不会装它们。
  *
- * 校验禁止 `@fizz/*` 与宿主 alias 包（zod / ai 等），防止把宿主的 `ctx` 或
+ * 校验禁止 `@fizz/*` 与宿主 alias 包（Zod / Pi 等），防止把宿主的 `ctx` 或
  * schema 拆成两份。
  */
 async function readPackageJsonDependencies(dir: string): Promise<Record<string, string>> {
@@ -941,20 +942,13 @@ export async function discoverPlugins(opts: {
 }
 
 /**
- * 宿主与插件共享的包：插件可以 `import { z } from 'zod'` / `import { tool } from 'ai'` /
+ * 宿主与插件共享的包：插件可以 `import { z } from 'zod'` / `import { defineTool } from '@fizz/plugin/tool-definition'` /
  * `import { WebSocketServer } from 'ws'`，**不管插件文件放在哪**。
  *
  * 为什么需要别名：插件常在 `~/.fizz/plugins` 这种「仓库树之外」的目录里，而 Node 的裸包名
- * 解析是从**插件文件所在目录**往上找 node_modules —— 那里没有它们，于是
- * `Cannot find module 'zod'`（实测）。没有 schema 就写不出带参数的工具（裸 JSON Schema
- * 会被 AI SDK 当函数调用，见 SKILL.md 的形态表），所以「用户级插件只能写无参工具」曾经是
- * 个硬限制。别名把这些裸包名指到**宿主自己那份**（版本因此总与宿主一致，插件不必自带依赖）。
- *
- * 只映射这三个：zod / ai 是「写工具」的最小依赖面，ws 是「插件自建 WebSocket 服务」
- * （视频会议内置信令监听）的最小依赖面；再多了就等于把宿主的依赖树变成插件的公共 API。
- *
- * ⚠️ 别名是**强制**的：插件 `dependencies` 里写 `zod` / `ai` / `ws` 会在发现阶段直接报错
- * （见 `parseDependencies`），因为写进去也不会生效。
+ * 解析是从**插件文件所在目录**往上找 node_modules，所以宿主显式提供工具声明模块、
+ * Pi 参数校验、Zod 与 WebSocket 的别名；发行版工具声明模块在 plugin-runner 目录独立构建。
+ * 这些宿主共享包不允许再声明为插件 dependencies，防止版本分叉。
  */
 const HOST_SHARED_PACKAGES = [...HOST_ALIAS_PACKAGES]
 
@@ -962,9 +956,16 @@ const HOST_SHARED_PACKAGES = [...HOST_ALIAS_PACKAGES]
 function hostSharedAliases(): Record<string, string> {
   const req = createRequire(import.meta.url)
   const alias: Record<string, string> = {}
+  const here = dirname(fileURLToPath(import.meta.url))
+  const helper = [join(here, 'tool-definition.mjs'), join(here, 'plugin-runner/tool-definition.mjs'),
+    join(here, '../plugin-runner/tool-definition.mjs')]
+    .map(path => path.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2'))
+    .find(path => existsSync(path))
+  if (helper) alias['@fizz/plugin/tool-definition'] = helper
   for (const name of HOST_SHARED_PACKAGES) {
+    if (alias[name]) continue
     try {
-      alias[name] = req.resolve(name)
+      alias[name] = name === '@earendil-works/pi-ai' ? fileURLToPath(import.meta.resolve(name)) : req.resolve(name)
     } catch {
       /* 没装就没有别名 */
     }

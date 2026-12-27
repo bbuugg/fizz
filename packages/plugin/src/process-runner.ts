@@ -18,7 +18,6 @@ import { TraceService } from './services/trace'
 import { setPluginLogSink } from './logger'
 import { ProcessWire } from './process-wire'
 import { startChildListenReporter } from './listen-hook'
-import { asSchema } from 'ai'
 import type { SpeechHostContext } from './services/speech'
 
 const send = (message: any): void => {
@@ -115,9 +114,9 @@ wire.expose(async (input: any) => {
   const tools = []
   if (ctx.has('tools')) for (const registration of ctx.tools.list()) {
     const tool = registration.tool as any
-    const schema = tool.inputSchema ? await asSchema(tool.inputSchema).jsonSchema : { type: 'object', properties: {} }
+    const schema = tool.parameters ?? { type: 'object', properties: {} }
     tools.push({ ...registration, mutating: typeof registration.mutating === 'function' ? true : registration.mutating,
-      tool: { description: tool.description, inputSchema: schema, execute: tool.execute } })
+      tool: { description: tool.description, parameters: schema, execute: tool.execute } })
   }
   const speech = ctx.has('speech') ? ctx.speech.list().map(reg => ({ ...reg,
     test: reg.test ? (host: SpeechHostContext) => reg.test!(speechHost(host)) : undefined,

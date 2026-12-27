@@ -1,8 +1,8 @@
 /** Pi 只保存 Fizz 无法表达的原生步骤和扩展日志。恢复时以当前可见历史为准，绝不重放旧树。 */
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import type { ModelMessage } from 'ai'
-import type { AssistantMessage, Message } from '@earendil-works/pi-ai'
+import type { Message } from '@earendil-works/pi-ai'
+import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { calculateContextTokens, convertToLlm, DEFAULT_COMPACTION_SETTINGS, estimateTokens, shouldCompact, SessionManager, type AgentSession, type ExtensionRunner } from '@earendil-works/pi-coding-agent'
 import { PI_TURN_STATE, type AgentChatMessage } from '@fizz/contracts/types'
 import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
@@ -80,7 +80,7 @@ export interface PiSessionState {
   history: AgentChatMessage[]
   pending?: string
   /** 仅同轮重试共享；消息对象身份改变即失效，不写盘或回填用户原文。 */
-  input?: { source: ModelMessage; message: Extract<Message, { role: 'user' }> }
+  input?: { source: Message; message: Extract<Message, { role: 'user' }> }
   /** 仅用于当前轮续跑；不重复执行 before_agent_start，也不把工具选择带到下一轮。 */
   turn?: { system: string; tools: string[] }
   runner?: ExtensionRunner
@@ -143,12 +143,12 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
   let transformed = state?.input
   return {
     manager,
-    setInput(source: ModelMessage, message: Extract<Message, { role: 'user' }>) {
+    setInput(source: Message, message: Extract<Message, { role: 'user' }>) {
       transformed = { source, message: structuredClone(message) }
       if (state) state.input = transformed
     },
-    restore(input: Message[], messages: ModelMessage[]) {
-      const sources = messages.flatMap<ModelMessage>(m => m.role === 'tool' ? m.content.map(() => m) : [m])
+    restore(input: Message[], messages: Message[]) {
+      const sources = messages
       const cursors = new Map<AssistantMessage[], number>()
       const result = [...input]
       for (let i = result.length - 1; i >= 0; i--) {
@@ -172,7 +172,7 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
       }
       return result
     },
-    requestContext(input: Message[], messages: ModelMessage[]) {
+    requestContext(input: Message[], messages: Message[]) {
       // 自定义消息与仅供扩展读取的 custom 日志不同。只发送当前原生投影中仍可见的消息。
       const projection = manager.buildSessionProjection().messages
       const extra = convertToLlm(projection.filter(m => m.role === 'custom'))
@@ -183,7 +183,7 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
       const last = current.at(-1)?.role === 'user' ? current.length - 1 : current.length
       return [...current.slice(0, last), ...extra, ...current.slice(last)]
     },
-    seed(messages: ModelMessage[], projected: Message[]) {
+    seed(messages: Message[], projected: Message[]) {
       const summary = messages.length && projectedSummary(messages[0]!)
       const previous = summary && records.findLast(r => r.compaction?.summary === summary)?.compaction
       let first: string | undefined

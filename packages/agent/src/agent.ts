@@ -1,7 +1,7 @@
 /**
  * 对话编排（多步执行统一由 `./pi-engine` 的 `runPiEngine` 驱动）。
  *
- * 全链路只有**一个消息形状**（`ModelMessage`）：历史转换、token 估算、
+ * 全链路只有**一个消息形状**（Pi `Message`）：历史转换、token 估算、
  * 插话注入都作用在它上面；对外仍产出 `AgentStreamEvent`，三端渲染逻辑不变。
  *
  * 与桌面端保持一致的关键点：
@@ -21,9 +21,7 @@ import {
 } from './context'
 import {
   compactContext,
-  compactionTailBudget,
   compactionThresholdTokens,
-  COMPACT_MAX_OUTPUT_TOKENS,
   type CompactResult
 } from './compaction'
 import {
@@ -73,11 +71,10 @@ import { runPiEngine } from './pi-engine'
 import { piCompactionPolicy, type PiSessionState } from './pi-history'
 import { streamFailure } from './stream-lifecycle'
 import { LoopGuard } from './loop-guard'
-import { mergeRawUsage, normalizeUsage, type RawUsage } from './usage'
+import { normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
 import type { LoopGuardSettings } from '@fizz/contracts'
 import { agentLog } from './log'
-import { isEmptyStreamOutputError, isRetryableNetworkError, retryDelayMs, sleepWithSignal } from './retry'
 import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/agent-api'
 import {
   resolveModelSettings,
@@ -255,12 +252,7 @@ export interface RunAgentOptions {
   /**
    * 模型请求失败后的自动重试次数（**0 = 不限制**，一直重试）。缺省 = `DEFAULT_MAX_RETRIES`。
    *
-   * 只对**可重试的这一次请求**生效（网络中断 / 上游空响应，见 ./retry）。重来方式看有没有
-   * 断点：
-   * - 已经跑完若干步（工具执行过、走到了步边界）→ **断点续跑**：从失败的那一步接着发请求，
-   *   已完成的工具不会重跑，所以这种情况也照样重试；
-   * - 没有断点（第一步就失败）→ 整轮重来，但因为会重复文件写入 / 命令等副作用，**执行过
-   *   工具的尝试不重试**。
+   * 由 Pi 判断可重试错误、维护连续失败次数与退避；始终只重试当前请求，已完成工具不重放。
    */
   maxRetries?: number
   /**
@@ -298,8 +290,6 @@ export interface RunAgentOptions {
   maxSteps?: number
   /** 摘要生成 token 上限，默认 2048。 */
   compactionMaxOutputTokens?: number
-  /** 仅附件兼容压缩路径使用的估算安全余量，默认 1024。 */
-  compactionSafetyMargin?: number
   /**
    * 子智能体空闲看门狗（毫秒）：父 agent 派活后多久没有任何子智能体事件就中止整轮；
    * 0 = 关闭。缺省 120000（设置 → 子智能体）。
@@ -317,38 +307,7 @@ function describeError(err: unknown): string {
 }
 
 
-/**
- * 一次尝试里「重发同一条请求通常能成功」的错误：网络中断 **或** 上游返回了空响应
- * （`runAgent` 按 `finishReason === 'other'` + 零内容合成，见 ./retry 的两条判定）。
- */
-function isRetryableAttemptError(err: unknown): boolean {
-  // 调用方已排除本地取消；SDK 抛出的上游中断走网络重试，不能靠文案猜取消来源。
-  return isRetryableNetworkError(err) || isEmptyStreamOutputError(err) ||
-    (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError'))
-}
-
-/**
- * 一次尝试「整体失败」时抛出的错误：`message` 是给用户看的那一句，另标一个可重试位。
- *
- * 为什么自己造一条而不是复用 `isEmptyStreamOutputError` 的文案匹配：流内已经报过错时，
- * 文案是上游原文（形如 `AI_APICallError: concurrency reached, current: 11, limit: 10`），
- * 既不含 `finishReason "other"`
- * 也不带 `isRetryable` —— 但性质与「静默空响应」完全一样：**同一条请求重发通常就有内容**。
- * 把这件事标在位上是同一个判定的两种写法，比匹配文案稳（文案一改就静默失效）。
- * `isRetryableNetworkError` 认这个位（APICallError 也用它）。
- */
-function attemptFailure(message: string): Error {
-  const err = new Error(message)
-  ;(err as Error & { isRetryable?: boolean }).isRetryable = true
-  return err
-}
-
-/**
- * 一次尝试发给引擎的消息数组（AI SDK 的 `ModelMessage[]`）。
- *
- * 单独起个名字是为了让「断点续跑」的缓存有准确的类型：它存的就是边界那一刻的**完整**
- * 消息数组（历史 + 本轮已完成步骤的 assistant / tool 消息），下次尝试原样发出去。
- */
+/** Pi 原生消息；压缩与步骤上下文直接在同一份协议上工作。 */
 type EngineMessages = Parameters<typeof runPiEngine>[0]['messages']
 
 /**
@@ -938,7 +897,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    */
   const modelSettings = resolveModelSettings(opts.model.models, opts.model.model)
   /**
-   * 接口风格按模型覆盖（`resolveModel` 只读 `model` 与 `apiStyle`）。
+   * 接口风格按模型覆盖，交给 Pi provider 注册。
    * 其余设置是调用时参数，不能塞进配置对象（见 contracts 的 withModelApiStyle 注释）。
    */
   const effectiveModel: AiModelConfig = withModelApiStyle(opts.model)
@@ -960,54 +919,10 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
     typeof opts.model.temperature === 'number' && Number.isFinite(opts.model.temperature)
       ? opts.model.temperature
       : undefined
-  /**
-   * **连续**失败了几次（发 retry 事件时先 +1，作为「第几次重试」）。
-   *
-   * ⚠️ 不是「整轮累计」：如果失败的这次尝试**产出过内容、且那份内容留得住**（能续跑，
-   * 前端不清空），且断点确实向前推进时才清零。
-   * 语义上它衡量的是「上游连续抽了几次」，而不是「这一轮一共重试了几次」。
-   *
-   * 为什么必须这样（用户报的）：一轮里上游会发多次请求（多步续写，每步一次）。开头
-   * 网络抖动用掉几次重试、随后某步正常产出，再往后撞上限流 —— 若按整轮累计，`retries`
-   * 早已顶到 `maxRetries`，最后一次机会都没有，只能直接报错。而那段「正常产出」恰好
-   * 证明上游是好的，后面的失败是新的一段故障，理应重新给足次数。
-   */
-  let retries = 0
-  /**
-   * 这一轮是否**已经真实执行过工具**（发出过 tool-call）。
-   *
-   * 它决定「重来」能不能做：**整轮重来**会把工具再执行一遍（重复文件写入 / 命令）；有断点
-   * 时改走断点续跑就没这个问题。与桌面端文案「只重试请求本身，不重复已执行过的工具」一致。
-   */
-  let toolExecuted = false
-  /**
-   * 这一轮是否**已经消费过插话**（steer）。消费过就不再自动重试：重试 = 从头再跑
-   * 一轮，会把已经注入用户可见的插话弄丢，也会把服务端按注入边界记下的切片位置
-   * 打穿（parts 被清空重建，边界 index 全部失效）。
-   */
-  let steered = false
   const piSession: PiSessionState = {
     id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onPiState, extensionDir: opts.piExtensionDir
   }
-  /**
-   * **断点续跑**的起点：上一次尝试在最后一步边界留下的完整消息（含已完成的工具调用与
-   * 原样结果）。非 null = 下一次尝试从这里接着发请求 —— 不重跑已完成的步骤、不会重复
-   * 文件写入 / 命令，也就没有「整轮重来」的副作用，因此**执行过工具也可以重试**。
-   *
-   * 只在「还有下一步」时被 `onStepBoundary` 写入，所以第一步就失败的尝试它是 null，
-   * 那时仍然退回整轮重来（也是唯一能走的路）。
-   */
-  let resumeMessages: EngineMessages | null = null
-  // 请求首步失败时 UI 仍需清空半截输出，但已触发的 Pi 输入和轮首扩展不能再执行。
   const piPolicy = piCompactionPolicy
-  let piFirstRequest: EngineMessages | undefined
-  /** 续跑起点之前已完成的步数：从总步数预算里扣掉，续跑不会把 `MAX_STEPS` 翻倍 */
-  let resumeSteps = 0
-  /**
-   * 跨尝试累加的用量。续跑前那些失败的段落**token 已经烧掉了**，不累加的话 finish 帧
-   * 报出来的 token 只算最后一段（用户看到的数会比实际少一大截）。
-   */
-  let carriedUsage: RawUsage | null = null
   /**
    * 整轮的**生成窗口**计时器（TPS 的分母，见 `TurnGenClock`）：只累计「有输出增量」
    * 的时间片，工具执行 / 等审批的空窗不算。
@@ -1361,32 +1276,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
   let compactedInput: EngineMessages | null = null
   let userMessageIds: string[] = []
 
-  // 重试循环：每一次「尝试」要么是完整的一轮（建 Agent → 建流 → 消费流），要么是
-  // **断点续跑**（上一次已经跑完若干步 → 从那份消息接着发）。
-  // 重来条件：可重试的这一次请求（网络中断 / 上游空响应）、未到次数上限，
-  // 并且 —— 要么有断点（续跑不重跑工具），要么压根没执行过工具（整轮重来才不会重复副作用）。
-  for (;;) {
+  // 一轮只有一个 Pi 会话；连续失败计数、退避与请求恢复由 Pi 管理。
+  {
     contextMeasurement = undefined
-    // 各次尝试独立统计；收尾时还要在 catch 里读取 usage。
-    /**
-     * 这一次尝试里**流内已经报过分**的错误文案（引擎把上游 / AI SDK 的 error part 转成的
-     * `error` 事件）。null = 没报过。
-     *
-     * 只在「一个内容都没产出」时攒着、不当场下发 —— 那种尝试收尾时还会合成一条
-     * 「上游返回空响应」，两条 `⚠️ ` 各挂一颗「重新加载」，同一个故障被说了两遍。
-     * 见流循环里的 error 分支与收尾处的失败判定。
-     */
+    /** 最终失败文案先缓冲，避免空响应被重复报告。 */
     let attemptError: string | null = null
-    /**
-     * 这一次尝试**是否已经产出了实质内容**（正文 / 思考有字，或已发出工具调用）。
-     *
-     * 命中就把 `retries` 清零 —— 上游已经正常工作了，之后若再失败属于**新的一段**故障，
-     * 不该继续吃开头几次抖动消耗掉的额度（见 `retries` 的注释）。
-     *
-     * ⚠️ 判据只认「带内容的事件」：`finish` / `usage` 这类收尾事件**不算**。空响应尝试
-     * 也会收到 `finish`，拿它当产出就等于给「上游永远回空」开了无限重试（次数永远不涨）。
-     */
-    const stepsAtAttemptStart = resumeSteps
+    /** 用于最终错误展示，不参与 Pi 的重试计数。 */
     let attemptProduced = false
     /**
      * 这条错误是不是**已经下发给前端**了。有产出时不攒着、当场下发，收尾处就不能再说一遍
@@ -1400,7 +1295,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
     try {
       // ⚠️ 构造 Agent 也要放进 try：模型配置 / 传输解析失败要在这里收敛成错误事件，
       // 放在外面会让整轮**一个事件都不发**（前端只能干等，日志里也看不到原因）
-      // 子智能体（subagent）：每次尝试都现建，和父 agent 同一节奏；不启用时 undefined，
+      // 子智能体（subagent）：随本轮装配，不在请求重试时重建；不启用时 undefined，
       // 不挂 `agents` 也不传 `delegation`。
       // 工具调用关掉的模型也不挂子智能体 —— 派活本身就是一个工具，下发了也用不了。
       /**
@@ -1414,28 +1309,18 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       if (compactedTo !== undefined && compactedAtWindow === undefined) {
         compactedAtWindow = windowOf()
       }
-      /** 本次尝试的**起点**：有断点就接着上一次失败的那一步，没断点才按老路走。 */
       /**
        * 内联附件（base64）的**整轮**预算：主历史的组装与运行中插话共用一份，
        * 同一张图跨多次组装只扣一次（见 `createInlineBudget`）。
-       * 每次「尝试」各建一份 —— 重试是从全量历史重新起跑。
+       * 整轮只建一份，Pi 原生重试复用已经组装好的输入。
        */
       const inlineBudget = createInlineBudget()
       let messages: EngineMessages
-      const retryInput = resumeMessages ?? (piSession.turn ? piFirstRequest : undefined)
-      if (retryInput) {
-        messages = retryInput
-      } else if (compactedInput) {
-        messages = [...compactedInput]
-      } else {
-        const groups = await toModelMessageGroups(opts.history, {
-          resolveAttachment: opts.resolveAttachment,
-          inlineBudget,
-          allowImages: modelSettings.imageInput
-        })
-        messages = groups.flat()
-        userMessageIds = modelUserMessageIds(opts.history, groups)
-      }
+      const groups = await toModelMessageGroups(opts.history, {
+        resolveAttachment: opts.resolveAttachment, inlineBudget, allowImages: modelSettings.imageInput
+      })
+      messages = groups.flat()
+      userMessageIds = modelUserMessageIds(opts.history, groups)
       /**
        * 兜底值（估算）：一轮里**连一个 usage 都没收到**（立刻中止 / 上游直接失败）时，
        * 圆环至少还有个数。真正显示的值在收尾时用上游 usage 覆盖。
@@ -1488,16 +1373,10 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           messages: input,
           plugin: { ...compactScope, hooks: agentSetup.hooks, reason },
           // 文本压缩与图片附件压缩统一走 withPiCompaction，Pi 预算在其内部生效。
-          maxTailTokens: compactionTailBudget(
-            compactionWindow,
-            baseTokens,
-            opts.compactionMaxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS,
-            opts.compactionSafetyMargin
-          ),
+          maxTailTokens: 0,
           maxContextTokens: compactionThresholdTokens(compactionWindow),
           baseTokens,
           ...(opts.compactionMaxOutputTokens !== undefined ? { maxOutputTokens: opts.compactionMaxOutputTokens } : {}),
-          ...(opts.compactionSafetyMargin !== undefined ? { safetyMarginTokens: opts.compactionSafetyMargin } : {}),
           userMessageIds,
           signal: runSignal,
           /**
@@ -1609,14 +1488,13 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
               stats
             })
           : null
-      // 每次 attempt 覆盖收尾函数：重试 / 收尾时要把这一批后台派活掐掉（见上面的注释）
+      // 派活存活到本轮收尾；模型请求重试不重建或取消已启动的子任务。
       settleDelegations = delegation?.settle ?? null
 
       type EngineInput = Parameters<typeof runPiEngine>[0]
       const engineTools = { ...toolsForModel, ...(delegation?.tools ?? {}) } as EngineInput['tools']
-      /** 进入本次尝试时整轮已完成的步数（续跑时非 0）：checkpoint 的基数，见那里 */
-      /** 本次尝试的步数预算（续跑会扣掉已跑的，见下面的 `maxSteps`） */
-      const attemptBudget = Math.max(1, (opts.maxSteps ?? MAX_STEPS) - resumeSteps)
+      /** 整轮步数预算；Pi 的失败请求重试不消耗此预算。 */
+      const attemptBudget = Math.max(1, opts.maxSteps ?? MAX_STEPS)
       /**
        * 有没有工具可「禁」：`tool_choice: 'none'` 在**一个工具都没下发**时是非法请求
        * （OpenAI 明确报 tool_choice is only allowed when tools are specified）。
@@ -1629,12 +1507,10 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       const engine = runPiEngine({
         piModel: effectiveModel, piWindow: windowOf(), allowImages: modelSettings.imageInput,
         reasoning: modelSettings.reasoning,
-        piSession, resume: !!retryInput, piExtensions: opts.piExtensions, userMessageIds,
+        piSession, maxRetries, piExtensions: opts.piExtensions, userMessageIds,
         system: setupForModel.instructions,
         messages,
         tools: engineTools,
-        // 续跑会新建一个引擎，步数预算要扣掉已经跑完的：否则每续跑一次都是一份完整的
-        // `MAX_STEPS`，一个反复失败的轮次能把步数上限放大很多倍
         maxSteps: attemptBudget,
         loopGuard,
         hasPendingSteer: opts.hasPendingSteer,
@@ -1657,23 +1533,16 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
          * 工具步骤边界（下一次请求之前）。这里是唯一能安全介入的位置：
          * 1. 推一帧 `context-usage`，让圆环在一轮之内也走；
          * 2. 插件步骤上下文（时间 / 临近上限的预算）进消息尾部；最后一步由宿主钉成纯文本；
-         * 3. 消费一条运行中插话，追加成 user 消息。
-         *
-         * ⚠️ 不再需要 `isFinal` 判断 —— `prepareStep` 只在「还有下一步」时被调用。
+         * 3. 插话由 Pi steer 队列独立投递，这里只处理下一次请求的上下文。
          */
         onStepBoundary: async ({ messages: current, stepNumber, measurement, previousStep, piTokens, piMeasured }) => {
           if (previousStep) previousStepTiming = previousStep
           let next = current
           /**
-           * 记下断点：这一步已经跑完（`current` 里含它的 assistant 消息与工具结果），
-           * 下一次请求万一失败，下次尝试就从这个**完整**的消息数组接着发 —— 已完成的部分
-           * 不重跑，也就没有「整轮重来」的重复副作用。
-           *
-           * 存的是返回给引擎的 `next`（可能被插话 / 预算提醒改过），不是入参
-           * `current`：续跑要接的是**实际发出去的那份上下文**。
+           * 记下实际请求上下文，用于下一步的 token 测量校准。
            *
            * 顺带决定这一步要不要**钉成纯文本**（`toolChoice: 'none'`）：剩余步数只够这一步
-           * 时，与其让模型再发起一批工具调用、然后被 `stepCountIs` 硬停（用户拿到一个
+           * 时，与其让模型再发起一批工具调用、然后被宿主步数硬闸停下（用户拿到一个
            * 「工具跑完但没下文」的空回复），不如强制它把结论写出来。
            */
           const checkpoint = (value: EngineMessages) => {
@@ -1685,15 +1554,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
               ? old.used + estimateMessagesTokens(value.slice(old.messages.length))
               : baseTokens + estimateMessagesTokens(value)
             requestContext = { messages: [...value], used }
-            // `prepareStep` 也会在首个请求前以 stepNumber=0 调用；只有已完成至少一步时，
-            // 当前消息才是可安全续跑的检查点，原始输入不能让半截首轮输出误标为 resume。
-            if (!stepNumber && !resumeMessages) piFirstRequest = [...value]
-            if (stepNumber > 0) {
-              // 浅拷贝避免引擎后续原地修改消息数组，破坏边界快照。
-              resumeMessages = [...value]
-              // 续跑会新建引擎，stepNumber 从 0 重新数，所以加上本次尝试的步数基数。
-              resumeSteps = stepsAtAttemptStart + stepNumber
-            }
             const forceFinal =
               FORCE_FINAL_TEXT_STEP &&
               hasTools &&
@@ -1745,10 +1605,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
            * 轮中自动压缩：步边界发现占用到了触发线，就把切点之前的历史换成摘要。
            * 一轮里可以压多次 —— 前提是上一次压缩把占用压回了触发线以下、或窗口变过（见 `compactedTo`）。
            *
-           * 必须在 `checkpoint(next)` 之前 —— 续跑断点记的要是压缩后的消息，
-           * 否则下一次重试会把已经压掉的旧历史又拉回来。
+           * 必须在 `checkpoint(next)` 之前更新请求上下文，避免原生重试恢复已压掉的旧历史。
            */
-          const stepReason = await compactReason(observedContextTokens, !stepNumber && !retryInput ? 'start' : 'step')
+          const stepReason = await compactReason(observedContextTokens, !stepNumber ? 'start' : 'step')
           if (stepReason) {
             const compacted = await runCompaction(next, stepReason)
             if (compacted) {
@@ -1768,7 +1627,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           // 插件只返回文本，不接触完整历史；无插件 = 无注入，预算硬闸仍独立生效。
           // 在压缩之后、checkpoint 之前挂：续跑带实际发出的内容，合成 user 消息不作压缩轮边界。
           const stepInfo: StepContextInput = {
-            usedSteps: stepsAtAttemptStart + stepNumber,
+            usedSteps: stepNumber,
             maxSteps: opts.maxSteps ?? MAX_STEPS,
             elapsedMs: Math.max(0, performance.now() - monotonicStartedAt),
             ...(previousStepTiming ? { previousStep: previousStepTiming } : {})
@@ -1776,30 +1635,29 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           const stepText = agentSetup.hooks.waterfall(HOOKS.stepContext, [stepInfo], () => '')
           next = applyStepContext(next, stepText)
 
-          const steer = (await opts.pollSteer?.()) ?? null
-          if (!steer) return checkpoint(next)
-          loopGuard.reset()
-          steered = true
-          // 先广播再注入：服务端据此记下「parts 到此为止」的切片边界。
-          opts.onEvent?.({ type: 'user-injected', message: steer })
+          return checkpoint(next)
+        },
+        pollSteer: async () => {
+          const steer = await opts.pollSteer?.()
+          if (!steer) return null
           const steerText = steer.parts
             .filter((p) => p.type === 'text')
             .map((p) => p.text)
             .join('\n')
             .trim()
           /**
-           * 插话带的附件：这里是 **ModelMessage** 的 part 形状（与 `toModelMessages`
+           * 插话带的附件：这里是 Pi **Message** 的 part 形状（与 `toModelMessages`
            * 产出的那条路一致）。写错形状**不会报错**，附件会被静默丢掉。
            */
           const allSteerFiles = steer.parts.flatMap((p) =>
             p.type === 'file' ? [{ mediaType: p.mediaType, url: p.url, name: p.name }] : []
           )
-          // 模型不收图片：插话里的图片同样摘掉，并在框题里明说（与 toModelMessages 同口径）
+          // 模型不收图片：插话里的图片同样摘掉，并附说明（与 toModelMessages 同口径）
           const steerFiles = modelSettings.imageInput
             ? allSteerFiles
             : allSteerFiles.filter((f) => !f.mediaType.startsWith('image/'))
           const omittedSteerImages = allSteerFiles.length - steerFiles.length
-          // 只带附件、没写文字的插话：框题里补一句，免得模型看到一条空的「插话」正文
+          // 只带附件、没写文字的插话：补一句说明，免得模型看到一条空的「插话」正文
           const steerBody =
             [
               steerText,
@@ -1822,52 +1680,22 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
             // 插话会与完整历史一起进入下一次请求，历史已发过的同 URL 附件不再重复内联。
             omitCounted: true
           })
-          // 形状由 `attachmentParts` 统一产出（FilePart），这里只负责拼成一条消息
-          const steerContent: unknown[] = [...steerAttachments.parts]
-          for (const note of steerAttachments.notes) {
-            steerContent.push({ type: 'text', text: note })
+          // 只整理宿主附件说明；插话语义、排队与输入 hook 交给 Pi，不追加任务方向指令。
+          return {
+            text: [steerBody, ...steerAttachments.notes,
+              ...steerAttachments.parts.flatMap(part => part.type === 'text' ? [part.text] : [])]
+              .filter(Boolean).join('\n'),
+            images: steerAttachments.parts.flatMap(p => p.type === 'image' ? [p] : []),
+            onDelivered: () => {
+              userMessageIds.push(steer.id)
+              emitEvent({ type: 'user-injected', message: steer })
+            }
           }
-          /**
-           * ⚠️ 注入给模型的文本必须**带框**：插话是一条普通 user 消息，而模型天然把
-           * 「最后一条 user 消息」当成当前任务 —— 原样发的话，用户一句问话就会把整轮
-           * 任务接管过去。框里点明「这是运行中插话、不是新任务」，末尾再禁掉复述
-           * （不写这句时模型每轮续跑都会先客套 + 照抄插话原文）。
-           *
-           * 只改**模型上下文**：`user-injected` 广播出去的那条与落盘历史都保持用户原话。
-           */
-          steerContent.push({
-            type: 'text',
-            text:
-              `[User follow-up while the task is running]\n${steerBody}\n` +
-              '(This is a follow-up during the current task, not a new task. Incorporate it into the ongoing work: answer it if needed or adjust direction, while continuing the original task. Do not restart from scratch or abandon the original task. ' +
-              'Do not begin your reply by repeating or quoting the follow-up or this heading; the user has already seen it. Continue working directly and mention it briefly at most.)'
-          })
-          next = [
-            ...next,
-            { role: 'user', content: steerContent } as unknown as EngineInput['messages'][number]
-          ]
-          userMessageIds.push(steer.id)
-          // 插话后的上下文也记下来（`steered` 会让这一轮不再自动重试，这里是防御性的）
-          return checkpoint(next)
         }
       })
       // 引擎在原始 SDK 流上处理中止，生成器退出时会同步结算 engine.done。
       for await (const event of engine.events) {
-        /**
-         * 流内 `error` = **这次请求失败了**（引擎把上游 / AI SDK 的 error part 原样转出来，
-         * 典型是上游限流 / 断网，如 `AI_APICallError: concurrency reached, current: 11, limit: 10`）。
-         * 主循环已关掉 AI SDK 自己的重试（`engine.ts` 的 `maxRetries: 0`），所以这里是
-         * **第一次**失败的原话，不会再包一层 `Failed after 3 attempts. Last error: …`。
-         *
-         * ⚠️ 一个内容都没产出的尝试里**不能当场把它下发**：否则收尾时的空响应提示与
-         * 原始错误各挂一颗「重新加载」，同一个故障被说了两遍。
-         * 所以先攒进 `attemptError`，收尾时按一次失败统一处理（文案优先用上游原文）。
-         *
-         * 已经产出过内容的**当场下发**（让用户知道后半截为什么停了），但同样记进
-         * `attemptError`：这一轮其实**没跑完**（典型是模型要多步续写时，下一步请求撞上
-         * 并发上限 / 断网，AI SDK 自己重试到顶）。收尾必须按失败处理，不能报成
-         * `done` —— 否则半截回复被当成完整回答落盘，只剩一句不知所以的 `⚠️ `。
-         */
+        // Pi 已耗尽原生重试才会传来最终 error；无产出时先缓冲，统一在收尾报告。
         if (event.type === 'error') {
           attemptError = event.message
           if (!attemptProduced) {
@@ -1877,13 +1705,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           }
           errorSent = true
         }
-        /**
-         * 记下「这次尝试产出了实质内容」（只判一次）。真正拿它清零重试计数的是 catch 里的
-         * 重试分支 —— 那里才知道这份产出**留不留得住**（能不能续跑）。
-         *
-         * 正文 / 思考判空串：上游常常先发一个 `delta: ''` 的占位，那不是「回复了内容」，
-         * 认它会让「空响应 + 空增量」的故障无限重试。
-         */
+        // 仅标记可见输出；空串增量不算已经产出。
         if (
           !attemptProduced &&
           (event.type === 'tool-call' ||
@@ -1892,7 +1714,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         ) {
           attemptProduced = true
         }
-        if (event.type === 'tool-call') toolExecuted = true
         const now = Date.now()
         /**
          * 生成窗口：**只累计有输出增量的时间片**（见 `TurnGenClock`）。
@@ -1920,8 +1741,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       await settleDelegations?.()
       settleDelegations = null
       /**
-       * 上游已上报的用量：**失败的尝试也要收下**。下面马上就要 throw，`finished` 出了 try
-       * 就取不到了，而断点续跑要靠这份 usage 累加（失败那几段白烧的 token 也得显示）。
+       * Pi 引擎已累计整轮用量（含失败请求）；出错前也要收下，避免最终统计漏掉已消耗 token。
        */
       if (!rawUsage) {
         rawUsage = normalizeUsage(finished.totalUsage)
@@ -1930,13 +1750,11 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         const failure = streamFailure(finished.finishReason)
         if (failure && !failure.retryable) throw new Error(failure.message)
         const message = attemptError ?? failure?.message
-        if (message !== undefined) throw attemptFailure(message)
+        if (message !== undefined) throw new Error(message)
         if (!attemptProduced && !finished.loopStop && ['other', 'stop'].includes(finished.finishReason)) {
-          throw attemptFailure(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`)
+          throw new Error(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`)
         }
       }
-      // 续跑前那几段白烧的 token 一并计入（finish 帧只报最后一段的话，用户看到的数会少一截）
-      rawUsage = mergeRawUsage(carriedUsage, rawUsage)
       // 与步骤边界完全同口径。部分 usage 只用于计费，不得把圆环覆盖成输出 token 数。
       const finalMeasuredTokens = measuredContextTokens(finished.lastStepUsage)
       const baseline = requestContext
@@ -1981,17 +1799,17 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        *   还想继续，只是没机会了。
        * - `finished.steps >= attemptBudget && finishReason === 'tool-calls'`：没钉住
        *   （关掉了 `FORCE_FINAL_TEXT_STEP`，或网关不认 `tool_choice`）时由
-       *   `stepCountIs` 硬停，特征是最后一步仍然是「工具调用」。
+       *   宿主步数硬闸停下，特征是最后一步仍然是「工具调用」。
        *
-       * 步数用**整轮累计**（续跑前那几段也算），用户看到的是「这一轮一共跑了多少步」。
+       * 步数用整轮成功请求数，原生重试不消耗该预算。
        */
       const hitStepLimit =
         !runSignal.aborted &&
         (forcedWrapUp || (finished.steps >= attemptBudget && finished.finishReason === 'tool-calls'))
       const stop = finished.loopStop
-        ? { ...finished.loopStop, steps: stepsAtAttemptStart + finished.steps }
+        ? { ...finished.loopStop, steps: finished.steps }
         : hitStepLimit
-        ? { stopReason: 'max-steps' as const, steps: stepsAtAttemptStart + finished.steps }
+        ? { stopReason: 'max-steps' as const, steps: finished.steps }
         : undefined
       emitEvent({
         type: 'finish',
@@ -2002,15 +1820,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       return finish('done', usage, undefined, stop)
     } catch (err) {
       /**
-       * 出错 / 被中止也要收派活：这条路的出口（重试或收场）不会再有下一步请求，
-       * 后台子智能体留着就是白烧 token、派活卡永远转圈。`settle` 内部吞掉一切，
-       * 不影响下面的错误判定与重试决策。
+       * 最终出错 / 被中止也要收派活：此时不会再有下一步请求。
+       * `settle` 内部处理清理错误，不影响本轮错误判定。
        */
       clearWatchdogs()
       await settleDelegations?.()
       settleDelegations = null
-      // 失败尝试的用量先并进来：下面算 usage、以及「续跑时累加白烧的 token」都以它为准
-      rawUsage = mergeRawUsage(carriedUsage, rawUsage)
       const message = describeError(err)
       // 异常 / 中止时也要把已经产出的 token 补推出去（见上面 rawUsage 的注释）
       const usage = rawUsage
@@ -2025,59 +1840,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       if (runSignal.aborted) {
         emitEvent({ type: 'finish', finishReason: 'aborted', ...finishTiming(usage) })
         return finish('aborted', usage)
-      }
-      /**
-       * 可重试的这一次请求（网络中断 / 上游空响应）→ 退避后重来。重来的方式有两种：
-       *
-       * - **断点续跑**（`resumeMessages` 非空）：上一次尝试已经跑完若干步，那些步骤的
-       *   assistant 消息与工具结果都在断点里，接着**失败的那一步**重新发请求即可。已完成
-       *   的工具不会重跑，所以「执行过工具」不再是否决项 —— 这正是它存在的意义。
-       * - **整轮重来**（没有断点，通常是第一步就失败）：老路，前端把这次尝试的输出清掉。
-       *
-       * 两种都发同一条 `retry` 事件，靠 `resume` 区分前端要不要清空已渲染的内容。
-       */
-      const canResume = resumeMessages !== null
-      /**
-       * 这一段失败之前**已经产出过内容、且这份内容留得住**（能续跑，前端不清空）→ 重试
-       * 计数清零，重新计。
-       *
-       * 语义从「整轮累计」改成「连续失败次数」（用户要求）：上游既然正常吐过内容，之后
-       * 撞上限流就是新的一段故障，理应重新给足 `maxRetries`。否则开头几次抖动把额度吃光，
-       * 走到中途再失败时一次机会都不剩 —— 也就是「开头重试两次，后面直接报错」。
-       *
-       * ⚠️ 两个限定缺一不可：
-       * - `canResume`：**整轮重来**会把这次尝试的输出整个清掉（前端清空、模型也当没发生），
-       *   那不算「回复了内容」；拿它清零就成了「吐半截就断」的无限重试（`agent.test.ts`
-       *   里那条「半截正文 + 失败 → 重跑整轮」的用例正是在钉这个上限）。
-       * - `attemptProduced`：只判能续跑还不够 —— 续跑起点是上一次留下的断点，这一次请求
-       *   一个字节都没吐就撞限流（并发上限一直没降下来时就是这样）若也清零，同样会无限重试。
-       */
-      // 同一断点的半截正文不会进入续跑上下文，不算推进；否则反复断流会无限重试。
-      if (canResume && attemptProduced && resumeSteps > stepsAtAttemptStart) retries = 0
-      if (
-        isRetryableAttemptError(err) &&
-        !steered &&
-        (canResume || !toolExecuted) &&
-        retries < maxRetries
-      ) {
-        retries += 1
-        carriedUsage = rawUsage
-        emitEvent({
-          type: 'retry',
-          attempt: retries,
-          // Infinity 无法 JSON 序列化：不限制时用 null 表示
-          maxRetries: Number.isFinite(maxRetries) ? maxRetries : null,
-          // 失败原文一并带上：前端那条提示据此说明「为什么在重试」（限流 / 断网 / 空响应）
-          message,
-          ...(canResume ? { resume: true } : {})
-        })
-        const waited = await sleepWithSignal(retryDelayMs(retries), runSignal)
-        // 退避期间用户点了停止：按中止收场，不再重试
-        if (!waited) {
-          emitEvent({ type: 'finish', finishReason: 'aborted', ...finishTiming(usage) })
-          return finish('aborted')
-        }
-        continue
       }
       // 有产出的那次尝试里，这条错误已经随流下发过（见流循环的 error 分支）—— 别再补一条
       if (!errorSent) emitEvent({ type: 'error', message })

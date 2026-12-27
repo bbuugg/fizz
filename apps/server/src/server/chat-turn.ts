@@ -809,14 +809,14 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         turnStop = { stopReason: event.stopReason, steps: event.steps ?? 0, ...(event.loop ? { loop: event.loop } : {}) }
       }
     }
-    // 内容折叠(聊天 / 助手共用,见 `agent-parts.ts`):tool-call-delta 不落盘、retry 按
-    // 整轮重来 / 断点续跑分别「全清」与「回滚到最后一次工具结果」,其余按形状归位;
+    // 内容折叠（聊天 / 助手共用，见 agent-parts.ts）：tool-call-delta 不落盘；
+    // Pi retry 回滚到真实请求检查点，ACP 无检查点时按原工具边界回滚。
     // 帧本身照旧下发(前端要的就是它)。
     foldEventIntoParts(assistantParts, event)
     emit(run, { type: 'event', requestId, event })
   }
 
-  const runAiSdkTurn = async (): Promise<RunAgentResult> => {
+  const runPiTurn = async (): Promise<RunAgentResult> => {
     /**
      * 这一轮额外挂的能力，全部走**插件**通道（`RunAgentOptions.plugins`）。
      *
@@ -1207,7 +1207,6 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       ...(maxSteps !== undefined ? { maxSteps } : {}),
       subagentIdleTimeoutMs: prefs.subagentIdleTimeoutMs,
       compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,
-      compactionSafetyMargin: prefs.compactionSafetyMargin,
       signal: run.controller.signal,
       onEvent,
       // 运行中插话：每个工具步骤边界从 run 的收件箱消费一条（agent 侧注入并强制续跑）。
@@ -1308,7 +1307,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
             markDirty(['acpAgents'])
           }
         })
-      : runAiSdkTurn()
+      : runPiTurn()
 
   const persistAssistant = (parts: AgentChatMessage['parts']): void => {
     // ACP 收尾同样持久化进应用时间线；原生历史仅用于续接该 Agent。

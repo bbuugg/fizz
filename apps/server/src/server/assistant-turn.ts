@@ -183,7 +183,6 @@ async function startAssistantTurnReserved(
     ...(maxRetries !== undefined ? { maxRetries } : {}),
     subagentIdleTimeoutMs: prefs.subagentIdleTimeoutMs,
     compactionMaxOutputTokens: prefs.compactionMaxOutputTokens,
-    compactionSafetyMargin: prefs.compactionSafetyMargin,
     signal: run.controller.signal,
     onEvent
   })

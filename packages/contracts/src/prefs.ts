@@ -57,8 +57,6 @@ export const PREF_KEYS = [
   'fizz.web.toolCallConcurrency',
   /** 摘要最大生成 token 数（256..8192，默认 2048） */
   'fizz.web.compactionMaxOutputTokens',
-  /** 本地 token 估算安全余量（0..10000，默认 1024） */
-  'fizz.web.compactionSafetyMargin',
   /** 子智能体空闲看门狗（**秒**，0 = 关闭，默认 120） */
   'fizz.web.subagentIdleTimeout',
   /** 插件 RPC 调用超时（**秒**，默认 60） */
@@ -134,11 +132,8 @@ export type PrefKey = (typeof PREF_KEYS)[number]
 
 /** 上下文压缩参数的缺省值：设置页、服务端归一化与 agent 运行时共用一份 */
 export const DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS = 2048
-export const DEFAULT_COMPACTION_SAFETY_MARGIN = 1024
 export const MIN_COMPACTION_MAX_OUTPUT_TOKENS = 256
 export const MAX_COMPACTION_MAX_OUTPUT_TOKENS = 8192
-export const MIN_COMPACTION_SAFETY_MARGIN = 0
-export const MAX_COMPACTION_SAFETY_MARGIN = 10000
 /** 超时转后台后的任务硬上限（分钟）：默认 30 分钟，最长 1 年；设置页 / 归一化 / 运行时共用一份 */
 export const DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN = 30
 export const MIN_BACKGROUND_HARD_TIMEOUT_MIN = 1
@@ -551,7 +546,6 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.loopGuard': loopGuardCodec,
   'fizz.web.toolCallConcurrency': intInRange(MIN_TOOL_CALL_CONCURRENCY, MAX_TOOL_CALL_CONCURRENCY),
   'fizz.web.compactionMaxOutputTokens': intInRange(MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS),
-  'fizz.web.compactionSafetyMargin': intInRange(MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN),
   'fizz.web.subagentIdleTimeout': intInRange(0, MAX_SUBAGENT_IDLE_TIMEOUT_SEC),
   'fizz.web.pluginRpcTimeout': intInRange(1, MAX_PLUGIN_RPC_TIMEOUT_SEC),
   'fizz.web.containerWakeTimeout': intInRange(1, MAX_CONTAINER_WAKE_TIMEOUT_SEC),
@@ -612,7 +606,6 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.loopGuard': JSON.stringify(DEFAULT_LOOP_GUARD),
   'fizz.web.toolCallConcurrency': '3',
   'fizz.web.compactionMaxOutputTokens': String(DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS),
-  'fizz.web.compactionSafetyMargin': String(DEFAULT_COMPACTION_SAFETY_MARGIN),
   'fizz.web.subagentIdleTimeout': String(DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC),
   'fizz.web.pluginRpcTimeout': String(DEFAULT_PLUGIN_RPC_TIMEOUT_SEC),
   'fizz.web.containerWakeTimeout': String(DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC),

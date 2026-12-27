@@ -1,6 +1,6 @@
 /** 防回归：合并后各模块按配置装配/卸载，远端边界在调用期生效，容器不重复注入宿主提示词。 */
 import { describe, expect, it, vi } from 'vitest'
-import { asSchema, jsonSchema } from 'ai'
+import type { ToolParameters } from '@fizz/plugin'
 import { createAppContext, HooksService, PromptService, RpcService, ToolsService, WorkspaceService, withPluginCallContext } from '@fizz/plugin'
 import plugin from './server'
 import containerPlugin from './container'
@@ -69,7 +69,7 @@ describe('Agent 增强装配', () => {
     reads.project.mockClear()
     reads.memory.mockClear()
     const ctx = context()
-    const original = { inputSchema: jsonSchema({ type: 'object', properties: {} }), execute: async () => 'ok' }
+    const original = { parameters: { type: 'object', properties: {} }, execute: async () => 'ok' }
     ctx.tools.register('work', original)
     const config: EnhancementConfig = { 'context-injection.prompt': '本地约定' }
     try {
@@ -87,8 +87,8 @@ describe('Agent 增强装配', () => {
         const tools = await ctx.tools.applyDecorators(ctx.tools.build())
         expect(tools).toHaveProperty('todowrite')
         expect(tools).toHaveProperty('memory')
-        const work = tools.work as { inputSchema: Parameters<typeof asSchema>[0] }
-        expect((await asSchema(work.inputSchema).jsonSchema).properties).toHaveProperty('intent')
+        const work = tools.work as { parameters: ToolParameters }
+        expect(work.parameters.properties).toHaveProperty('intent')
       })
     } finally { await ctx.dispose() }
   })

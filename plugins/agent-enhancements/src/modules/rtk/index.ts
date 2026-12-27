@@ -12,7 +12,7 @@
  *
  *   - 它在**审批闸外层**（`packages/agent/src/agent.ts` 先 `wrapToolsWithApproval`、
  *     后 `wrapToolsWithHooks`），所以确认卡上显示的就是**真正要跑的那条**命令；
- *   - 它不改模型的 tool-call 入参（AI SDK 早已记录），历史里永远是 `git status`，
+ *   - 它不改模型的 tool-call 入参（Pi 已记录），历史里永远是 `git status`，
  *     上下文不会被 `rtk` 前缀污染。
  *
  * ## ⚠️ 监听器必须同步

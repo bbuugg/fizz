@@ -9,7 +9,7 @@
  * **同一个回合继续往下跑**。机制由调用方用不同的 sink 实现。
  */
 
-import { tool, type ToolSet } from 'ai'
+import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import type { AskFollowupAnswer } from '@fizz/contracts/types'
 
@@ -93,7 +93,7 @@ export function buildAskFollowupTool(
         '"<ask>..."). Only use this tool when you are highly uncertain and must clarify ' +
         'the issue with the user. You should prefer resolving the problem through reasoning and other tools ' +
         'whenever possible.',
-      inputSchema: z.object({
+      parameters: z.object({
         title: z
           .string()
           .optional()

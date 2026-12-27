@@ -5,12 +5,10 @@
  * - token 估算带 CJK 加权，纯 ASCII 结果与 pi 原式逐字节一致；
  * - 请求环境指纹只描述模型可见内容，不含凭据。
  */
-import { asSchema } from 'ai'
 import { createHash } from 'node:crypto'
 import { DEFAULT_CONTEXT_WINDOW } from '@fizz/contracts/types'
 import type { AiModelConfig } from '@fizz/contracts/types'
-import type { ModelMessage } from 'ai'
-import { toolOutputFiles, toolOutputText } from './tool-output'
+import type { Message } from '@earendil-works/pi-ai'
 
 /**
  * pi 的 `calculateContextTokens`（`core/compaction/compaction.ts`）：把一条助手消息的
@@ -18,7 +16,7 @@ import { toolOutputFiles, toolOutputText } from './tool-output'
  *
  * ⚠️ 字段映射别照抄 pi 的四项相加：
  * - pi 的 `Usage` 把缓存拆在 `input` **之外**：`input + cacheRead + cacheWrite + output`；
- * - fizz 拿到的 AI SDK usage 里 `inputTokens` **已经包含**缓存命中的部分，
+ * - Fizz 流事件的 usage 里 `inputTokens` **已经包含**缓存命中的部分，
  *   `cachedInputTokens` 只是它的子集 —— 再加一遍就是重复计数。
  *
  * 所以等价式是 `totalTokens || inputTokens + outputTokens`。
@@ -48,7 +46,7 @@ export function measuredContextTokens(usage: unknown): number | undefined {
 
 /** 首步只复用实际相同的历史前缀；编辑、切模型后自然失效，允许真实下降。 */
 export function reuseContextMeasurement(
-  messages: ModelMessage[], environment: string,
+  messages: Message[], environment: string,
   measurement: import('@fizz/contracts/types').TurnUsage['contextMeasurement']
 ): number | undefined {
   if (!measurement || measurement.environment !== environment ||
@@ -120,35 +118,17 @@ const ESTIMATED_IMAGE_TOKENS = 1200
  * ⚠️ 这里**直接产 token**，不再是「先数字符再除 4」：CJK 加权后除数是可变的
  * （见 `estimateTokens`），先合并字符数再除会把宽窄字符混在一起算错。
  */
-function estimateMessageTokens(m: ModelMessage): number {
+function estimateMessageTokens(m: Message): number {
   const { content } = m
   if (typeof content === 'string') return estimateTokens(content)
   if (!Array.isArray(content)) return 0
   let tokens = 0
-  for (const part of content as Array<{ type: string } & Record<string, unknown>>) {
+  for (const part of content) {
     switch (part.type) {
-      case 'text':
-      // pi 把 thinking 也算进上下文（它确实占 token）
-      case 'reasoning':
-        tokens += estimateTokens(String(part.text ?? ''))
-        break
-      case 'image':
-        tokens += ESTIMATED_IMAGE_TOKENS
-        break
-      case 'file':
-        if (String(part.mediaType ?? '').startsWith('image/')) tokens += ESTIMATED_IMAGE_TOKENS
-        break
-      case 'tool-call':
-        tokens += estimateTokens(
-          String(part.toolName ?? '') + JSON.stringify(part.input ?? {})
-        )
-        break
-      case 'tool-result':
-        tokens += estimateTokens(toolOutputText(part.output))
-        tokens += toolOutputFiles(part.output).filter(file => /^image(?:\/|$)/.test(file.mediaType)).length * ESTIMATED_IMAGE_TOKENS
-        break
-      default:
-        break
+      case 'text': tokens += estimateTokens(part.text); break
+      case 'thinking': tokens += estimateTokens(part.thinking); break
+      case 'image': tokens += ESTIMATED_IMAGE_TOKENS; break
+      case 'toolCall': tokens += estimateTokens(part.name + JSON.stringify(part.arguments)); break
     }
   }
   return tokens
@@ -159,7 +139,7 @@ function estimateMessageTokens(m: ModelMessage): number {
  *
  * 逐条求和 —— 与 pi 的 `sumTokens` 一致（不是先把总字符数加完再除）。
  */
-export function estimateMessagesTokens(messages: ModelMessage[]): number {
+export function estimateMessagesTokens(messages: Message[]): number {
   let sum = 0
   for (const m of messages) sum += estimateMessageTokens(m)
   return sum
@@ -176,9 +156,10 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 
-export function contextMessagesDigest(messages: ModelMessage[]): string {
+export function contextMessagesDigest(messages: Message[]): string {
   const normalized = messages.map((message) => ({
     role: message.role,
+    ...(message.role === 'toolResult' ? { toolCallId: message.toolCallId, toolName: message.toolName, isError: message.isError } : {}),
     content: typeof message.content === 'string'
       ? [{ type: 'text', text: message.content }]
       : message.content.map((part) => {
@@ -224,27 +205,13 @@ export function contextUsed(realWithTail: number, fallbackEstimate: number): num
 /**
  * 把一条工具定义折成「模型实际看到的那部分文本」：描述 + 入参 JSON Schema。
  *
- * 拿不到 schema（不是 AI SDK 工具 / schema 是懒加载的 thenable 且 await 失败 / 转换抛错）
- * 就只算描述：宁可低估，也不要因为一个估不准的工具把整轮对话搞挂。
+ * 工具参数已是 Pi 使用的普通 JSON Schema；缺少参数时只计算描述。
  */
 async function toolToText(tool: unknown): Promise<string> {
   if (!tool || typeof tool !== 'object') return ''
-  const t = tool as { description?: unknown; inputSchema?: unknown }
-  const parts: string[] = [typeof t.description === 'string' ? t.description : '']
-  if (t.inputSchema) {
-    try {
-      const schema = asSchema(t.inputSchema as never) as { jsonSchema?: unknown }
-      const raw = schema?.jsonSchema
-      const resolved =
-        raw && typeof (raw as PromiseLike<unknown>).then === 'function'
-          ? await (raw as PromiseLike<unknown>)
-          : raw
-      if (resolved) parts.push(JSON.stringify(resolved))
-    } catch {
-      // 认不出来的 schema：只留描述（见函数注释）
-    }
-  }
-  return parts.filter(Boolean).join('\n')
+  const t = tool as { description?: unknown; parameters?: unknown }
+  return [typeof t.description === 'string' ? t.description : '',
+    t.parameters ? JSON.stringify(t.parameters) : ''].filter(Boolean).join('\n')
 }
 
 /**
@@ -260,7 +227,7 @@ export async function estimateBaseTokens(
 ): Promise<number> {
   let total = estimateTokens(instructions)
   for (const tool of Object.values(tools)) {
-    // 渐进加载（内置插件 mcp-tool-search / AI SDK deferLoading）：这些工具的 schema 本轮
+    // 渐进加载（内置插件 mcp-tool-search 的 deferLoading）：这些工具的 schema 本轮
     // 默认不下发，由 tool_call 分发执行。算进来会让圆环虚高。
     if (isDeferredTool(tool)) continue
     total += estimateTokens(await toolToText(tool))
@@ -268,7 +235,7 @@ export async function estimateBaseTokens(
   return total
 }
 
-/** AI SDK 的 `deferLoading: true`：工具定义默认不随请求下发 */
+/** 宿主的 `deferLoading: true`：工具定义默认不随请求下发 */
 function isDeferredTool(tool: unknown): boolean {
   return (
     !!tool &&

@@ -24,19 +24,12 @@
  * 工具卡标题退回工具名、提示词里那条约定也不再出现；历史里已有的标题（`part.label`）不受影响。
  *
  * ⚠️ 容器型项目的运行时也内联本文件（`docker/container-project/runtime/entry.ts`），
- * 所以只依赖 `ai` 和插件内的共享 helper；宿主 Context 仅作类型导入，不带入运行时。
+ * 所以只依赖宿主公共工具声明和插件内的共享 helper；宿主 Context 仅作类型导入，不带入运行时。
  */
 import type { Context as PluginCtx } from '@fizz/plugin'
 import { onHook } from '../../hooks'
 import { isRemoteWorkspace } from '../../workspace'
-import {
-  asSchema,
-  jsonSchema,
-  type FlexibleSchema,
-  type JSONSchema7,
-  type Schema,
-  type ToolSet
-} from 'ai'
+import type { ToolSet, ToolParameters as JSONSchema7 } from '@fizz/plugin'
 
 /** 字段名（与 `packages/tools` 读审批文案、界面读 `part.label` 都无关：那两处不认字段名） */
 export const TOOL_INTENT_FIELD = 'intent'
@@ -92,45 +85,21 @@ export async function injectIntent(tools: Record<string, unknown>): Promise<Reco
 }
 
 async function injectOne(entry: ToolSet[string]): Promise<ToolSet[string]> {
-  const raw = (entry as { inputSchema?: FlexibleSchema<unknown> }).inputSchema
-  let json: JSONSchema7
-  try {
-    // `jsonSchema` 可能是 PromiseLike（standard schema 那一路），统一 await 掉
-    json = await asSchema(raw).jsonSchema
-  } catch {
-    return entry
-  }
+  const json = entry.parameters
   if (!json || (json.type !== undefined && json.type !== 'object')) return entry
   if (typeof json.$ref === 'string') return entry
   const properties = (json.properties ?? {}) as Record<string, JSONSchema7>
   if (TOOL_INTENT_FIELD in properties) return entry
 
-  const injected = jsonSchema(
-    {
-      ...json,
-      properties: { [TOOL_INTENT_FIELD]: INTENT_PROPERTY, ...properties },
-      // 放进 required 只是给模型的强提示：运行期校验只认 `validate`（下面那层），
-      // 模型漏填不会让整轮报错，界面退回工具名当标题。
-      required: [
-        TOOL_INTENT_FIELD,
-        ...((json.required ?? []) as string[]).filter((k: string) => k !== TOOL_INTENT_FIELD)
-      ]
-    },
-    { validate: stripInjected(asSchema(raw)) }
-  ) as FlexibleSchema<unknown>
-
-  return { ...entry, inputSchema: injected } as ToolSet[string]
-}
-
-/** 先摘掉注入字段再做原校验（原 schema 可能是 `.strict()`，带着它会被判失败） */
-function stripInjected(base: Schema<unknown>) {
-  return async (value: unknown) => {
-    const raw =
-      value && typeof value === 'object' && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : {}
-    const { [TOOL_INTENT_FIELD]: _intent, ...rest } = raw
-    return base.validate ? base.validate(rest) : { success: true as const, value: rest }
+  const execute = entry.execute
+  return {
+    ...entry,
+    parameters: { ...json, properties: { [TOOL_INTENT_FIELD]: INTENT_PROPERTY, ...properties },
+      required: [TOOL_INTENT_FIELD, ...((json.required ?? []) as string[])] },
+    execute: execute ? (input, options) => {
+      const { [TOOL_INTENT_FIELD]: _intent, ...rest } = input as Record<string, unknown>
+      return execute(rest, options)
+    } : undefined
   }
 }
 

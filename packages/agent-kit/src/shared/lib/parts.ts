@@ -141,7 +141,17 @@ export function coalescePartFragments(parts: AgentMessagePart[]): {
 }
 
 /** 往 parts 尾部追加一个流事件（返回新数组，供 React 状态更新用） */
+const requestCheckpoints = new WeakMap<AgentMessagePart[], AgentMessagePart[]>()
+
 export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): AgentMessagePart[] {
+  const checkpoint = event.type === 'request-start' ? structuredClone(parts) : requestCheckpoints.get(parts)
+  const next = event.type === 'request-start' ? [...parts]
+    : event.type === 'retry' && checkpoint ? structuredClone(checkpoint) : applyContentEvent(parts, event)
+  if (checkpoint) requestCheckpoints.set(next, checkpoint)
+  return next
+}
+
+function applyContentEvent(parts: AgentMessagePart[], event: AgentStreamEvent): AgentMessagePart[] {
   const next = [...parts]
 
   switch (event.type) {
@@ -378,6 +388,7 @@ export function applyEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       return next
     // context-usage 不是内容：它是 agent 报的上下文占用快照，
     // 由 handleFrame 挂到消息的 `contextUsage` 字段上，parts 里不留痕。
+    case 'request-start':
     case 'context-usage':
       return next
     // user-injected 也不是内容增量：它携带一条**完整的** user 消息，由 handleFrame

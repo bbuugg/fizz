@@ -66,7 +66,7 @@
  * 容器 / 无界面部署用的是**同一个**设置页（同一个 server 托管 web 产物），不需要第二套入口。
  */
 import { z } from 'zod'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 
 /** 企业微信 markdown 的 `content` 上限（字节；超了直接 400） */
 const MAX_CONTENT_BYTES = 4096
@@ -414,7 +414,7 @@ export default {
         'notify',
         tool({
           description: settings.notifyDescription,
-          inputSchema: z.object({
+          parameters: z.object({
             content: z.string().describe('消息正文（markdown）。想 @ 人就在正文里写 <@userid> 或 <@all>'),
             title: z
               .string()

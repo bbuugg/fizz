@@ -34,10 +34,22 @@ export function excerptOf(parts: AgentChatMessage['parts'], max = 120): string |
  * - tool-call-delta:只喂流式渲染,不进落盘形状(落盘以完整 tool-call 的 input 为准);
  * - subagent-start / subagent-event / subagent-end:派活卡上的**子智能体过程记录**,
  *   子 run 的事件递归折叠进 `part.delegation.parts`(与主消息同一套形状,所以**会落盘**);
- * - retry:整轮重来丢掉失败尝试已累积的输出;断点续跑(`resume`)只回滚到最后一个工具结果;
+ * - request-start / retry:检查点回滚失败请求的局部输出；无检查点的 ACP 仍使用工具边界回滚;
  * - finish / context-usage:不产生 part(finish 的 usage 由调用方自行采集)。
  */
+const requestCheckpoints = new WeakMap<AgentMessagePart[], AgentMessagePart[]>()
+
 export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStreamEvent): void {
+  if (event.type === 'request-start') {
+    requestCheckpoints.set(parts, structuredClone(parts))
+    return
+  }
+  const checkpoint = requestCheckpoints.get(parts)
+  if (event.type === 'retry' && checkpoint) {
+    parts.splice(0, parts.length, ...structuredClone(checkpoint))
+    return
+  }
+
   if (event.type === 'compaction-delta' || event.type === 'compaction-end' || event.type === 'compaction-abort') {
     // 压缩摘要随本轮助手消息落盘：刷新后仍能看见、且模型上下文重建时认得这个锚点
     foldCompactionEvent(parts, event)

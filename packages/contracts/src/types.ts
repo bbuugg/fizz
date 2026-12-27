@@ -813,7 +813,7 @@ export function isContainerWorkspace(
  * 一轮对话的用量与耗时统计。
  *
  * 每轮结束后展示在助手消息下方，并**随消息一起落盘**（刷新后仍在）。字段由服务端从
- * AI SDK 的 usage 采集；`tps` 也在服务端算好（= outputTokens ÷ 生成窗口秒数），
+ * Pi 的 usage 采集；`tps` 也在服务端算好（= outputTokens ÷ 生成窗口秒数），
  * 免得各端各算一遍、口径还不一致。
  */
 export interface TurnUsage {
@@ -2062,6 +2062,8 @@ export type AgentStreamEvent =
       /** 这一轮实际跑了多少步（只有 `stopReason` 存在时给） */
       steps?: number
     }
+  /** 当前请求的回滚锚点。只用于重试，不落盘；先于本次请求的所有内容增量。 */
+  | { type: 'request-start' }
   | { type: 'error'; message: string }
   | {
       /**
@@ -2203,7 +2205,7 @@ export interface AgentConfirmInput {
   options?: AgentConfirmOption[]
 }
 
-/** 一轮 agent 运行的结果（ai-sdk 与 ACP 两个后端共用同一形状） */
+/** 一轮 agent 运行的结果（内置 Pi 与 ACP 两个后端共用同一形状） */
 export interface RunAgentResult {
   finishReason: 'done' | 'error' | 'aborted'
   error?: string

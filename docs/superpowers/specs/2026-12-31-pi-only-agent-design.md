@@ -1,3 +1,5 @@
+> 后续修订：AI SDK 兼容路径已退役，以 [Pi 原生收敛设计](./2026-12-31-pi-native-agent.md) 为准。下文保留为历史设计记录。
+
 # 方案 C：内置 Agent 统一使用 Pi
 
 设计基线：`8865f4de`。目标是删除 Fizz Native 的多步执行循环，不是把 Native 藏在设置后面。所有内置主、子任务的工具循环都由 Pi AgentSession 驱动。外部 ACP Agent 及其独立会话协议不变。

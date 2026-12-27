@@ -9,7 +9,7 @@ import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import { writeClipboard } from "@fizz/agent-kit/shared/lib/clipboard";
 import { CodeBlock as TraceCodeBlock, CodeBlockContent } from "@fizz/ui/code-block";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import type { ToolUIPart } from "ai";
+import type { ToolDisplay } from "@fizz/agent-kit/shared/ai-elements/types";
 import {
   ArrowRightLeftIcon,
   BellIcon,
@@ -75,8 +75,8 @@ export const Tool = ({ className, ...props }: ToolProps) => (
 
 export type ToolHeaderProps = {
   title?: string;
-  type: ToolUIPart["type"];
-  state: ToolUIPart["state"];
+  type: ToolDisplay["type"];
+  state: ToolDisplay["state"];
   /**
    * ACP 工具类别（`toolCall.kind`：read / edit / execute …）。
    *
@@ -157,10 +157,10 @@ export type ToolHeaderProps = {
   className?: string;
 };
 
-const RUNNING_STATES = new Set<ToolUIPart["state"]>(["input-streaming", "input-available"]);
+const RUNNING_STATES = new Set<ToolDisplay["state"]>(["input-streaming", "input-available"]);
 const STATUS_SHRINK = "shrink-[99]";
 
-const STATUS_LABELS: Record<ToolUIPart["state"], string> = {
+const STATUS_LABELS: Record<ToolDisplay["state"], string> = {
   "input-streaming": "正在生成参数",
   "input-available": "执行中",
   "approval-requested": "等待审批",
@@ -860,7 +860,7 @@ export type ToolContentProps = ComponentProps<typeof TraceCollapsibleContent>;
 export const ToolContent = TraceCollapsibleContent;
 
 export type ToolInputProps = ComponentProps<"div"> & {
-  input: ToolUIPart["input"];
+  input: ToolDisplay["input"];
 };
 
 export const ToolInput = ({ className, input, ...props }: ToolInputProps) => (
@@ -873,8 +873,8 @@ export const ToolInput = ({ className, input, ...props }: ToolInputProps) => (
 );
 
 export type ToolOutputProps = ComponentProps<"div"> & {
-  output: ToolUIPart["output"];
-  errorText: ToolUIPart["errorText"];
+  output: ToolDisplay["output"];
+  errorText: ToolDisplay["errorText"];
 };
 
 /**

@@ -88,11 +88,9 @@ describe('normalizePrefsPatch（写入口）', () => {
       'fizz.web.backgroundHardTimeout': '525600'
     })
     expect(normalizePrefsPatch({
-      'fizz.web.compactionMaxOutputTokens': '100',
-      'fizz.web.compactionSafetyMargin': '12000'
+      'fizz.web.compactionMaxOutputTokens': '100'
     })).toEqual({
-      'fizz.web.compactionMaxOutputTokens': '256',
-      'fizz.web.compactionSafetyMargin': '10000'
+      'fizz.web.compactionMaxOutputTokens': '256'
     })
   })
 

@@ -74,8 +74,7 @@ export interface ResolvedTool {
  * 工具集变换器：整表进、整表出。
  *
  * 用途是**装修饰**（改 schema / 包 execute），比如内置插件 `plugins/tool-intent` 给每个
- * 工具补一个 `intent` 字段。允许异步 —— schema 的 JSON 化（AI SDK 的 `asSchema`）本来就是
- * 异步的；装配期会 `await` 完再交给审批 / 钩子壳。
+ * 工具补一个 `intent` 字段。允许异步；装配期会 `await` 完再交给审批 / 钩子壳。
  */
 export type ToolDecorator = (
   tools: Record<string, unknown>
@@ -99,14 +98,14 @@ export class ToolsService extends Service {
 
   /** 注册单个工具；返回 disposer（从注册表摘掉这一条） */
   register(name: string, tool: unknown, opts: RegisterToolOptions = {}): Dispose {
-    // 形状体检：工具必须是 AI SDK 的 `{ description, execute }`。**少了可调用的 execute 就
-    // 在这里拒绝** —— 少了它 AI SDK 会把它当「客户端工具」：模型照调，但没人执行、也不产出
+    // 形状体检：工具必须是宿主的 `{ description, parameters, execute }`。**少了可调用的 execute 就
+    // 在这里拒绝** —— 少了它就没有宿主执行入口：模型照调，但没人执行、也不产出
     // tool-result，前端会永远停在「执行中」，是最难查的一种静默失败（真实踩过：写成 handler）。
     // 装配期大声报错，好过让一整轮对话莫名卡住。
     if (typeof tool !== 'object' || tool === null || typeof (tool as { execute?: unknown }).execute !== 'function') {
       throw new Error(
         `工具「${name}」没有可调用的 execute（来源 ${opts.source ?? 'unknown'}）：` +
-          'AI SDK 的工具对象必须是 { description, execute } 的形状（无参工具可省略 inputSchema）；' +
+          '工具对象必须包含 execute，parameters 为 Pi JSON Schema；' +
           "handler 是别家的叫法，这里必须叫 execute。"
       )
     }

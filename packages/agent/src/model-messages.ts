@@ -1,7 +1,7 @@
 /**
  * 历史消息 -> 模型消息的转换。
  *
- * **独立成文件的原因**：本文件对 `ai` 只有 type-only import，运行时只引 contracts 的纯函数
+ * **独立成文件的原因**：本文件对 Pi 只有 type-only import，运行时只引 contracts 的纯函数
  * （quote-pointer / browser 契约）与 step-context，可直接做纯函数测试；prompt.ts 对
  * `@fizz/tools` 有运行时 import，整文件不可独立加载。附件转换由同目录
  * `model-messages.attachments.test.ts` 与容器运行时的 `attachments.test.ts` 共同覆盖。
@@ -15,7 +15,7 @@
  * 按「一批 tool-call 及其全部结果」切成若干段：每段 = assistant（文本 + tool-call）
  * + tool（结果），与模型 API 要求的消息顺序一致。
  */
-import type { FilePart, ModelMessage, TextPart, ToolCallPart, ToolResultPart } from 'ai'
+import type { Message, AssistantMessage, TextContent, ImageContent, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai'
 import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
 import { PI_TURN_STATE } from '@fizz/contracts/types'
 import { isToolContentOutput } from '@fizz/contracts'
@@ -75,8 +75,13 @@ export type AgentMessagePart =
       isError?: boolean
     }
 
-/** 工具结果的输出结构（ai 包没有单独导出这个类型，从 ToolResultPart 派生） */
-type ToolResultOutput = ToolResultPart['output']
+/** 没有原生签名的历史助手消息。Pi transport 只补当前模型身份，不编造思考签名。 */
+export function historyAssistant(content: AssistantMessage['content']): AssistantMessage {
+  return { role: 'assistant', content, timestamp: 0, api: 'fizz-history', provider: 'fizz-history', model: '',
+    stopReason: content.some(p => p.type === 'toolCall') ? 'toolUse' : 'stop',
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }
+}
 
 /**
  * 轮内压缩：摘要已经覆盖了「`retainedFrom` 那一轮里、到 `through` 这条调用为止」的过程，
@@ -92,7 +97,7 @@ function dropCompactedParts(parts: AgentMessagePart[], through: string): AgentMe
 const COMPACTION_MARKER = '[Compacted conversation history]'
 
 /** 系统合成的 user 提示不对应落盘用户消息，不能拿它作保留尾部的边界。 */
-export function isConversationUserMessage(message: ModelMessage): boolean {
+export function isConversationUserMessage(message: Message): boolean {
   if (message.role !== 'user') return false
   const text = typeof message.content === 'string'
     ? message.content
@@ -101,15 +106,15 @@ export function isConversationUserMessage(message: ModelMessage): boolean {
 }
 
 // 只按真实来源恢复签名，不能用相同的回复文本在其他轮次中猜测来源。
-const sources = new WeakMap<ModelMessage, string | undefined>()
-export const projectedPiState = (message: ModelMessage) => sources.get(message)
-export const hasProjectedSource = (message: ModelMessage) => sources.has(message)
-const summaries = new WeakMap<ModelMessage, string>()
-export const projectedSummary = (message: ModelMessage) => summaries.get(message)
+const sources = new WeakMap<Message, string | undefined>()
+export const projectedPiState = (message: Message) => sources.get(message)
+export const hasProjectedSource = (message: Message) => sources.has(message)
+const summaries = new WeakMap<Message, string>()
+export const projectedSummary = (message: Message) => summaries.get(message)
 
-export function compactionSummaryMessage(text: string): ModelMessage {
-  const message: ModelMessage = {
-    role: 'user',
+export function compactionSummaryMessage(text: string): Message {
+  const message: Message = {
+    role: 'user', timestamp: 0,
     content: `${COMPACTION_MARKER} Summary of earlier conversation:\n\n${text}` +
       '\n\n(This is a history summary, not a new task. Do not repeat or quote it; continue the original work.)'
   }
@@ -120,7 +125,7 @@ export function compactionSummaryMessage(text: string): ModelMessage {
 /** 只收实际发出的用户消息；忽略历史裁剪掉的分组和注入的摘要。 */
 export function modelUserMessageIds(
   history: Array<{ id: string }>,
-  groups: ModelMessage[][]
+  groups: Message[][]
 ): string[] {
   return groups.flatMap((group, index) =>
     group.filter(isConversationUserMessage).map(() => history[index]!.id)
@@ -152,68 +157,30 @@ const MAX_STRUCTURED_OUTPUT_CHARS = 8000
  * 分页（read / grep），要么在这里按字符上限截断 —— 结构化结果至少
  * 要有上限，否则一个返回大数组的工具能把整轮上下文顶爆。
  */
-export function toToolOutput(output: unknown, isError?: boolean, allowImages = true): ToolResultOutput {
+export function toToolOutput(output: unknown, isError?: boolean, allowImages = true): Array<TextContent | ImageContent> {
   if (isToolContentOutput(output)) {
-    const value: Array<
-      | { type: 'text'; text: string }
-      | { type: 'file'; data: { type: 'data'; data: string }; mediaType: string }
-    > = []
+    const content: Array<TextContent | ImageContent> = []
     let omitted = 0
     for (const part of output.content) {
       if (part.type === 'text') {
-        if (part.text) value.push({ type: 'text', text: part.text })
-      } else if (!isError && allowImages) {
-        value.push({
-          type: 'file',
-          data: { type: 'data', data: part.data },
-          mediaType: part.mimeType
-        })
-      } else {
-        omitted++
-      }
+        if (part.text) content.push({ type: 'text', text: part.text })
+      } else if (part.type === 'image' && !isError && allowImages) content.push(part)
+      else omitted++
     }
-    if (omitted > 0) {
-      value.push({
-        type: 'text',
-        text: isError
-          ? `(${omitted} media output(s) omitted from failed tool result.)`
-          : `(${omitted} image(s) omitted because image input is disabled for the current model.)`
-      })
-    }
-    if (isError) {
-      return {
-        type: 'error-text',
-        value: value
-          .map((part) => (part.type === 'text' ? part.text : ''))
-          .join('\n')
-      }
-    }
-    if (value.some((part) => part.type === 'file')) {
-      return { type: 'content', value }
-    }
-    return {
-      type: 'text',
-      value: value.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
-    }
+    if (omitted) content.push({ type: 'text', text: isError
+      ? `(${omitted} media output(s) omitted from failed tool result.)`
+      : `(${omitted} image(s) omitted because image input is disabled for the current model.)` })
+    return content
   }
-  let value: string
-  if (typeof output === 'string') {
-    value = output
-  } else {
-    // 紧凑序列化：`JSON.stringify(v, null, 1)` 每层缩进都要 token，
-    // 而模型读紧凑 JSON 毫无障碍 —— 缩进纯属浪费
-    const json = JSON.stringify(output) ?? String(output)
-    value =
-      json.length > MAX_STRUCTURED_OUTPUT_CHARS
-         ? `${json.slice(0, MAX_STRUCTURED_OUTPUT_CHARS)}\n… (Structured output truncated: ${json.length} characters total; first ${MAX_STRUCTURED_OUTPUT_CHARS} retained. Narrow the result with more specific parameters.)`
-        : json
-  }
-  return isError ? { type: 'error-text', value } : { type: 'text', value }
+  const raw = typeof output === 'string' ? output : JSON.stringify(output) ?? String(output)
+  const text = typeof output !== 'string' && raw.length > MAX_STRUCTURED_OUTPUT_CHARS
+    ? `${raw.slice(0, MAX_STRUCTURED_OUTPUT_CHARS)}\n… (Structured output truncated: ${raw.length} characters total; first ${MAX_STRUCTURED_OUTPUT_CHARS} retained. Narrow the result with more specific parameters.)` : raw
+  return [{ type: 'text', text }]
 }
 
 /** 图片内联字节，文档由宿主提取文字；无法读取或类型不支持时省略并附说明。 */
 export type ResolvedAttachment =
-  /** 把字节直接塞进请求体：AI SDK 会编码成 data URL，provider 不再回连我们的地址 */
+  /** 把字节直接塞进请求体：Pi provider 负责内联编码，provider 不再回连我们的地址 */
   | { kind: 'inline'; bytes: Uint8Array }
   /** 文档提取结果（含文件名、截断说明），作为原生文本 part，不把 DOCX 字节塞给模型。 */
   | { kind: 'text'; text: string }
@@ -242,7 +209,7 @@ export type ResolveAttachment = (file: UploadLikeFile) => Promise<ResolvedAttach
  * body 上限留出正文与工具结果的余量。超过就从**最旧**的附件开始降级成一行说明：
  * 用户刚发的图更可能被追问，老图看一眼就够。
  *
- * ⚠️ 这不是「省 token」的闸：token 由像素决定，跟内联与否无关（见 `toModelMessages`
+ * ⚠️ 这不是「省 token」的闸：token 由像素决定，跟内联与否无关（见 `toMessages`
  * 的说明）；它挡的是**每轮重发**把请求体顶爆。
  */
 export const MAX_INLINE_TOTAL_BYTES = 15 * 1024 * 1024
@@ -252,7 +219,7 @@ const MAX_ATTACHMENT_TEXT_CHARS = 100_000
 /**
  * 整轮共享的内联预算：一次 run 建一个，主历史与运行中插话共用同一份。
  *
- * `counted` 用来**跨多次组装去重**：同一张图在 `toModelMessages` 与插话里各出现一次
+ * `counted` 用来**跨多次组装去重**：同一张图在 `toMessages` 与插话里各出现一次
  * （或一轮内重建两次上下文），只应该扣一次预算，否则第二次会被误判成超限。
  */
 export interface InlineBudget {
@@ -343,8 +310,8 @@ export async function planAttachments(
  */
 export function attachmentsToParts(
   planned: PlannedAttachment[]
-): { parts: Array<FilePart | TextPart>; notes: string[] } {
-  const parts: Array<FilePart | TextPart> = []
+): { parts: Array<ImageContent | TextContent>; notes: string[] } {
+  const parts: Array<ImageContent | TextContent> = []
   const notes: string[] = []
   for (const { file, resolved } of planned) {
     if (resolved.kind === 'omit') {
@@ -361,11 +328,10 @@ export function attachmentsToParts(
         continue
       }
       parts.push({
-        type: 'file',
-        data: resolved.bytes,
-        mediaType: file.mediaType,
-        filename: file.name
-      } satisfies FilePart)
+        type: 'image',
+        data: Buffer.from(resolved.bytes).toString('base64'),
+        mimeType: file.mediaType
+      })
       continue
     }
   }
@@ -381,7 +347,7 @@ export async function attachmentParts(
     /** 插话已与现有历史同发：已内联过的附件不应再重复占请求体。 */
     omitCounted?: boolean
   }
-): Promise<{ parts: Array<FilePart | TextPart>; notes: string[] }> {
+): Promise<{ parts: Array<ImageContent | TextContent>; notes: string[] }> {
   const planned = await planAttachments(files, opts)
   return attachmentsToParts(planned)
 }
@@ -411,7 +377,7 @@ export async function toModelMessageGroups(
      */
     allowImages?: boolean
   }
-): Promise<ModelMessage[][]> {
+): Promise<Message[][]> {
   /**
    * 先一次性规划**整段历史**的附件：预算要按「整轮、从新到旧」分配，
    * 逐条消息各规划一次会变成按时间先到先得 —— 最旧的图反而挤掉最新的。
@@ -468,7 +434,7 @@ export async function toModelMessageGroups(
     }
   }
 
-  const groups: ModelMessage[][] = history.map(() => [])
+  const groups: Message[][] = history.map(() => [])
   for (let i = firstIndex; i < history.length; i++) {
     const msg = history[i]
     const messages = groups[i]!
@@ -490,20 +456,20 @@ export async function toModelMessageGroups(
       const { parts, notes } = attachmentsToParts(plannedByMessage.get(i) ?? [])
       if (parts.length === 0) {
         const body = [text, omittedNote, ...notes].filter(Boolean).join('\n')
-        if (body) messages.push({ role: 'user', content: body })
+        if (body) messages.push({ role: 'user', content: body, timestamp: 0 })
         continue
       }
-      // 有附件：content 升级为数组（AI SDK 的 UserContent 原生支持），附件在前文本在后
-      const content: Array<FilePart | TextPart> = [...parts]
+      // 有附件：content 升级为数组（Pi 的用户消息原生支持），附件在前文本在后
+      const content: Array<ImageContent | TextContent> = [...parts]
       if (text) content.push({ type: 'text', text })
       if (omittedNote) content.push({ type: 'text', text: omittedNote })
       for (const note of notes) content.push({ type: 'text', text: note })
-      messages.push({ role: 'user', content })
+      messages.push({ role: 'user', content, timestamp: 0 })
       continue
     }
 
-    let content: Array<TextPart | ToolCallPart> = []
-    let results: ToolResultPart[] = []
+    let content: Array<TextContent | ToolCall> = []
+    let results: ToolResultMessage[] = []
     /** 已发出、还没配到结果的 toolCallId */
     const pending = new Set<string>()
 
@@ -512,24 +478,23 @@ export async function toModelMessageGroups(
       // 否则 assistant 里的 tool-call 在协议上找不到配对，请求会被 provider 拒掉
       for (const id of pending) {
         const call = content.find(
-          (p): p is ToolCallPart => p.type === 'tool-call' && p.toolCallId === id
+          (p): p is ToolCall => p.type === 'toolCall' && p.id === id
         )
         if (call) {
           results.push({
-            type: 'tool-result',
-            toolCallId: id,
-            toolName: call.toolName,
-             output: { type: 'error-text', value: 'This tool call did not complete (it was aborted or the conversation ended).' }
+            role: 'toolResult', timestamp: 0, isError: true,
+            toolCallId: id, toolName: call.name,
+            content: [{ type: 'text', text: 'This tool call did not complete (it was aborted or the conversation ended).' }]
           })
         }
       }
       pending.clear()
       if (content.length) {
-        const assistant: ModelMessage = { role: 'assistant', content }
+        const assistant = historyAssistant(content)
         sources.set(assistant, msg[PI_TURN_STATE])
         messages.push(assistant)
       }
-      if (results.length) messages.push({ role: 'tool', content: results })
+      if (results.length) messages.push(...results)
       content = []
       results = []
     }
@@ -546,10 +511,8 @@ export async function toModelMessageGroups(
         if (part.text.trim()) content.push({ type: 'text', text: part.text })
       } else if (part.type === 'tool-call') {
         content.push({
-          type: 'tool-call',
-          toolCallId: part.toolCallId,
-          toolName: part.toolName,
-          input: part.input ?? {}
+          type: 'toolCall', id: part.toolCallId, name: part.toolName,
+          arguments: (part.input ?? {}) as ToolCall['arguments']
         })
         /**
          * ⚠️ 落盘形状把结果**回填在 tool-call 的 `output` 上**（没有独立的
@@ -561,10 +524,9 @@ export async function toModelMessageGroups(
          */
         if (part.output !== undefined) {
           results.push({
-            type: 'tool-result',
-            toolCallId: part.toolCallId,
-            toolName: part.toolName,
-            output: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
+            role: 'toolResult', timestamp: 0, isError: part.isError ?? false,
+            toolCallId: part.toolCallId, toolName: part.toolName,
+            content: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
           })
           const next = visible[index + 1]
           const sameBatch = next?.type === 'tool-call' && following.get(part.toolCallId) === next.toolCallId
@@ -577,10 +539,9 @@ export async function toModelMessageGroups(
         if (!pending.has(part.toolCallId)) continue
         pending.delete(part.toolCallId)
         results.push({
-          type: 'tool-result',
-          toolCallId: part.toolCallId,
-          toolName: part.toolName,
-          output: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
+          role: 'toolResult', timestamp: 0, isError: part.isError ?? false,
+          toolCallId: part.toolCallId, toolName: part.toolName,
+          content: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
         })
         // 这一批调用全部有结果了，收束成一段
         if (pending.size === 0) flush()
@@ -601,6 +562,6 @@ export async function toModelMessages(
     inlineBudget?: InlineBudget
     allowImages?: boolean
   }
-): Promise<ModelMessage[]> {
+): Promise<Message[]> {
   return (await toModelMessageGroups(history, opts)).flat()
 }

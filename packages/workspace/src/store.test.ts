@@ -46,9 +46,9 @@ it('v9 迁移丢弃引擎选择与百分比压缩偏好，保留无关设置且�
   const prefs = new AgentDomain(store).getPrefs()
   expect(prefs).toMatchObject({
     'fizz.web.maxRetries': '7',
-    'fizz.web.compactionMaxOutputTokens': '1024',
-    'fizz.web.compactionSafetyMargin': '512'
+    'fizz.web.compactionMaxOutputTokens': '1024'
   })
+  expect(prefs).not.toHaveProperty('fizz.web.compactionSafetyMargin')
   expect(prefs).not.toHaveProperty('fizz.web.builtinEngine')
   expect(prefs).not.toHaveProperty('fizz.web.compactionThreshold')
   expect(prefs).not.toHaveProperty('fizz.web.compactionTarget')
@@ -56,7 +56,7 @@ it('v9 迁移丢弃引擎选择与百分比压缩偏好，保留无关设置且�
   store = await JsonStore.open(dir)
   const reopened = new AgentDomain(store)
   expect(reopened.getPrefs()).toEqual(prefs)
-  expect(JSON.parse(await readFile(join(dir, 'agent-core.json'), 'utf8')).version).toBe(9)
+  expect(JSON.parse(await readFile(join(dir, 'agent-core.json'), 'utf8')).version).toBe(10)
 })
 
 /** 防回归：不同会话不互相堵写盘；同一会话合批不能跨确认 / 删除屏障。 */

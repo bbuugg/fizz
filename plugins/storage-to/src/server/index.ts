@@ -7,7 +7,7 @@
  *
  * ⚠️ 在用户级目录里**不能**靠 Node 的默认解析找依赖（那儿没有 node_modules），
  * 但 `zod` / `ai` 由**宿主提供别名**（见 `packages/plugin/src/loader.ts` 的
- * `hostSharedAliases`），所以下面照常 `import { tool } from 'ai'` / `z`。
+ * `hostSharedAliases`），所以下面照常 `import { defineTool } from '@fizz/plugin/tool-definition'` / `z`。
  *
  * ## 它是个「工具插件」：注册 `upload_to_storage_to`
  *
@@ -89,7 +89,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { z } from 'zod'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 
 const API_BASE = 'https://storage.to/api'
 /** 工具上传的单文件上限（读进内存再 PUT，所以留在几十 MB 级） */
@@ -413,7 +413,7 @@ export default {
         'upload_to_storage_to',
         tool({
           description: uploadDescription,
-          inputSchema: z.object({
+          parameters: z.object({
             path: z.string().describe('文件路径：相对工作区根，或绝对路径')
           }),
           execute: async ({ path }: { path: string }) => {

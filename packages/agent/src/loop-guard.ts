@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { stepCountIs, type ModelMessage } from 'ai'
+import type { Message } from '@earendil-works/pi-ai'
 import { mergeRawUsage, normalizeUsage, type RawUsage } from './usage'
 import { DEFAULT_LOOP_GUARD, type LoopGuardSettings, type LoopStopInfo } from '@fizz/contracts'
 import { agentLog } from './log'
@@ -19,7 +19,7 @@ type Sample = { name: string; key: string; failure?: string; step: number }
 /** 每次 SDK 请求链独立累计用量和中止信号；断点续跑只复用检测历史。 */
 export function guardStream(guard: LoopGuard, maxSteps: number, signal?: AbortSignal, pending?: () => boolean) {
   const controller = new AbortController()
-  const budget = stepCountIs(Math.max(1, maxSteps))
+  const budget = ({ steps }: { steps: unknown[] }) => steps.length >= Math.max(1, maxSteps)
   let completed: RawUsage | null = null
   return {
     abortSignal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
@@ -152,13 +152,13 @@ export class LoopGuard {
   }
 
   /** 合成提示只供下一次上游请求使用。 */
-  prepare(messages: ModelMessage[]): ModelMessage[] {
+  prepare(messages: Message[]): Message[] {
     this.startStep()
     messages = withoutLoopHint(messages)
     if (!this.hint) return messages
     const content = `${LOOP_GUARD_MARKER} ${this.hint} Do not repeat the operation. Change strategy or explain the blocker to the user.`
     this.hint = ''
-    return [...messages, { role: 'user', content }]
+    return [...messages, { role: 'user', content, timestamp: 0 }]
   }
 
   /** 返回当前 chunk 可发送的前缀；已发出的内容不回滚。代码块和结构化数据允许更长的重复。 */

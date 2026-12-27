@@ -1,6 +1,6 @@
 /** 防回归：只向模型暴露一个工具，六种动作共享同一范围；分页、清单、工具结果能回到原文。 */
 import { describe, expect, it } from 'vitest'
-import { historyTools, type HistoryEntry } from './history'
+import { historyInputSchema, historyTools, type HistoryEntry } from './history'
 
 const records: HistoryEntry[] = [
   { messageId: 'u1', role: 'user', text: '修复构建' },
@@ -9,7 +9,8 @@ const records: HistoryEntry[] = [
   { messageId: 'u2', role: 'user', text: '再试' }
 ]
 const tools = historyTools(() => records)
-const { execute, inputSchema } = tools.read_handoff_history
+const { execute } = tools.read_handoff_history
+const inputSchema = historyInputSchema
 
 describe('历史回溯工具', () => {
   it('单工具，拒绝无效动作、越界和跨会话参数', () => {

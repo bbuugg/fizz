@@ -25,6 +25,10 @@
     "./listen-registry": {
       "types": "./src/listen-registry.ts",
       "default": "./src/listen-registry.ts"
+    },
+    "./tool-definition": {
+      "types": "./src/tool-definition.ts",
+      "default": "./src/tool-definition.ts"
     }
   },
   "files": [
@@ -34,9 +38,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "ai": "^7.0.99",
     "jiti": "^2.7.0",
-    "js-yaml": "^4.1.0"
+    "js-yaml": "^4.1.0",
+    "zod": "^4.6.7",
+    "@earendil-works/pi-ai": "1.11.0"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",

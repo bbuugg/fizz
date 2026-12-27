@@ -3,16 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
+import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { runPiEngine } from './pi-engine'
 import { runAgent } from './agent'
 import { currentPluginCallContext, withPluginCallContext } from '@fizz/plugin'
 import type { AiModelConfig } from '@fizz/contracts/types'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
-vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock, resolveModel: () => ({ modelId: 'custom-model' }) }))
-vi.mock('./retry', async original => ({ ...await original<typeof import('./retry')>(), sleepWithSignal: async () => true }))
+vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock }))
 
 const piModel = {
   kind: 'openai-compatible', baseURL: 'https://example.invalid/gateway/v1/', apiKey: 'test-only',
@@ -53,8 +53,8 @@ function requestBody(index: number) {
 function fixture() {
   const execute = vi.fn(async ({ file }: { file: string }) => `read:${file}`)
   const options: Parameters<typeof runPiEngine>[0] = {
-    piModel, system: 'test', maxSteps: 2, messages: [{ role: 'user', content: 'read x' }],
-    tools: { read: tool({ description: () => 'read', inputSchema: z.object({ file: z.string() }), execute }) }
+    piModel, system: 'test', maxSteps: 2, messages: [{ timestamp: 0, role: 'user', content: 'read x' }],
+    tools: { read: tool({ description: () => 'read', parameters: z.object({ file: z.string() }), execute }) }
   }
   return { options, execute }
 }
@@ -66,6 +66,68 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('Pi SDK', () => {
+  it('Pi 接管最大重试次数，同一会话重发失败请求而不重跑工具', async () => {
+    const { options, execute } = fixture()
+    fetchMock.mockResolvedValueOnce(toolCalls([{ id: 'a', name: 'read', args: '{"file":"x"}' }]))
+      .mockResolvedValueOnce(new Response('temporarily unavailable', { status: 503 }))
+      .mockResolvedValueOnce(completion('recovered'))
+    const events: unknown[] = []
+    const engine = runPiEngine({ ...options, maxRetries: 1 })
+    for await (const event of engine.events) events.push(event)
+    const result = await engine.done
+    expect(result.error).toBeUndefined()
+    expect(result.steps).toBe(2)
+    expect(execute).toHaveBeenCalledOnce()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'retry', attempt: 1, maxRetries: 1 }))
+    expect(requestBody(2)).toContain('read:x')
+  })
+
+  it('不限重试不因 Pi 设置的 JSON 序列化回落到默认三次', async () => {
+    const nativeSettings = SettingsManager.inMemory.bind(SettingsManager)
+    const settings = vi.spyOn(SettingsManager, 'inMemory').mockImplementation((input, options) =>
+      nativeSettings({ ...input, retry: { ...input?.retry, baseDelayMs: 1 } }, options))
+    try {
+      const { options } = fixture()
+      let attempts = 0
+      fetchMock.mockImplementation(async () => ++attempts <= 4
+        ? new Response('temporarily unavailable', { status: 503 }) : completion('recovered'))
+      const events: Array<{ type: string; maxRetries?: number | null }> = []
+      const engine = runPiEngine({ ...options, maxRetries: Infinity })
+      for await (const event of engine.events) events.push(event)
+      const result = await engine.done
+      expect(result.error).toBeUndefined()
+      expect(fetchMock).toHaveBeenCalledTimes(5)
+      expect(events.filter(event => event.type === 'retry')).toHaveLength(4)
+      expect(events.filter(event => event.type === 'retry').every(event => event.maxRetries === null)).toBe(true)
+    } finally {
+      settings.mockRestore()
+    }
+  })
+
+  it('达到原生重试上限后停止，不创建外层 AgentSession 重试', async () => {
+    const { options } = fixture()
+    fetchMock.mockResolvedValue(new Response('temporarily unavailable', { status: 503 }))
+    // Response body 不可复读，每次创建独立响应。
+    fetchMock.mockImplementation(async () => new Response('temporarily unavailable', { status: 503 }))
+    const result = await runPiEngine({ ...options, maxRetries: 1 }).done
+    expect(result.finishReason).toBe('error')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('末条纯文本后也由 Pi steer 继续，并只在实际投递时发布插话', async () => {
+    const { options } = fixture()
+    const delivered = vi.fn()
+    const poll = vi.fn().mockResolvedValueOnce({ text: 'adjust direction', onDelivered: delivered })
+      .mockResolvedValue(null)
+    fetchMock.mockResolvedValueOnce(completion('first')).mockResolvedValueOnce(completion('adjusted'))
+    const result = await runPiEngine({ ...options, pollSteer: poll }).done
+    expect(result.steps).toBe(2)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(requestBody(1)).toContain('adjust direction')
+    expect(delivered).toHaveBeenCalledOnce()
+  })
+
   it.each(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const)(
     'passes Pi thinking level %s through without remapping or clamping', async level => {
       const { options } = fixture()
@@ -127,8 +189,8 @@ describe('Pi SDK', () => {
       .mockResolvedValueOnce(completion('done'))
     const engine = runPiEngine({ ...options, onStepBoundary({ stepNumber, messages }) {
       if (!stepNumber) return
-      expect(messages.at(-1)?.role).toBe('tool')
-      return { messages: [{ role: 'user', content: 'summary' }], toolChoice: 'none' }
+      expect(messages.at(-1)?.role).toBe('toolResult')
+      return { messages: [{ timestamp: 0, role: 'user', content: 'summary' }], toolChoice: 'none' }
     } })
     const result = await engine.done
     expect(result.error).toBeUndefined()
@@ -200,7 +262,7 @@ describe('Pi SDK', () => {
     expect(String(result.error)).toContain('model down')
     expect(result.finishReason).toBe('error')
     expect(execute).toHaveBeenCalledOnce()
-    expect(result.contextMeasurement?.messages.at(-1)?.role).toBe('tool')
+    expect(result.contextMeasurement?.messages.at(-1)?.role).toBe('toolResult')
     expect(result.totalUsage).toMatchObject({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
   })
 
@@ -259,8 +321,8 @@ describe('Pi SDK', () => {
     ])).mockResolvedValueOnce(completion('done'))
     let observed: unknown
     const options: Parameters<typeof runPiEngine>[0] = {
-      piModel, system: 'SYS', maxSteps: 2, messages: [{ role: 'user', content: 'work' }],
-      tools: { work: tool({ description: 'work', inputSchema: z.object({ fail: z.boolean() }),
+      piModel, system: 'SYS', maxSteps: 2, messages: [{ timestamp: 0, role: 'user', content: 'work' }],
+      tools: { work: tool({ description: 'work', parameters: z.object({ fail: z.boolean() }),
         execute: async (input: { fail: boolean }) => {
           parents.push(currentPluginCallContext()?.trace?.parentToolCallId ?? '')
           await new Promise(resolve => setTimeout(resolve, input.fail ? 5 : 15))
@@ -294,9 +356,9 @@ describe('Pi SDK', () => {
       { id: 'b', name: 'work', args: '{}' }
     ])).mockResolvedValueOnce(completion('done'))
     const options: Parameters<typeof runPiEngine>[0] = {
-      piModel, system: 'SYS', maxSteps: 2, messages: [{ role: 'user', content: 'work' }],
+      piModel, system: 'SYS', maxSteps: 2, messages: [{ timestamp: 0, role: 'user', content: 'work' }],
       toolCallConcurrency: 1,
-      tools: { work: tool({ description: 'work', inputSchema: z.object({}), execute: async () => {
+      tools: { work: tool({ description: 'work', parameters: z.object({}), execute: async () => {
         active += 1
         peak = Math.max(peak, active)
         await hold

@@ -47,7 +47,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { z } from 'zod'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 
 /** 工具路径放宽一些（分享个压缩包 / 大图很常见），但仍是「读进内存再 PUT」，不放开到 GB 级 */
 const TOOL_MAX_BYTES = 32 * 1024 * 1024
@@ -480,7 +480,7 @@ export default {
           'upload_to_oss',
           tool({
             description: uploadDescription,
-            inputSchema: z.object({
+            parameters: z.object({
               path: z.string().describe('文件路径：相对工作区根，或绝对路径'),
               key: z
                 .string()

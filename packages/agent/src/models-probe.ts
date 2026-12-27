@@ -11,14 +11,14 @@
  * - Google：`GET {base}/models?key=<key>`，响应 `{ models: [{ name: 'models/gemini-…' }] }`
  *   —— 要把 `models/` 前缀去掉，项目里存的模型 id 不带它。
  *
- * 缺省 baseURL 与 AI SDK 各 provider 的缺省保持一致，免得出现「这里拉得到、跑起来 404」。
+ * 缺省 baseURL 与 Pi 各 provider 的缺省保持一致，免得出现「这里拉得到、跑起来 404」。
  */
 import type { AiProviderKind } from '@fizz/contracts/types'
 import type { UpstreamModelsInput } from '@fizz/contracts/agent-api'
 
 const TIMEOUT_MS = 15_000
 
-/** 各家缺省 baseURL（与 AI SDK 的缺省对齐） */
+/** 各家缺省 baseURL（与 Pi 的缺省对齐） */
 const DEFAULT_BASE: Partial<Record<AiProviderKind, string>> = {
   openai: 'https://api.openai.com/v1',
   deepseek: 'https://api.deepseek.com/v1',

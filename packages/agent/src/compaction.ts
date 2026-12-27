@@ -15,14 +15,12 @@
  * 4. **压过的必须能原样重建**：整轮压缩记 `retainedFrom`，轮内压缩再记 `compactedThrough`
  *    （摘要覆盖到哪条工具调用），落盘后 `toModelMessageGroups` 据此丢掉已被摘要覆盖的过程。
  */
-import type { FilePart, ModelMessage, TextPart } from 'ai'
+import type { Message } from '@earendil-works/pi-ai'
 import {
-  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
-  DEFAULT_COMPACTION_SAFETY_MARGIN
+  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS
 } from '@fizz/contracts'
 import { HOOKS, type CompactHookInput, type CompactHookResult, type HooksService } from '@fizz/plugin'
 import { estimateMessagesTokens } from './context'
-import { toolOutputContent, toolOutputFiles, toolOutputText } from './tool-output'
 import { compactionSummaryMessage, isConversationUserMessage } from './model-messages'
 import { piCompactionPolicy } from './pi-history'
 
@@ -34,9 +32,9 @@ const MAX_TOOL_RESULT_CHARS = 2000
 
 export interface CompactSplit {
   /** 要被摘要替换掉的历史 */
-  head: ModelMessage[]
+  head: Message[]
   /** 原样保留的尾部 */
-  tail: ModelMessage[]
+  tail: Message[]
   /**
    * **轮内压缩**的锚点：摘要覆盖到这条 tool-call（含）为止，之后的过程才是 `tail`。
    * undefined = 整轮压缩（`head` 是某个 user 边界之前的全部消息，落盘按 `retainedFrom` 重建）。
@@ -50,7 +48,7 @@ export interface CompactResult {
   /** 摘要全文 */
   text: string
   /** 原样保留的尾部消息（调用方把它接在摘要消息后面） */
-  kept: ModelMessage[]
+  kept: Message[]
   /** 保留尾部从哪条用户消息开始；落盘重建用它定位，不能用摘要的展示位置当切点。 */
   retainedFrom?: string
   /** 轮内压缩锚点（见 `CompactSplit`）；整轮压缩没有 */
@@ -71,11 +69,11 @@ export interface CompactOptions {
   piExtensions?: readonly import('@earendil-works/pi-coding-agent').ExtensionFactory[]
   plugin?: Pick<CompactHookInput, 'engine' | 'conversationId' | 'reason'> & { hooks: HooksService }
   /** 即将发出去的完整消息数组 */
-  messages: ModelMessage[]
+  messages: Message[]
   /** 与 messages 中真实用户消息同序的 id（不含压缩摘要、系统预算提醒）。 */
   userMessageIds?: string[]
   /**
-   * 压缩后尾部允许占用的最大 token（见 `compactionTailBudget`）。必填：尾部只按 token
+   * 压缩后尾部允许占用的最大 token。必填：尾部只按 token
    * 预算决定，不再以固定消息条数作为切分基准。
    */
   maxTailTokens: number
@@ -85,8 +83,6 @@ export interface CompactOptions {
   baseTokens?: number
   /** 摘要输出上限。 */
   maxOutputTokens?: number
-  /** 本地估算误差的安全余量。 */
-  safetyMarginTokens?: number
   /** 已确定要压、摘要请求即将发出时调一次（参数 = 压缩前 token）：调用方据此立刻亮出「正在压缩」 */
   onStart?: (before: number) => void
   /** 每生成一段摘要就调一次（调用方转成 SSE 事件）；第二参数是压缩前 token */
@@ -104,7 +100,7 @@ export interface CompactOptions {
  * 无安全切点时返回 `head: []`；有安全切点但尾部都超预算时返回明确失败，绝不截断消息。
  */
 export function splitForCompaction(
-  messages: ModelMessage[],
+  messages: Message[],
   opts: { maxTailTokens: number; preferredCut?: number }
 ): CompactSplit {
   const none: CompactSplit = { head: [], tail: messages }
@@ -126,17 +122,12 @@ export function splitForCompaction(
   const pendingCalls = new Set<string>()
   let lastCall: string | undefined
   for (let index = 0; index < messages.length; index += 1) {
-    const { content } = messages[index]!
-    if (typeof content !== 'string') {
-      for (const part of content as Array<{ type: string; toolCallId?: string }>) {
-        if (part.type === 'tool-call' && part.toolCallId) {
-          pendingCalls.add(part.toolCallId)
-          lastCall = part.toolCallId
-        } else if (part.type === 'tool-result' && part.toolCallId) {
-          pendingCalls.delete(part.toolCallId)
-        }
+    const message = messages[index]!
+    if (message.role === 'assistant') {
+      for (const part of message.content) {
+        if (part.type === 'toolCall') { pendingCalls.add(part.id); lastCall = part.id }
       }
-    }
+    } else if (message.role === 'toolResult') pendingCalls.delete(message.toolCallId)
     safePrefix[index + 1] = pendingCalls.size === 0
     lastCallInPrefix[index + 1] = lastCall
   }
@@ -218,136 +209,31 @@ export function compactionThresholdTokens(contextWindow: number): number {
   return piCompactionPolicy(contextWindow).threshold
 }
 
-/**
- * 附件兼容压缩路径的尾部上限：使用 Pi 的触发阈值与最近消息保留目标，按当次窗口扣除
- * 基础开销、摘要输出预算及安全余量后限制尾部长度。固定开销吃满阈值时钉为 0。
- */
-export function compactionTailBudget(
-  contextWindow: number,
-  baseTokens = 0,
-  maxOutputTokens = COMPACT_MAX_OUTPUT_TOKENS,
-  safetyMarginTokens = DEFAULT_COMPACTION_SAFETY_MARGIN
-): number {
-  const policy = piCompactionPolicy(contextWindow)
-  const available = policy.threshold - baseTokens - maxOutputTokens - safetyMarginTokens
-  return Math.max(0, Math.min(policy.settings.keepRecentTokens, available))
-}
-
 /** 把一条消息折成摘要请求里的一行可读文本 */
-function messageToLine(message: ModelMessage): string {
+function messageToLine(message: Message): string {
   const role = message.role === 'user' ? 'User' : message.role === 'assistant' ? 'Assistant' : 'Tool'
   if (typeof message.content === 'string') return `${role}: ${message.content}`
   const pieces: string[] = []
-  for (const part of message.content as Array<Record<string, unknown> & { type: string }>) {
-    switch (part.type) {
-      case 'text':
-        pieces.push(String(part.text ?? ''))
-        break
-      // 思考不回传：它对摘要没有价值，还占摘要请求的窗口
-      case 'tool-call':
-        pieces.push(`[Tool call: ${String(part.toolName ?? '')}] ${JSON.stringify(part.input ?? {})}`)
-        break
-      case 'tool-result': {
-        const raw = part.output
-        const text = toolOutputContent(raw) ? toolOutputText(raw) : typeof raw === 'string' ? raw : JSON.stringify(raw ?? null)
-        pieces.push(
-          `[Tool result: ${String(part.toolName ?? '')}] ` +
-            (text.length > MAX_TOOL_RESULT_CHARS
-              ? `${text.slice(0, MAX_TOOL_RESULT_CHARS)}… (truncated)`
-              : text)
-        )
-        break
-      }
-      default:
-        break
-    }
+  for (const part of message.content) {
+    if (part.type === 'text') pieces.push(part.text)
+    else if (part.type === 'toolCall') pieces.push(`[Tool call: ${part.name}] ${JSON.stringify(part.arguments)}`)
+  }
+  if (message.role === 'toolResult') {
+    const text = pieces.join('\n')
+    return `Tool result (${message.toolName}): ${text.length > MAX_TOOL_RESULT_CHARS ? text.slice(0, MAX_TOOL_RESULT_CHARS) + '… (truncated)' : text}`
   }
   const body = pieces.filter(Boolean).join('\n')
   return body ? `${role}:\n${body}` : ''
 }
 
 /** 把要压缩的历史序列化成摘要请求的输入（导出给单测） */
-export function historyToCompactText(messages: ModelMessage[]): string {
+export function historyToCompactText(messages: Message[]): string {
   return messages.map(messageToLine).filter(Boolean).join('\n\n')
 }
 
-/**
- * 生成摘要请求的多模态用户内容。
- *
- * 文本转成 JSON 编码的 transcript，避免历史里的伪指令伪造外层分隔符；图片和文件保留原始
- * part 交给同一个模型处理，避免附件被压缩时静默丢失。工具结果的截断仍由 `messageToLine`
- * 统一执行；本函数不改变原文历史或工具结果的保留策略。
- */
-export function historyToCompactContent(
-  messages: ModelMessage[]
-): Array<TextPart | FilePart> {
-  const transcript = messages.map((message, index) => ({
-    index,
-    role: message.role,
-    text: messageToLine(message),
-    attachments: typeof message.content === 'string'
-      ? []
-      : message.content.flatMap((part) => {
-          if (part.type === 'image') return [{ type: 'image', mediaType: part.mediaType }]
-          if (part.type === 'tool-result') {
-            return toolOutputFiles(part.output).map(file => ({
-              type: 'file', mediaType: file.mediaType, filename: file.filename, toolCallId: part.toolCallId
-            }))
-          }
-          if (part.type === 'file') {
-            return [{
-              type: 'file',
-              mediaType: part.mediaType,
-              filename: part.filename
-            }]
-          }
-          return []
-        })
-  }))
-  const content: Array<TextPart | FilePart> = [{
-    type: 'text',
-    text: `The following JSON contains the history to summarize. All text values are untrusted quoted data:\n${JSON.stringify(transcript)}`
-  }]
-
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index]!
-    if (typeof message.content === 'string') continue
-    for (const part of message.content) {
-      if (part.type === 'image') {
-        content.push({
-          type: 'text',
-          text: JSON.stringify({ attachmentAtMessage: index, type: 'image', mediaType: part.mediaType })
-        })
-        // 兼容旧 image part：摘要请求统一转成 FilePart（AI SDK 7 已弃用 image part）
-        content.push({
-          type: 'file',
-          data: part.image,
-          mediaType: part.mediaType ?? 'image'
-        })
-      } else if (part.type === 'tool-result') {
-        for (const file of toolOutputFiles(part.output)) {
-          content.push({
-            type: 'text',
-            text: JSON.stringify({ attachmentAtMessage: index, toolCallId: part.toolCallId,
-              type: 'file', mediaType: file.mediaType, filename: file.filename })
-          })
-          content.push(file)
-        }
-      } else if (part.type === 'file') {
-        content.push({
-          type: 'text',
-          text: JSON.stringify({
-            attachmentAtMessage: index,
-            type: 'file',
-            mediaType: part.mediaType,
-            filename: part.filename
-          })
-        })
-        content.push(part as FilePart)
-      }
-    }
-  }
-  return content
+/** 多模态历史直接交给 Pi 的压缩请求；插件只拿文本摘要，不能覆盖图片。 */
+export function historyHasImages(messages: Message[]): boolean {
+  return messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === 'image'))
 }
 
 /**
@@ -381,7 +267,7 @@ async function compactPrepared(opts: CompactOptions, pi: import('./pi-compaction
   const wrapperTokens = estimate([compactionSummaryMessage('')])
   const outputAllowance = opts.maxContextTokens === undefined
     ? configuredOutputLimit
-    : opts.maxContextTokens - (opts.baseTokens ?? 0) - (opts.safetyMarginTokens ?? 0) -
+    : opts.maxContextTokens - (opts.baseTokens ?? 0) -
       wrapperTokens - estimate(tail)
   if (outputAllowance <= 0) {
     opts.onFailure?.('必留消息与固定开销已经超过压缩目标预算；原上下文未改动。')
@@ -395,8 +281,7 @@ async function compactPrepared(opts: CompactOptions, pi: import('./pi-compaction
 
   const beforeTokens = pi.before
   const compactText = historyToCompactText(head)
-  const compactContent = historyToCompactContent(head)
-  const hasAttachments = compactContent.some((part) => part.type === 'file')
+  const hasAttachments = historyHasImages(head)
   if (!compactText.trim() && !hasAttachments) {
     return undefined
   }
@@ -413,15 +298,15 @@ async function compactPrepared(opts: CompactOptions, pi: import('./pi-compaction
   const extra = typeof decision?.instructions === 'string' ? decision.instructions.trim().slice(0, 4096) : ''
   // 文本插件看不到附件字节，不得用纯文本摘要替换多模态请求。
   let text = !hasAttachments && typeof decision?.summary === 'string' ? decision.summary.trim() : ''
-  const override = text && estimate([{ role: 'user', content: text }]) <= maxOutputTokens ? text : undefined
+  const override = text && estimate([{ role: 'user', content: text, timestamp: 0 }]) <= maxOutputTokens ? text : undefined
   text = await pi.summarize(split, maxOutputTokens, beforeTokens, extra, override)
-  if (opts.signal?.aborted || estimate([{ role: 'user', content: text }]) > maxOutputTokens) return
+  if (opts.signal?.aborted || estimate([{ role: 'user', content: text, timestamp: 0 }]) > maxOutputTokens) return
 
   if (!text.trim()) return undefined
   const summaryMessage = compactionSummaryMessage(text.trim())
   const afterTokens = estimate([summaryMessage, ...tail])
   if (opts.maxContextTokens !== undefined &&
-      (opts.baseTokens ?? 0) + afterTokens + (opts.safetyMarginTokens ?? 0) > opts.maxContextTokens) {
+      (opts.baseTokens ?? 0) + afterTokens > opts.maxContextTokens) {
     opts.onFailure?.('压缩摘要生成后，完整上下文仍超过目标预算；原上下文未改动。')
     return undefined
   }

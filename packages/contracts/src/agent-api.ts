@@ -1950,9 +1950,8 @@ export interface ChatRequest {
   confirmTimeoutMs?: number;
   /**
    * 模型请求失败后的自动重试次数。**0 = 不限制**（一直重试）；缺省 = `DEFAULT_MAX_RETRIES`。
-   * 只对可重试的请求错误（网络中断 / 上游空响应）生效。已经跑完若干步的轮次走**断点续跑**
-   * （从失败的那一步接着发，已完成的工具不重跑）；没有断点又已经执行过工具的轮次不重试，
-   * 避免重复副作用。每一轮请求都带上（这个偏好存在客户端）。
+   * 可重试错误、连续失败计数与退避由 Pi 接管；仅重发当前失败请求，已完成工具不重放。
+   * 每一轮请求都带上（这个偏好存在客户端）。
    */
   maxRetries?: number;
   /**
@@ -2047,7 +2046,7 @@ export interface AssistantSendInput {
    * 与 `ChatRequest.maxRetries` **同一套语义、同一个客户端偏好**：助手面板也是「一轮对话」，
    * 用户把设置页调到 20 就该按 20 跑。这条字段曾经缺席，于是助手链路恒按缺省的 2 次重试
    * ——现象是「开头重试两次后，会话中途再失败就直接报错、不再重试」。
-   * 只对可重试的请求错误生效（网络中断 / 上游空响应），判据全在 `@fizz/agent` 的外层循环里。
+   * 可重试错误判定与重试调度由 Pi 原生会话负责。
    */
   maxRetries?: number;
   /** 工具由发起请求的客户端执行（例如向绑定的 xterm 写入终端操作）。 */
@@ -2117,7 +2116,7 @@ export interface AcpTranscriptResult {
  * - `event`：一轮里的流事件，与桌面端的 `AgentStreamEvent` 完全一致
  * - `confirm`：confirm 模式下要执行破坏性操作，**等用户答复**（客户端 POST `/api/chat/confirm`）
  * - `confirm-resolved`：某次审批已有结果（本端答复、其它端答复、或超时），客户端据此撤卡片
- * - `ask-followup`：ai-sdk 后端调用 `ask` 提问，**等用户答复**（POST `/api/chat/followup`）
+ * - `ask-followup`：内置 Pi 后端调用 `ask` 提问，**等用户答复**（POST `/api/chat/followup`）
  * - `ask-followup-resolved`：某次提问已有结论，客户端据此撤卡片
  * - `replay-end`：这条连接的帧日志**已回放完**（紧跟在回放之后、直播之前）。
  *   它不是这一轮的一部分，**不进程日志**，只在 attach 出来的那条流里出现一次 ——
@@ -2364,7 +2363,7 @@ export interface ConversationPinInput {
 export interface ConversationTargetInput {
   backend?: AgentBackend | null;
   configId?: string | null;
-  /** `ai-sdk` 下：这份配置里选中的上游模型（`AiModelConfig.models` 的一项） */
+  /** 内置后端：这份配置里选中的上游模型（`AiModelConfig.models` 的一项） */
   modelId?: string | null;
   /** 内置 Agent 会话的实际上下文窗口；`null` = 恢复跟随模型上限。 */
   contextWindow?: number | null;

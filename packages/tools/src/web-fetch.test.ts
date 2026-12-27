@@ -28,18 +28,14 @@ import { buildWebFetchTool } from './web-fetch'
  * zod schema 上挂 `shape`；被转成 JSON Schema 的形态挂在 `jsonSchema.properties`。
  */
 function paramNames(def: unknown): string[] {
-  const schema = (def as { inputSchema?: unknown }).inputSchema as
-    | { shape?: Record<string, unknown>; jsonSchema?: { properties?: Record<string, unknown> } }
-    | undefined
-  if (schema?.shape) return Object.keys(schema.shape)
-  return Object.keys(schema?.jsonSchema?.properties ?? {})
+  return Object.keys((def as { parameters: { properties?: Record<string, unknown> } }).parameters.properties ?? {})
 }
 
 /** 拿 web_fetch 那一个工具定义（`ToolSet` 的值的类型对断言没帮助，按形状取用即可） */
-function webFetch(): { description: string; inputSchema: unknown } {
+function webFetch(): { description: string; parameters: unknown } {
   return buildWebFetchTool('/tmp/ws').web_fetch as unknown as {
     description: string
-    inputSchema: unknown
+    parameters: unknown
   }
 }
 

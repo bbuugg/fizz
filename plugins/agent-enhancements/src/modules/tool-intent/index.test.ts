@@ -1,6 +1,6 @@
 // 防止 intent 注入的位置 / 校验回填 / 标题提取 / 提示词段被改坏（工具卡标题全靠它们）。
 import { describe, expect, it, vi } from 'vitest'
-import { asSchema, jsonSchema } from 'ai'
+import type { WorkspaceTool } from '@fizz/plugin'
 import plugin, { INTENT_HINT, TOOL_INTENT_FIELD, intentFromInputText, injectIntent } from './index'
 
 type PluginContext = Parameters<typeof plugin.apply>[0]
@@ -19,8 +19,8 @@ function context() {
 
 const objectTool = (properties: Record<string, unknown>, required: string[] = []) => ({
   description: 'x',
-  inputSchema: jsonSchema({ type: 'object', properties, required } as never),
-  execute: async () => 'ok'
+  parameters: { type: 'object', properties, required },
+  execute: async (input: unknown) => input
 })
 
 describe('工具意图插件', () => {
@@ -37,25 +37,24 @@ describe('工具意图插件', () => {
     const tools = await injectIntent({
       write: objectTool({ path: { type: 'string' }, content: { type: 'string' } }, ['path'])
     })
-    const schema = tools.write as { inputSchema: Parameters<typeof asSchema>[0] }
-    const json = await asSchema(schema.inputSchema).jsonSchema
+    const schema = tools.write as WorkspaceTool
+    const json = schema.parameters
     expect(Object.keys(json.properties ?? {})[0]).toBe(TOOL_INTENT_FIELD)
     expect(json.required?.[0]).toBe(TOOL_INTENT_FIELD)
     expect(Object.keys(json.properties ?? {})).toEqual([TOOL_INTENT_FIELD, 'path', 'content'])
-    const parsed = await asSchema(schema.inputSchema).validate!({
+    const parsed = await schema.execute!({
       [TOOL_INTENT_FIELD]: '  修复类型错误  ',
       path: 'a.ts',
       content: 'x'
-    })
-    expect(parsed).toMatchObject({ success: true })
-    expect(parsed.success && parsed.value).toEqual({ path: 'a.ts', content: 'x' })
+    }, { toolCallId: 't1', messages: [] })
+    expect(parsed).toEqual({ path: 'a.ts', content: 'x' })
   })
 
   it('跳过 todowrite、非对象 schema、根 $ref 与已有同名字段的工具', async () => {
     const todo = { description: 't', execute: async () => [] }
-    const refTool = { description: 'r', inputSchema: jsonSchema({ $ref: '#/x' } as never), execute: async () => 1 }
+    const refTool = { description: 'r', parameters: { $ref: '#/x' }, execute: async () => 1 }
     const ownIntent = objectTool({ [TOOL_INTENT_FIELD]: { type: 'string' }, q: { type: 'string' } })
-    const stringTool = { description: 's', inputSchema: jsonSchema({ type: 'string' } as never), execute: async () => 'x' }
+    const stringTool = { description: 's', parameters: { type: 'string' }, execute: async () => 'x' }
     const tools = await injectIntent({ todowrite: todo, ref: refTool, own: ownIntent, str: stringTool })
     expect(tools.todowrite).toBe(todo)
     expect(tools.ref).toBe(refTool)

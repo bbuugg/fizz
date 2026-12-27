@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { estimateBaseTokens, estimateMessagesTokens, estimateTokens } from './context'
-import { jsonSchema, type ModelMessage } from 'ai'
+import type { Message } from '@earendil-works/pi-ai'
 
 const ZH = '中'
 
@@ -29,30 +29,12 @@ describe('estimateTokens（CJK 加权刻度）', () => {
   })
 
   it('工具结果必须算进去（编码 agent 的上下文大头）', () => {
-    const message: ModelMessage = {
-      role: 'tool',
-      content: [
-        {
-          type: 'tool-result',
-          toolCallId: 'c1',
-          toolName: 'read',
-          output: { type: 'text', value: 'x'.repeat(4000) }
-        }
-      ]
-    }
+    const message: Message = {role:'toolResult',timestamp:0,toolCallId:'c1',toolName:'read',isError:false,content:[{type:'text',text:'x'.repeat(4000)}]}
     expect(estimateMessagesTokens([message])).toBeGreaterThan(990)
   })
 
   it('富工具结果按文本与图片分别估算，不计算 base64 字符数', () => {
-    const message: ModelMessage = {
-      role: 'tool',
-      content: [{ type: 'tool-result', toolCallId: 'shot', toolName: 'browser_take_screenshot',
-        output: { type: 'content', value: [
-          { type: 'text', text: 'abcd' },
-          { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'A'.repeat(800_000) } }
-        ] }
-      }]
-    }
+    const message: Message = {role:'toolResult',timestamp:0,toolCallId:'shot',toolName:'browser_take_screenshot',isError:false,content:[{ type: 'text', text: 'abcd' },{type:'image',data:'A'.repeat(800_000),mimeType:'image/png'}]}
     expect(estimateMessagesTokens([message])).toBe(1201)
   })
 })
@@ -60,7 +42,7 @@ describe('estimateTokens（CJK 加权刻度）', () => {
 describe('estimateBaseTokens（渐进加载）', () => {
   const tool = (description: string, extra: Record<string, unknown> = {}) => ({
     description,
-    inputSchema: jsonSchema({ type: 'object', properties: {} } as never),
+    parameters: { type: 'object', properties: {} },
     execute: async () => 'ok',
     ...extra
   })

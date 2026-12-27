@@ -9,17 +9,14 @@ import type { CommandSandboxMode, QueuedMessage } from "@fizz/contracts/types";
 import {
   DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
-  DEFAULT_COMPACTION_SAFETY_MARGIN,
   DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
   DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
   MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MAX_COMPACTION_MAX_OUTPUT_TOKENS,
-  MAX_COMPACTION_SAFETY_MARGIN,
   MAX_PLUGIN_RPC_TIMEOUT_SEC,
   MAX_SUBAGENT_IDLE_TIMEOUT_SEC,
   MIN_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_COMPACTION_MAX_OUTPUT_TOKENS,
-  MIN_COMPACTION_SAFETY_MARGIN,
 } from "@fizz/contracts";
 import {
   readPref,
@@ -170,11 +167,10 @@ export function saveToolCallConcurrency(value: number): void {
 }
 
 /**
- * 上下文压缩参数：摘要上限与附件兼容路径的估算安全余量。
+ * 上下文压缩参数：摘要输出上限。
  * 与服务端 `PREF_KEYS` 同源；读侧越界夹回合法区间，写侧同样夹一次。
  */
 const COMPACTION_MAX_OUTPUT_KEY = "fizz.web.compactionMaxOutputTokens";
-const COMPACTION_SAFETY_MARGIN_KEY = "fizz.web.compactionSafetyMargin";
 function loadCompactionNumber(key: string, fallback: number, min: number, max: number): number {
   const raw = lsGet(key);
   if (raw === null) return fallback;
@@ -188,10 +184,6 @@ export const loadCompactionMaxOutputTokens = (): number =>
   loadCompactionNumber(COMPACTION_MAX_OUTPUT_KEY, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS);
 export const saveCompactionMaxOutputTokens = (value: number): void =>
   saveCompactionNumber(COMPACTION_MAX_OUTPUT_KEY, value, MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS);
-export const loadCompactionSafetyMargin = (): number =>
-  loadCompactionNumber(COMPACTION_SAFETY_MARGIN_KEY, DEFAULT_COMPACTION_SAFETY_MARGIN, MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN);
-export const saveCompactionSafetyMargin = (value: number): void =>
-  saveCompactionNumber(COMPACTION_SAFETY_MARGIN_KEY, value, MIN_COMPACTION_SAFETY_MARGIN, MAX_COMPACTION_SAFETY_MARGIN);
 
 /** 子智能体空闲看门狗（秒；0 = 关闭）：默认 120，越界夹回 0–86400 */
 const SUBAGENT_IDLE_TIMEOUT_KEY = "fizz.web.subagentIdleTimeout";
@@ -247,7 +239,6 @@ export interface ConversationPrefs {
   /** 同一批工具调用的并发上限 */
   toolCallConcurrency: number;
   compactionMaxOutputTokens: number;
-  compactionSafetyMargin: number;
   /** 子智能体空闲看门狗（秒；0 = 关闭） */
   subagentIdleTimeoutSec: number;
   /** 插件 RPC 调用超时（秒） */
@@ -264,7 +255,6 @@ export function loadConversationPrefs(): ConversationPrefs {
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
-    compactionSafetyMargin: loadCompactionSafetyMargin(),
     subagentIdleTimeoutSec: loadSubagentIdleTimeoutSec(),
     pluginRpcTimeoutSec: loadPluginRpcTimeoutSec(),
     sandboxMode: loadSandboxMode(),
@@ -278,7 +268,6 @@ const PREF_KEYS = new Set([
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,
   COMPACTION_MAX_OUTPUT_KEY,
-  COMPACTION_SAFETY_MARGIN_KEY,
   SUBAGENT_IDLE_TIMEOUT_KEY,
   PLUGIN_RPC_TIMEOUT_KEY,
   SANDBOX_MODE_KEY,

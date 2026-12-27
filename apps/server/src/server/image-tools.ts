@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { tool, type ToolSet } from 'ai'
+import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import { agentBrowserSessionId } from '@fizz/contracts'
 import { UPLOAD_MAX_BYTES } from '@fizz/contracts/agent-api'
@@ -82,12 +82,12 @@ export function imageTools(opts: {
   const backend = opts.backend
   if (backend) tools.send_image = tool({
     description: 'Embed any existing or newly generated workspace image in the reply as Markdown, including charts and screenshots from other tools (PNG, JPEG, GIF or WebP up to 10 MiB). Use instead of returning a path.',
-    inputSchema: z.object({ path: z.string().min(1), title: z.string().max(100).optional() }),
+    parameters: z.object({ path: z.string().min(1), title: z.string().max(100).optional() }),
     execute: async ({ path, title }, { abortSignal }) => send(await imageMarkdown(await readWorkspaceImage(backend, path), title || backend.basename(path), abortSignal))
   })
   if (opts.browser) tools.send_browser_screenshot = tool({
     description: 'Embed a screenshot of the current agent browser tab in the reply as Markdown. Navigate first. Use fullPage OR a CSS selector. For private visual checks use browser_take_screenshot instead.',
-    inputSchema: screenshotSchema,
+    parameters: screenshotSchema,
     execute: async (input, { abortSignal }) => send(await browserMarkdown(opts.conversationId, input, abortSignal))
   })
   return tools

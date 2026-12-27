@@ -25,10 +25,10 @@
     "@fizz/skills": "*",
     "@fizz/workspace": "*",
     "@vscode/ripgrep": "^1.18.0",
-    "ai": "^7.0.99",
     "playwright": "^1.56.0",
     "turndown": "^7.2.0",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@fizz/plugin": "*"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",

@@ -1,36 +1,11 @@
 /** Fizz 历史是唯一真源。每步从最新 checkpoint 投影 Pi 消息；同轮尽量复用原生签名。 */
-import type { ModelMessage } from 'ai'
-import type { Api, AssistantMessage, Context, ImageContent, Message, Model, SimpleStreamOptions, TextContent, ToolCall } from '@earendil-works/pi-ai'
+import type { AssistantMessage, Context, Message, SimpleStreamOptions } from '@earendil-works/pi-ai'
 import { ModelRuntime, type AgentSession, type ToolDefinition } from '@earendil-works/pi-coding-agent'
-import { normalizeContext } from '@earendil-works/pi-ai'
+import { lazyApi, normalizeContext } from '@earendil-works/pi-ai'
 import type { AiModelConfig } from '@fizz/contracts/types'
 import type { AgentEngineOptions } from './engine'
 import type { piHistory } from './pi-history'
 import { debugHttpFetch } from './resolve-model'
-
-type Block = TextContent | ImageContent
-const text = (value: string): TextContent => ({ type: 'text', text: value })
-
-// 扩展直接调 runtime.complete 时也使用 Fizz 配置的凭据与 HTTP 策略，但注册表仍只暴露占位 key。
-type PrepareRequest = (model: Model<Api>, options?: Record<string, unknown>) => Promise<unknown>
-const originalPrepare = new WeakMap<ModelRuntime, PrepareRequest>()
-const runtimeConfig = new WeakMap<ModelRuntime, AiModelConfig>()
-function bridgeRequest(runtime: ModelRuntime, config: AiModelConfig) {
-  runtimeConfig.set(runtime, config)
-  const target = runtime as unknown as { prepareRequest?: PrepareRequest }
-  if (typeof target.prepareRequest !== 'function' || originalPrepare.has(runtime)) return
-  const original = target.prepareRequest.bind(runtime)
-  originalPrepare.set(runtime, original)
-  target.prepareRequest = (model, options) => {
-    const current = runtimeConfig.get(runtime) ?? config
-    return original(model, {
-      ...(options ?? {}),
-      apiKey: current.apiKey || 'EMPTY',
-      fetch: debugHttpFetch,
-      maxRetries: 0
-    })
-  }
-}
 
 function provider(config: AiModelConfig) {
   const url = config.baseURL?.trim().replace(/\/+$/, '')
@@ -51,94 +26,38 @@ function provider(config: AiModelConfig) {
   }
 }
 
-/** 只内联图片附件；旧历史里 Pi 无法表示的附件降级成文本说明。 */
-function userContent(content: Extract<ModelMessage, { role: 'user' }>['content']): string | Block[] | undefined {
-  if (typeof content === 'string') return content
-  const blocks: Block[] = []
-  for (const p of content) {
-    if (p.type === 'text') blocks.push(text(p.text))
-    else if (p.type === 'file' && p.mediaType.startsWith('image/') && p.data instanceof Uint8Array) {
-      blocks.push({ type: 'image', mimeType: p.mediaType, data: Buffer.from(p.data).toString('base64') })
-    } else if (p.type === 'file') blocks.push(text(`[Attachment omitted: ${p.mediaType}]`))
-    else return undefined
-  }
-  return blocks
+// 使用公开的 provider stream hook，让扩展的 modelRegistry.complete 也经过同一 HTTP 策略。
+const nativeApis = {
+  'openai-completions': lazyApi(() => import('@earendil-works/pi-ai/api/openai-completions')),
+  'openai-responses': lazyApi(() => import('@earendil-works/pi-ai/api/openai-responses')),
+  'anthropic-messages': lazyApi(() => import('@earendil-works/pi-ai/api/anthropic-messages')),
+  'google-generative-ai': lazyApi(() => import('@earendil-works/pi-ai/api/google-generative-ai'))
 }
 
-function history(messages: ModelMessage[], model: Model<Api>, originals: WeakMap<ModelMessage, AssistantMessage>) {
-  const result: Message[] = []
-  for (const m of messages) {
-    const timestamp = result.length
-    if (m.role === 'system') {
-      if (typeof m.content !== 'string') return
-      result.push({ role: 'system', content: m.content, timestamp })
-    } else if (m.role === 'user') {
-      const content = userContent(m.content)
-      if (content === undefined) return
-      result.push({ role: 'user', content, timestamp })
-    } else if (m.role === 'assistant') {
-      const original = originals.get(m)
-      if (original) { result.push(original); continue }
-      const content: AssistantMessage['content'] = []
-      if (typeof m.content === 'string') content.push(text(m.content))
-      else for (const part of m.content) {
-        if (part.type === 'text') content.push(text(part.text))
-        else if (part.type === 'reasoning') content.push({ type: 'thinking', thinking: part.text })
-        else if (part.type === 'tool-call') content.push({ type: 'toolCall', name: part.toolName,
-          id: part.toolCallId, arguments: part.input as ToolCall['arguments'] })
-        else return
-      }
-      result.push({ role: 'assistant', content, timestamp, api: model.api, provider: model.provider, model: model.id,
-        stopReason: content.some(p => p.type === 'toolCall') ? 'toolUse' : 'stop',
-        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } })
-    } else {
-      for (const p of m.content) {
-        if (p.type !== 'tool-result') return
-        const content: Block[] = []
-        const out = p.output
-        if (out.type === 'content') {
-          for (const block of out.value) {
-            if (block.type === 'text') content.push(text(block.text))
-            else if (block.type === 'file' && block.mediaType.startsWith('image/') && block.data.type === 'data') {
-              const data = block.data.data
-              if (typeof data !== 'string') return
-              content.push({ type: 'image', data, mimeType: block.mediaType })
-            } else if (block.type === 'file') content.push(text(`[Attachment omitted: ${block.mediaType}]`))
-            else return
-          }
-        } else if ('value' in out) content.push(text(typeof out.value === 'string' ? out.value : JSON.stringify(out.value)))
-        else return
-        result.push({ role: 'toolResult', toolName: p.toolName, toolCallId: p.toolCallId, timestamp,
-          isError: out.type === 'error-text' || out.type === 'error-json', content })
-      }
-    }
-  }
-  return result
-}
-
-export function piTransport(runtime: ModelRuntime, config: AiModelConfig, options: Pick<AgentEngineOptions, 'modelSettings'>,
+export async function piTransport(runtime: ModelRuntime, config: AiModelConfig, options: Pick<AgentEngineOptions, 'modelSettings'>,
   tools: ToolDefinition[], window: number, images: boolean, reasoning: boolean, session?: ReturnType<typeof piHistory>) {
   const endpoint = provider(config)
   if (!endpoint) return
+  const api = nativeApis[endpoint.api as keyof typeof nativeApis]
   const id = config.model
-  bridgeRequest(runtime, config)
   // 用户配置的展示名是扩展看到的 provider 身份；缺省仍落在内部占位 provider。
   const providerId = config.name?.trim() || 'fizz-upstream'
   // 实际 key 只随本次请求传递，不放进扩展可见的 provider 注册表。
-  runtime.registerProvider(providerId, { ...endpoint, apiKey: 'in-process', models: [{
+  runtime.registerProvider(providerId, { ...endpoint, streamSimple: (model, context, opts) =>
+    api.streamSimple(model, context, { ...opts, fetch: debugHttpFetch, maxRetries: opts?.maxRetries ?? 0 }), models: [{
     id, name: id, reasoning, input: images ? ['text', 'image'] : ['text'], contextWindow: window,
     maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
     // Pi 的 xhigh / max 只有显式映射后才可选；原样映射，不做降级。
     thinkingLevelMap: { xhigh: 'xhigh', max: 'max' },
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   }] })
+  await runtime.setRuntimeApiKey(providerId, config.apiKey || 'EMPTY')
   const model = runtime.getModel(providerId, id)
   if (!model) throw new Error('Pi: upstream model unavailable')
-  const originals = new WeakMap<ModelMessage, AssistantMessage>()
-  function project(messages: ModelMessage[]) {
-    const input = history(messages, model!, originals)
-    return input && session ? session.restore(input, messages) : input
+  function project(messages: Message[]) {
+    const input = messages.map(m => m.role === 'assistant' && m.api === 'fizz-history'
+      ? { ...m, api: model!.api, provider: model!.provider, model: model!.id } : m)
+    return session ? session.restore(input, messages) : input
   }
   return {
     model, project,
@@ -155,15 +74,9 @@ export function piTransport(runtime: ModelRuntime, config: AiModelConfig, option
         toolChoice: context.tools?.length ? 'auto' : undefined
       })
     },
-    checkpoint(message: AssistantMessage): ModelMessage {
-      const checkpoint: ModelMessage = { role: 'assistant', content: message.content.map(p => {
-        if (p.type === 'thinking') return { type: 'reasoning', text: p.thinking }
-        if (p.type === 'text') return text(p.text)
-        return { type: 'tool-call', toolName: p.name, toolCallId: p.id, input: p.arguments }
-      }) }
+    checkpoint(message: AssistantMessage): AssistantMessage {
       session?.record(message)
-      originals.set(checkpoint, message)
-      return checkpoint
+      return message
     }
   }
 }

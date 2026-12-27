@@ -1,5 +1,5 @@
 /** Pi 负责模型请求、步骤调度与上下文策略；Fizz 保留配置、权限、安全边界和持久化。
- * 每次尝试独立一个内存会话，绝不发现 ~/.pi、项目扩展或 Pi 自带的本地工具。
+ * 整轮共用一个内存会话，由 Pi 原生重试与插话队列推进，绝不发现 ~/.pi、项目扩展或 Pi 自带的本地工具。
  */
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -7,8 +7,9 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isToolContentOutput } from '@fizz/contracts'
 import { pluginsSafeMode } from '@fizz/plugin/loader'
-import { asSchema, type ModelMessage, type ToolSet } from 'ai'
-import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, InMemoryCredentialStore, type Message, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
+import { type ToolSet } from '@fizz/plugin'
+import type { Message } from '@earendil-works/pi-ai'
+import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, InMemoryCredentialStore, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
 import {
   calculateContextTokens, estimateTokens, type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, ModelRuntime, SettingsManager,
   type ExtensionFactory, type LoadExtensionsResult, type ResourceLoader, type ToolDefinition
@@ -26,6 +27,10 @@ import { withoutLoopHint } from './step-context'
 import { interruptibleStream } from './stream-lifecycle'
 
 interface PiOptions extends AgentEngineOptions {
+  /** 连续失败的请求重试次数；Infinity 表示不限。provider 内层重试固定关闭。 */
+  maxRetries?: number
+  pollSteer?: () => Promise<{ text: string; images?: import('@earendil-works/pi-ai').ImageContent[]; onDelivered?: () => void } | null>
+
   resume?: boolean
   piSession?: PiSessionState
   piModel: AiModelConfig
@@ -76,10 +81,10 @@ export async function resources(system: string, factories?: readonly ExtensionFa
   }
 }
 
-/** 只给模型声明，不给 AI SDK 执行函数，避免同一个写操作执行两次。 */
+/** 分离模型声明与宿主执行壳；只有 Pi 调度器可以执行工具。 */
 function declarations(tools: ToolSet): ToolSet {
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, {
-    description: tool.description, inputSchema: tool.inputSchema
+    description: tool.description, parameters: tool.parameters
   }]))
 }
 
@@ -109,7 +114,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
     const definitions = declarations(limited)
     const id = opts.piModel.model || 'fizz-model'
-    let transport: ReturnType<typeof piTransport>
+    let transport: Awaited<ReturnType<typeof piTransport>>
     let messages = opts.messages
     let previousStep: StepTiming | undefined
     let started = 0
@@ -117,7 +122,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     let activeTools = new Set<string>()
     let runtime: ModelRuntime | undefined
     let forceFinal = false
-    let skipRequest = false
     let compatibleSystem = opts.system
     const outputs = new Map<string, { raw: unknown; content: unknown }>()
     const calls = new Map<string, ToolCall>()
@@ -144,11 +148,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
       async function generate() {
         stream.abortSignal.throwIfAborted()
-        if (skipRequest) {
-          message.stopReason = 'stop'
-          bus.push({ type: 'done', reason: 'stop', message })
-          return
-        }
         activeTools = new Set(forceFinal ? [] : enabled.filter(name => Object.hasOwn(definitions, name)))
         requestSignal.throwIfAborted()
         started = performance.now()
@@ -159,9 +158,14 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         if (head?.role !== 'system') throw new Error('Pi: context lost the system prompt')
         const system = getSystemMessageText(head)
         if (!transport) throw new Error('Pi: model transport unavailable')
+        send({ type: 'request-start' })
         const native = await transport.request(sdkStream, transcript, activeTools, requestSignal, system, hooks)
         for await (const part of interruptibleStream(native, requestSignal)) {
           if (part.type === 'error') {
+            Object.assign(message, part.error)
+            const u = part.error.usage
+            stream.finishStep({ inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
+              cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens })
             const error = new Error(part.error.errorMessage || 'Pi: upstream request failed')
             if (part.error.rawStopReason === 'content_filter') {
               ;(error as Error & { finishReason?: string }).finishReason = 'content-filter'
@@ -191,6 +195,14 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             stream.abortSignal.throwIfAborted()
             if (part.reason === 'deferred') throw new Error('Pi: deferred response not supported')
             const answer = part.message
+            if (!answer.content.some(p => p.type === 'toolCall' ||
+              (p.type === 'text' ? p.text : p.thinking).trim())) {
+              Object.assign(message, answer)
+              const u = answer.usage
+              stream.finishStep({ inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
+                cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens })
+              throw new Error('Pi: upstream returned an empty response')
+            }
             for (const call of answer.content) {
               if (call.type !== 'toolCall') continue
               // 已注册但当前不可用的工具直接拒绝；模型凭空编出的工具名交给 Pi 转成
@@ -237,8 +249,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       for (const [name, tool] of Object.entries(limited)) {
         const execute = tool.execute
         if (!execute || /[*]/.test(name) || /^[+-]/.test(name)) throw new Error(`Pi: unsupported tool ${name}`)
-        const schema = asSchema(tool.inputSchema)
-        const parameters = await schema.jsonSchema
+        const parameters = tool.parameters
         const description = typeof tool.description === 'function'
           ? tool.description({ context: undefined }) : tool.description
         customTools.push({ name, label: name, description: description ?? name,
@@ -248,14 +259,10 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             if (!call || call.name !== name || !activeTools.has(name) || call.argumentsError) throw new Error('Invalid tool call')
             const abortSignal = piSignal ? AbortSignal.any([stream.abortSignal, piSignal]) : stream.abortSignal
             abortSignal.throwIfAborted()
-            // Pi 的 JSON Schema 不含 Zod refine/transform，宿主按工具定义再做一次校验。
-            const checked = schema.validate ? await schema.validate(input) : undefined
-            if (checked && !checked.success) throw checked.error
-            abortSignal.throwIfAborted()
             const parent = currentPluginCallContext()
             const output = await withPluginCallContext({ ...parent, ...(parent?.trace ? {
               trace: { ...parent.trace, parentToolCallId: toolCallId }
-            } : {}) }, async () => execute(checked ? checked.value : input, { messages, toolCallId, abortSignal, context: undefined }))
+            } : {}) }, async () => execute(input, { messages, toolCallId, abortSignal, context: undefined }))
             const content = isToolContentOutput(output) && output.content.every(p => p.type !== 'audio')
               ? output.content
               : [{ type: 'text' as const, text: typeof output === 'string' ? output : JSON.stringify(output) ?? 'OK' }]
@@ -265,15 +272,15 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         })
       }
       const history = piHistory(opts.piSession, opts.piModel)
-      transport = piTransport(runtime, opts.piModel, opts, customTools,
+      transport = await piTransport(runtime, opts.piModel, opts, customTools,
         opts.piWindow ?? 200000, opts.allowImages !== false, opts.reasoning !== false, history)
       if (!transport) throw new Error('Pi: model unavailable')
       const model = transport.model
-      const continuing = !!opts.resume || messages.at(-1)?.role === 'tool'
+      const continuing = !!opts.resume || messages.at(-1)?.role === 'toolResult'
       const prior = !continuing && messages.at(-1)?.role === 'user' ? messages.slice(0, -1) : messages
       const projected = transport?.project(prior)
       history.seed(prior, projected ?? [])
-      const expanded = prior.flatMap((m, index) => m.role === 'tool' ? m.content.map(() => index) : [index])
+      const expanded = prior.map((_, index) => index)
       if (projected && projected.length === expanded.length) {
         projected.forEach((m, index) => fizzIndex.set(m as object, expanded[index]!))
       }
@@ -283,12 +290,34 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       const resourceLoader = await resources(opts.system, opts.piExtensions, opts.piSession?.extensionDir)
       const effort = opts.modelSettings?.reasoningEffort
       const thinkingLevel = effort ?? 'off'
+      const unlimitedRetries = opts.maxRetries === Infinity
+      // SettingsManager.inMemory 也会 JSON 往返；Infinity 会变 null 并回落默认次数。
+      // 用可序列化的最大安全计数表示实际不限，仍由 Pi 负责计数、退避与取消。
+      const retryLimit = unlimitedRetries ? Number.MAX_SAFE_INTEGER : opts.maxRetries ?? 0
       const { session } = await createAgentSession({
         modelRuntime: runtime, model, thinkingLevel, resourceLoader,
         sessionManager: history.manager, settingsManager: SettingsManager.inMemory({
-          compaction: { enabled: false }, retry: { enabled: false }, cacheWarming: 'off'
+          compaction: { enabled: false }, retry: { enabled: true, maxRetries: retryLimit,
+            provider: { maxRetries: 0 } }, cacheWarming: 'off'
         }), noTools: 'builtin', tools: customTools.map(t => t.name), customTools
       })
+      // 通过公开的边界钩子结束循环，不再伪造一条空 assistant 来挡住下一次请求。
+      const nativeFinishTurn = session.agent.finishTurn
+      const pendingSteers: Array<NonNullable<Awaited<ReturnType<NonNullable<PiOptions['pollSteer']>>>>> = []
+      session.agent.finishTurn = async (turn, abortSignal) => {
+        const decision = await nativeFinishTurn?.(turn, abortSignal)
+        if (turn.message.stopReason === 'error' || turn.message.stopReason === 'aborted') return decision || undefined
+        if (decision?.action === 'end' || result.steps >= opts.maxSteps) return { action: 'end' }
+        if (guard.stop && opts.hasPendingSteer?.()) guard.reset()
+        if (guard.stop) return { action: 'end' }
+        const steer = await opts.pollSteer?.()
+        if (steer) {
+          const disposition = await session.steer(steer.text, steer.images)
+          if (disposition === 'queued') pendingSteers.push(steer)
+          else steer.onDelivered?.() // 扩展消费输入也已完成投递，但不伪造一条模型消息。
+        }
+        return decision || undefined
+      }
       const sdkStream = session.agent.streamFunction
       if (opts.piSession && transport) opts.piSession.providerStream = summaryStream(session)
       session.agent.streamFunction = (selected, context, hooks) => {
@@ -344,6 +373,18 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         stream.abortSignal.throwIfAborted()
         stream.abortSignal.addEventListener('abort', abort, { once: true })
         session.subscribe(event => {
+          if (event.type === 'auto_retry_start') {
+            send({ type: 'retry', attempt: event.attempt,
+              maxRetries: unlimitedRetries || !Number.isFinite(event.maxAttempts) ? null : event.maxAttempts,
+              message: event.errorMessage, ...(result.steps ? { resume: true } : {}) })
+          }
+          if (event.type === 'message_start' && event.message.role === 'user' && pendingSteers.length) {
+            const steer = pendingSteers.shift()!
+            messages = [...messages, event.message]
+            fizzIndex.set(event.message, messages.length - 1)
+            guard.reset()
+            steer.onDelivered?.()
+          }
           if (event.type === 'tool_execution_end') {
             timings.push({ toolCallId: event.toolCallId, toolName: event.toolName,
               durationMs: event.durationMs ?? 0, failed: event.isError })
@@ -353,7 +394,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             result.error ??= new Error(event.message.errorMessage || 'Pi: model response failed')
             return
           }
-          const toolMessages: ModelMessage[] = []
+          const toolMessages: Message[] = []
           const parts: Array<NonNullable<Parameters<LoopGuard['recordStep']>[0]>[number]> = []
           for (const item of event.toolResults) {
             const { toolName, toolCallId, isError } = item
@@ -364,8 +405,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             send({ type: 'tool-result', toolName, toolCallId, output, ...(isError ? { isError } : {}) })
             parts.push({ type: 'tool-call', toolName, toolCallId, input: calls.get(toolCallId)?.arguments },
               { type: isError ? 'tool-error' : 'tool-result', toolName, toolCallId, output, error: output })
-            toolMessages.push({ role: 'tool', content: [{ type: 'tool-result', toolName, toolCallId,
-              output: toToolOutput(output, isError, opts.allowImages) }] })
+            toolMessages.push({ ...item, content: toToolOutput(output, isError, opts.allowImages) })
           }
           messages = [...messages, ...toolMessages]
           const toolBase = messages.length - toolMessages.length
@@ -397,8 +437,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           stream.abortSignal.throwIfAborted()
           abortSignal?.throwIfAborted()
           if (guard.stop && opts.hasPendingSteer?.()) guard.reset()
-          skipRequest = result.steps >= opts.maxSteps || !!guard.stop
-          if (skipRequest) return []
           applyExtensionCompactions()
           // 先绑定本轮 input 变换，自动压缩与重试也必须使用同一份输入。
           if (!continuing && !result.steps && userSource?.role === 'user' && runner.hasHandlers('input')) {
@@ -435,12 +473,11 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         } else {
           const user = messages.findLast(m => m.role === 'user')?.content
           const prompt = typeof user === 'string' ? user : user?.map(p => p.type === 'text' ? p.text : '').join('\n')
-          const images = typeof user === 'string' ? [] : user?.flatMap(p => p.type === 'file' && p.mediaType.startsWith('image/') && p.data instanceof Uint8Array
-            ? [{ type: 'image' as const, mimeType: p.mediaType, data: Buffer.from(p.data).toString('base64') }] : [])
+          const images = typeof user === 'string' ? [] : user?.filter(p => p.type === 'image')
           promptFizzIndex = messages.findLastIndex(m => m.role === 'user')
           await session.prompt(prompt || '[attachment]', {
             expandPromptTemplates: false, images,
-            // 扩展已消费输入，不是空响应；外层重试会重复扩展的副作用。
+            // 扩展已消费输入，不是模型空响应；不能把它作为可重试失败。
             preflightResult(disposition) {
               if (disposition === 'handled') result.finishReason = 'handled'
             }

@@ -33,7 +33,7 @@ export async function withPiCompaction(opts: CompactOptions,
   let fromExtension = false
   let result: CompactionResult | undefined
   try {
-    const transport = piTransport(runtime, config, {}, [], opts.piWindow ?? 200000, false, false, history)
+    const transport = await piTransport(runtime, config, {}, [], opts.piWindow ?? 200000, false, false, history)
     if (!transport) return
     const { messages } = opts
     const input = transport.project(messages)
@@ -44,8 +44,8 @@ export async function withPiCompaction(opts: CompactOptions,
     const branch = manager.getBranch()
     const previous = branch.findLast(e => e.type === 'compaction')
     const entries = branch.filter(e => e.type === 'message')
-    // 并行工具结果在 Fizz 中可以共用一条消息，SDK 中每条结果独占一个 entry。
-    const index = messages.flatMap((m, i) => m.role === 'tool' ? m.content.map(() => i) : [i]).slice(start)
+    // Fizz 模型投影与原生 entry 一一对应；持久化层仍保留原有工具批次。
+    const index = messages.map((_, i) => i).slice(start)
     const pending = new Map<string, string>()
     let paired = true
     for (const m of input) {
@@ -72,7 +72,7 @@ export async function withPiCompaction(opts: CompactOptions,
     const providerStream = stream
     if (!paired || pending.size) throw new Error('Incomplete Pi tool batch')
     // 手动和自动共用 Pi 预算。保留量是切点目标，不是拆开工具批次的硬上限。
-    const budgets = { ...opts, maxTailTokens: settings.keepRecentTokens, safetyMarginTokens: 0,
+    const budgets = { ...opts, maxTailTokens: settings.keepRecentTokens,
       maxContextTokens: transport.model.contextWindow,
       maxOutputTokens: Math.min(settings.reserveTokens, transport.model.maxTokens, opts.maxOutputTokens ?? Infinity) }
     const before = opts.piTokens ?? piContextTokens(history.requestContext(input, messages))

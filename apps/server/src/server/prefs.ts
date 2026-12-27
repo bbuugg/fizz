@@ -32,7 +32,6 @@ export interface ServerAgentPrefs {
   maxSteps: number
   toolCallConcurrency: number
   compactionMaxOutputTokens: number
-  compactionSafetyMargin: number
   /** 子智能体空闲看门狗（毫秒）；0 = 关闭 */
   subagentIdleTimeoutMs: number
   /** 插件 RPC 调用超时（毫秒） */
@@ -52,7 +51,6 @@ export function agentPrefs(): ServerAgentPrefs {
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),
     compactionMaxOutputTokens: Number(prefs['fizz.web.compactionMaxOutputTokens']),
-    compactionSafetyMargin: Number(prefs['fizz.web.compactionSafetyMargin']),
     // 设置页存的是**秒**，服务端用时换成毫秒
     subagentIdleTimeoutMs: Number(prefs['fizz.web.subagentIdleTimeout']) * 1000,
     pluginRpcTimeoutMs: Number(prefs['fizz.web.pluginRpcTimeout']) * 1000

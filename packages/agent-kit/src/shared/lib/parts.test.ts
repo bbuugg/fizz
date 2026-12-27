@@ -395,3 +395,24 @@ describe('clipboardHtmlOf', () => {
     ).toBe('')
   })
 })
+
+// 防回归：Pi 重试只撤销失败的单次请求，不得吞掉已完成的纯文本步骤或插话分段。
+it('原生重试回滚到本次请求前，保留此前文本、工具和插话现场', () => {
+  let parts: AgentMessagePart[] = [{ type: 'text', text: '已完成的分析' },
+    { type: 'tool-call', toolCallId: 'done', toolName: 'read', input: {}, output: 'ok' }]
+  const emit = (event: import('@fizz/contracts/types').AgentStreamEvent) => {
+    parts = applyEvent(parts, event)
+  }
+  emit({ type: 'request-start' })
+  emit({ type: 'text-delta', delta: '失败输出' })
+  emit({ type: 'tool-call-delta', toolCallId: 'pending', toolName: 'write', inputTextDelta: '{' })
+  emit({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
+  expect(parts).toEqual([{ type: 'text', text: '已完成的分析' },
+    { type: 'tool-call', toolCallId: 'done', toolName: 'read', input: {}, output: 'ok' }])
+  emit({ type: 'request-start' })
+  emit({ type: 'text-delta', delta: '成功的新回复' })
+  emit({ type: 'request-start' })
+  emit({ type: 'text-delta', delta: '再次失败' })
+  emit({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
+  expect(parts.at(-1)).toEqual({ type: 'text', text: '成功的新回复' })
+})

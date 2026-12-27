@@ -1,3 +1,4 @@
+import { defineTool } from '@fizz/plugin'
 /**
  * 子智能体（subagent）：把「产出噪声大、与父上下文无关」的活派给独立的子 run。
  *
@@ -25,7 +26,7 @@
  * 工具已全部放开（读 / 写 / 搜索 / 命令 / 联网 / 技能），权限仍由父轮的权限档统一裁决
  * （`readonly` / `confirm` / `full`），子智能体不是绕过审批的后门。
  */
-import type { ToolSet } from 'ai'
+import { type ToolSet } from '@fizz/plugin'
 import { LoopGuard } from './loop-guard'
 import { interruptibleStream, streamFailure } from './stream-lifecycle'
 import type { LoopGuardSettings } from '@fizz/contracts'
@@ -402,11 +403,11 @@ export interface SubagentImageSources {
   read?: (url: string) => Promise<{ mediaType: string; bytes: Uint8Array } | null>
 }
 
-/** 塞进子 run 首条消息的图片块（AI SDK 的 `FilePart` 形状，只保留必要字段） */
+/** 塞进子 run 首条消息的图片块（Pi 的 `ImageContent` 形状，只保留必要字段） */
 interface SubagentImagePart {
-  type: 'file'
-  data: Uint8Array
-  mediaType: string
+  type: 'image'
+  data: string
+  mimeType: string
 }
 
 /**
@@ -496,7 +497,7 @@ async function collectImages(
         continue
       }
       total += got.bytes.byteLength
-      images.push({ type: 'file', data: got.bytes, mediaType })
+      images.push({ type: 'image', data: Buffer.from(got.bytes).toString('base64'), mimeType: mediaType })
       continue
     }
     // 远端地址不下载：只认「工作区里的文件」和「本轮自己上传的附件」
@@ -538,7 +539,7 @@ async function collectImages(
       continue
     }
     total += bytes.byteLength
-    images.push({ type: 'file', data: bytes, mediaType })
+    images.push({ type: 'image', data: Buffer.from(bytes).toString('base64'), mimeType: mediaType })
   }
   return { images, skipped }
 }
@@ -566,7 +567,7 @@ export function makeDelegationStats(): DelegationStats {
  * 把一次派活的 usage 累加进 `stats`。
  *
  * 字段名做防御式兼容（`inputTokens`/`promptTokens`、`outputTokens`/`completionTokens`）：
- * AI SDK 不同版本给的名字不同，写死一个会在升级时静默记成 0。
+ * 主 Agent 与外部委托结果的统计在此统一到 Fizz 用量契约。
  */
 function recordSubagentUsage(stats: DelegationStats, id: string, usage: unknown): void {
   if (!usage || typeof usage !== 'object') return
@@ -871,11 +872,11 @@ export function buildDelegationTools(
     const supportsImages = modelSettings.imageInput !== false
     const piWindow = resolveContextWindow(modelConfig.models, modelConfig.model, defaultContextWindowFromEnv())
 
-    out[`agent-${id}`] = {
+    out[`agent-${id}`] = defineTool({
       // 规格自带的能力说明 + 派活的公共契约（默认前台返回结论 / 可用 run_in_background 转后台）
       // 名字写进描述：模型在 task_wait / task_list 里看到的也是这个名字，能对得上
       description: `[Subagent: ${spec.name}] ` + spec.description + DELEGATION_TOOL_SUFFIX,
-      inputSchema: z.object({
+      parameters: z.object({
         task: z
           .string()
           .describe('The specific question or goal for this subagent. State what to find and where to look.'),
@@ -1082,7 +1083,7 @@ export function buildDelegationTools(
                */
               messages: [
                 {
-                  role: 'user',
+                  role: 'user', timestamp: 0,
                   content: (imageParts.length > 0
                     ? [...imageParts, { type: 'text', text: taskForRun }]
                     : taskForRun) as never
@@ -1319,7 +1320,7 @@ export function buildDelegationTools(
           }
         }
       }
-    }
+    })
   }
 
   /**
@@ -1391,7 +1392,7 @@ export function buildDelegationTools(
         : Math.min(Date.now() - startedWaiting, WAIT_SLICE_MS)
     }
 
-    out.task_wait = {
+    out.task_wait = defineTool({
       description:
         `Collect results from background tasks${roster ? ` (subagents: ${roster})` : ''}, including background commands. ` +
         'Delegation tools with `run_in_background: true` and background / timed-out commands return a taskId; use this tool to retrieve a result after the task finishes. ' +
@@ -1399,7 +1400,7 @@ export function buildDelegationTools(
         'Pass multiple taskIds to collect several tasks; omit them to collect all unclaimed background tasks started this turn.\n' +
         'Default mode=any returns as soon as any task finishes and includes all results ready at that time; mode=all waits for every task.\n' +
         'If tasks are still running, this call waits for at most 1 minute total (not 1 minute per task). On timeout, it reports each task still running and its total elapsed time. Continue other work and collect later, or stop a task with task_cancel.',
-      inputSchema: z.object({
+      parameters: z.object({
         taskIds: z
           .array(z.string())
           .optional()
@@ -1540,16 +1541,16 @@ export function buildDelegationTools(
         if (missing.length > 0) lines.push(`Unknown taskIds: ${missing.join(', ')}`)
         return lines.length > 0 ? lines.join('\n') : 'There are no results to collect.'
       }
-    }
+    })
 
-    out.task_cancel = {
+    out.task_cancel = defineTool({
       description:
         `Stop background tasks${roster ? ` (subagents: ${roster})` : ''}, including background commands, and release their model calls / tool execution. ` +
         'Pass an array of taskIds (use a one-item array for one task; call task_list first to get IDs if stopping all tasks). ' +
         'Use this when work is no longer needed, the user changed direction, or you completed it yourself. ' +
         'Cancelled tasks have no usable result; do not call task_wait for them.',
-      inputSchema: z.object({
-        taskIds: z.array(z.string()).describe('Task IDs to stop (available from task_list).')
+      parameters: z.object({
+        taskIds: z.array(z.string()).optional().describe('Task IDs to stop (available from task_list). Omit to list running tasks.')
       }),
       execute: async (input: { taskIds?: string[] }): Promise<string> => {
         const requested = [
@@ -1618,14 +1619,14 @@ export function buildDelegationTools(
         if (missing.length > 0) lines.push(`Unknown taskIds: ${missing.join(', ')}`)
         return lines.length > 0 ? lines.join('\n') : 'No background tasks are currently running.'
       }
-    }
+    })
 
-    out.task_list = {
+    out.task_list = defineTool({
       description:
         `List all background tasks for this turn${roster ? ` (subagents: ${roster})` : ''}, including taskId, type / summary, status ` +
         '(running / completed / failed / cancelled), and elapsed time. ' +
         'Use this when several subagents or background commands were started and you need to identify them later.',
-      inputSchema: z.object({}),
+      parameters: z.object({}),
       execute: async (): Promise<string> => {
         const views = listViews()
         if (views.length === 0) return 'No background tasks have been started this turn.'
@@ -1643,7 +1644,7 @@ export function buildDelegationTools(
         })
         return ['Background tasks this turn:', ...rows].join('\n')
       }
-    }
+    })
   }
 
   let settledOnce = false

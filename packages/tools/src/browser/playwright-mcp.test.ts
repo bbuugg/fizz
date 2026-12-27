@@ -246,16 +246,9 @@ describe('Playwright MCP 桥接：工具执行', () => {
         { type: 'image', data: 'AAAA', mimeType: 'image/png' }
       ]
     })
-    const tool = bundle.tools.browser_take_screenshot as unknown as {
-      toModelOutput: (args: { output: unknown }) => unknown
-    }
-    expect(tool.toModelOutput({ output: result })).toEqual({
-      type: 'content',
-      value: [
-        { type: 'text', text: 'Saved screenshot' },
-        { type: 'file', data: { type: 'data', data: 'AAAA' }, mediaType: 'image/png' }
-      ]
-    })
+    const tool = bundle.tools.browser_take_screenshot
+    const output = await tool.execute!({ target: 'page' }, { toolCallId: 'shot', messages: [] })
+    expect(output).toEqual(result)
   })
 
   it('模型不接受图片输入时，即使上游返回 image 也只回文本说明', async () => {

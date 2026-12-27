@@ -545,30 +545,31 @@ export function createConversationRunLoop(ctx: ConvCore) {
       window.dispatchEvent(new CustomEvent(APP_EVENTS.browserActive, { detail: { conversationId } }));
     }
     if (event.type === "retry") {
-      // 重试有两种，对已渲染内容的处理不同：
-      // - 整轮重来：清掉这次尝试的输出（模型从头生成，留着就会正文重复）；
-      // - 断点续跑（`resume`）：模型接着失败的那一步跑，已完成的步骤它看得见 —— 全清会
-      //   和上下文对不上，只回滚到最后一个已落定的工具结果。
+      // Pi 只重试当前请求；按 request-start 检查点回滚局部输出，保留成功步骤和插话切片。
+      // ACP 没有该事件时，由 applyEvent 使用原有的工具边界回滚。
       // 每次重试直接覆盖上一条（`retryNotice` 只有一份，屏幕上永远只留最新一次）。
-      writeSlice(conversationId, (s) => ({
-        ...s,
-        retryNotice: {
-          attempt: event.attempt,
-          maxRetries: event.maxRetries,
-          // 失败原文（限流 / 断网 / 空响应）：界面上挂在次数后的问号 tooltip 里
-          ...(event.message ? { message: event.message } : {}),
-          ...(event.resume ? { resume: true } : {}),
-        },
-        messages: s.messages.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                // 与服务端落盘口径一致：成功压缩已经改写模型输入，重试不能抹掉锚点。
-                parts: applyEvent(m.parts, event),
-              }
-            : m,
-        ),
-      }));
+      writeSlice(conversationId, (s) => {
+        const latestAssistantId = [...s.messages].reverse().find(candidate => isSteerAssistant(candidate, assistantId))?.id;
+        return {
+          ...s,
+          retryNotice: {
+            attempt: event.attempt,
+            maxRetries: event.maxRetries,
+            // 失败原文（限流 / 断网 / 空响应）：界面上挂在次数后的问号 tooltip 里
+            ...(event.message ? { message: event.message } : {}),
+            ...(event.resume ? { resume: true } : {}),
+          },
+          messages: s.messages.map((m) =>
+            m.id === latestAssistantId
+              ? {
+                  ...m,
+                  // 与服务端落盘口径一致：成功压缩已经改写模型输入，重试不能抹掉锚点。
+                  parts: applyEvent(m.parts, event),
+                }
+              : m,
+          ),
+        };
+      });
       return;
     }
     if (event.type === "context-usage") {

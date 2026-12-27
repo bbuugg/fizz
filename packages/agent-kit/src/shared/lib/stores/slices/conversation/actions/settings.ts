@@ -12,11 +12,9 @@ import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/age
 import { saveAcpPermissionMode, savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
   loadCompactionMaxOutputTokens,
-  loadCompactionSafetyMargin,
   loadPluginRpcTimeoutSec,
   loadSubagentIdleTimeoutSec,
   saveCompactionMaxOutputTokens,
-  saveCompactionSafetyMargin,
   saveBackgroundHardTimeout,
   saveConfirmTimeout,
   saveMaxRetries,
@@ -42,7 +40,6 @@ export function createSettingsActions(
   | "setToolCallConcurrency"
    | "setMaxSteps"
   | "setCompactionMaxOutputTokens"
-  | "setCompactionSafetyMargin"
   | "setSubagentIdleTimeoutSec"
   | "setPluginRpcTimeoutSec"
 > {
@@ -137,10 +134,6 @@ export function createSettingsActions(
     setCompactionMaxOutputTokens: (value) => {
       saveCompactionMaxOutputTokens(value);
       set({ compactionMaxOutputTokens: loadCompactionMaxOutputTokens() });
-    },
-    setCompactionSafetyMargin: (value) => {
-      saveCompactionSafetyMargin(value);
-      set({ compactionSafetyMargin: loadCompactionSafetyMargin() });
     },
     setSubagentIdleTimeoutSec: (value) => {
       saveSubagentIdleTimeoutSec(value);

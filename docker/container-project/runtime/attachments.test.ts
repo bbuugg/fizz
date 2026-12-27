@@ -18,7 +18,7 @@ var init_quote_pointer = () => {}, init_types$1 = () => {}, init_src$2 = () => {
 `
 const conversion = runInNewContext(
   `${bundlePrelude}${bundle.slice(start, end)}\nif (typeof init_model_messages === 'function') init_model_messages();\n;({ attachmentParts, createInlineBudget })`,
-  { Uint8Array, atob, TextEncoder }
+  { Uint8Array, atob, TextEncoder, Buffer }
 ) as Pick<typeof Conversion, 'attachmentParts' | 'createInlineBudget'>
 
 describe('入库容器运行时的附件行为', () => {
@@ -60,16 +60,15 @@ describe('入库容器运行时的附件行为', () => {
     expect(result.notes[0]).toContain('Duplicate attachment')
   })
 
-  it('base64 图片和 PDF 还原为二进制，保留非 UTF-8 字节', async () => {
+  it('图片使用 Pi 原生 base64，PDF 不走已移除的文件兼容通道', async () => {
     const result = await conversion.attachmentParts([
       { name: 'image.png', mediaType: 'image/png', url: 'data:image/png;base64,AID/' },
       { name: 'file.pdf', mediaType: 'application/pdf', url: 'data:application/pdf;base64,AID/' }
     ])
-    expect(result.notes).toEqual([])
-    expect(result.parts).toEqual([
-      { type: 'file', mediaType: 'image/png', filename: 'image.png', data: new Uint8Array([0, 128, 255]) },
-      { type: 'file', mediaType: 'application/pdf', filename: 'file.pdf', data: new Uint8Array([0, 128, 255]) }
-    ])
+    expect(result.notes).toEqual(['(Attachment "file.pdf" could not be read and was not sent.)'])
+    expect(result.parts).toEqual([{ type: 'image', mimeType: 'image/png', data: 'AID/' }])
+    expect(Buffer.from(result.parts[0]!.type === 'image' ? result.parts[0]!.data : '', 'base64'))
+      .toEqual(Buffer.from([0, 128, 255]))
   })
 
   it.each(['/api/uploads/image.png', 'https://cdn.example/image.png'])('绝不将 %s 当模型 URL 发送', async (url) => {

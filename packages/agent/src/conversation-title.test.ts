@@ -8,14 +8,11 @@
  * 4. 思考耗尽输出预算后空回复被当成成功；长度截断须扩预算重试，仍失败须给出原因。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LanguageModel } from 'ai'
+import type { AiModelConfig } from '@fizz/contracts/types'
 
-const { generateText } = vi.hoisted(() => ({ generateText: vi.fn() }))
+const { completePiText } = vi.hoisted(() => ({ completePiText: vi.fn() }))
 
-vi.mock('ai', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('ai')>()),
-  generateText
-}))
+vi.mock('./pi-completion', () => ({ completePiText }))
 
 const {
   buildConversationTitlePrompt,
@@ -24,10 +21,10 @@ const {
   MAX_CONVERSATION_TITLE_CHARS
 } = await import('./conversation-title')
 
-const model = {} as LanguageModel
+const model = {} as AiModelConfig
 
 beforeEach(() => {
-  generateText.mockReset()
+  completePiText.mockReset()
 })
 
 describe('sanitizeConversationTitle', () => {
@@ -139,11 +136,11 @@ describe('generateConversationTitle', () => {
   it('没有内容时不发请求', async () => {
     const title = await generateConversationTitle({ model })
     expect(title).toBeUndefined()
-    expect(generateText).not.toHaveBeenCalled()
+    expect(completePiText).not.toHaveBeenCalled()
   })
 
   it('拿到模型输出后清洗，并把 abortSignal 透传下去', async () => {
-    generateText.mockResolvedValue({ text: '“会话标题：修复心跳”' })
+    completePiText.mockResolvedValue({ text: '“会话标题：修复心跳”' })
     const controller = new AbortController()
     const title = await generateConversationTitle({
       model,
@@ -151,8 +148,8 @@ describe('generateConversationTitle', () => {
       abortSignal: controller.signal
     })
     expect(title).toBe('修复心跳')
-    expect(generateText).toHaveBeenCalledTimes(1)
-    const args = generateText.mock.calls[0][0]
+    expect(completePiText).toHaveBeenCalledTimes(1)
+    const args = completePiText.mock.calls[0][0]
     expect(args.model).toBe(model)
     expect(args.prompt).toContain('SSE 空闲会断')
     expect(args.abortSignal).toBe(controller.signal)
@@ -160,25 +157,25 @@ describe('generateConversationTitle', () => {
   })
 
   it('模型只回了空串：给出失败原因，不能静默保留占位标题', async () => {
-    generateText.mockResolvedValue({ text: '   ' })
+    completePiText.mockResolvedValue({ text: '   ' })
     await expect(generateConversationTitle({ model, userText: '随便聊聊' })).rejects.toThrow('未返回标题正文')
-    expect(generateText).toHaveBeenCalledTimes(1)
+    expect(completePiText).toHaveBeenCalledTimes(1)
   })
 
   it('思考耗尽预算导致空正文：扩大预算重试一次，拿到标题', async () => {
-    generateText
+    completePiText
       .mockResolvedValueOnce({ text: '', finishReason: 'length', usage: { outputTokens: 2048 } })
       .mockResolvedValueOnce({ text: '排查 ACP 会话命名失败', finishReason: 'stop' })
     expect(await generateConversationTitle({ model, userText: '排查 ACP 标题' })).toBe('排查 ACP 会话命名失败')
-    const [first, second] = generateText.mock.calls.map(([args]) => args)
+    const [first, second] = completePiText.mock.calls.map(([args]) => args)
     expect(first.maxOutputTokens).toBeGreaterThanOrEqual(2048)
     expect(second.maxOutputTokens).toBeGreaterThan(first.maxOutputTokens)
   })
 
   it('扩大预算仍然耗尽：报告预算不足，不把思考或半截标题写入侧栏', async () => {
-    generateText.mockResolvedValue({ text: '半截标题', finishReason: 'length' })
+    completePiText.mockResolvedValue({ text: '半截标题', finishReason: 'length' })
     await expect(generateConversationTitle({ model, userText: '排查 ACP 标题' })).rejects.toThrow('输出预算')
-    expect(generateText).toHaveBeenCalledTimes(2)
+    expect(completePiText).toHaveBeenCalledTimes(2)
   })
 
   /**
@@ -186,27 +183,27 @@ describe('generateConversationTitle', () => {
    * 必须纠正重问一次（明确点出「刚才是回话，不是标题」），而不是把反问挂到侧栏上。
    */
   it('模型回话时纠正重问一次，拿到真标题', async () => {
-    generateText
+    completePiText
       .mockResolvedValueOnce({ text: '还没有看到项目内容呢，方便把项目文件或代码贴给我看看吗？' })
       .mockResolvedValueOnce({ text: '查看项目内容与用途' })
     const title = await generateConversationTitle({ model, userText: '帮我看看这个项目是啥' })
     expect(title).toBe('查看项目内容与用途')
-    expect(generateText).toHaveBeenCalledTimes(2)
+    expect(completePiText).toHaveBeenCalledTimes(2)
     // 第一次用原始提示词，第二次的 system 明确点出「上一次是在回答对话内容」
-    expect(generateText.mock.calls[0][0].system).not.toContain('上一次的回复')
-    expect(generateText.mock.calls[1][0].system).toContain('Your previous response')
+    expect(completePiText.mock.calls[0][0].system).not.toContain('上一次的回复')
+    expect(completePiText.mock.calls[1][0].system).toContain('Your previous response')
     // 内容（prompt）两次一致：只是把「该干什么」说得更死
-    expect(generateText.mock.calls[1][0].prompt).toBe(generateText.mock.calls[0][0].prompt)
+    expect(completePiText.mock.calls[1][0].prompt).toBe(completePiText.mock.calls[0][0].prompt)
   })
 
   it('纠正后仍然回话 → 放弃（调用方保留截断标题），不再无限重问', async () => {
-    generateText.mockResolvedValue({ text: '我需要更多信息，能先告诉我项目路径吗？' })
+    completePiText.mockResolvedValue({ text: '我需要更多信息，能先告诉我项目路径吗？' })
     expect(await generateConversationTitle({ model, userText: '看下项目' })).toBeUndefined()
-    expect(generateText).toHaveBeenCalledTimes(2)
+    expect(completePiText).toHaveBeenCalledTimes(2)
   })
 
   it('上游失败如实抛出（由服务端调度器兜住并记日志）', async () => {
-    generateText.mockRejectedValue(new Error('401 unauthorized'))
+    completePiText.mockRejectedValue(new Error('401 unauthorized'))
     await expect(
       generateConversationTitle({ model, userText: '需要鉴权' })
     ).rejects.toThrow('401 unauthorized')

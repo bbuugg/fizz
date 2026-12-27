@@ -1,6 +1,6 @@
 /** POST /api/workspaces/:id/git/commit-message。只返回草稿，不执行 Git 写操作；支持内置模型与 ACP agent。 */
 import { randomUUID } from 'node:crypto'
-import { cleanCommitSubject, commitSubjectInstructions, generateGitCommitMessage, resolveModel } from '@fizz/agent'
+import { cleanCommitSubject, commitSubjectInstructions, generateGitCommitMessage } from '@fizz/agent'
 import { abortAcpTurn, runAcpAgent } from '@fizz/acp'
 import type { GitCommitMessageInput, GitCommitMessageResult } from '@fizz/contracts/agent-api'
 import { withModelApiStyle } from '@fizz/contracts/types'
@@ -85,7 +85,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           } else {
             const config = domain.resolveModelConfig(configId, modelId)
             message = await generateGitCommitMessage({
-              model: resolveModel(withModelApiStyle(config)),
+              model: withModelApiStyle(config),
               language: domain.getLanguage(),
               context: staged.context,
               abortSignal

@@ -9,7 +9,8 @@
  * 单行标题；清洗后为空就当没生成（返回 `undefined`），调用方保留截断标题即可 —— 宁可
  * 名字朴素，也不要把 `{"title": ""}` 这种东西写到侧栏上。
  */
-import { generateText, type LanguageModel } from 'ai'
+import type { AiModelConfig } from '@fizz/contracts/types'
+import { completePiText } from './pi-completion'
 
 /** Title limit in code points; long enough for concise titles in most languages. */
 export const MAX_CONVERSATION_TITLE_CHARS = 60
@@ -204,19 +205,18 @@ export function buildConversationTitlePrompt(source: ConversationTitleSource): {
  * 由它决定只记日志还是展示错误，这一层不吞异常。
  */
 export async function generateConversationTitle(
-  source: ConversationTitleSource & { model: LanguageModel; abortSignal?: AbortSignal }
+  source: ConversationTitleSource & { model: AiModelConfig; abortSignal?: AbortSignal }
 ): Promise<string | undefined> {
   const { system, prompt } = buildConversationTitlePrompt(source)
   if (!prompt) return undefined
   const request = (systemPrompt: string, maxOutputTokens: number) =>
-    generateText({
+    completePiText({
       model: source.model,
       system: systemPrompt,
       prompt,
       // maxOutputTokens 包含思考；96 token 经常只够想、来不及输出标题。
       maxOutputTokens,
       // 不强设 temperature / 思考档：有些推理模型不接受采样参数或特定思考等级。
-      maxRetries: 1,
       ...(source.abortSignal ? { abortSignal: source.abortSignal } : {})
     })
   const first = await request(system, 2048)

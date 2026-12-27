@@ -2,13 +2,13 @@
  * Fizz 插件模板 —— 复制到 `<项目>/.fizz/plugins/<id>/index.ts` 后按需删改，
  * 并在同目录放一个 `plugin.json`（必填字段见 SKILL.md 第 1 节）。
  *
- * `zod` / `ai` 由宿主提供别名，**放在哪都能 import**（内置 / 项目级 / 用户级一样，见 SKILL.md 第 4 节）；
+ * `zod` / `@fizz/plugin` 由宿主提供别名，**放在哪都能 import**（内置 / 项目级 / 用户级一样，见 SKILL.md 第 4 节）；
  * 其它第三方包则不保证能解析到 —— 别在插件里依赖它们（用无参工具 + 内置能力代替）。
  *
  * 生效时机：新增 / **改动**插件目录都是**下一轮对话**生效（加载器按目录源码指纹判断要不要重新加载，支持热重载）。
  */
 import { z } from 'zod'
-import { tool } from 'ai'
+import { defineTool as tool } from '@fizz/plugin/tool-definition'
 
 /** plugins.yml 里配给这个插件的 config（可选） */
 export interface MyPluginConfig {
@@ -31,7 +31,7 @@ export default {
       'word_count',
       tool({
         description: '数一段文本的字符数',
-        inputSchema: z.object({ text: z.string().describe('要数的文本') }),
+        parameters: z.object({ text: z.string().describe('要数的文本') }),
         execute: async ({ text }) => `${text.length} 字`
       }),
       { source: 'my-plugin', mutating: false, label: '统计字数', icon: 'file-text' }

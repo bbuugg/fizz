@@ -19,7 +19,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { buildConversationTitlePrompt, generateConversationTitle, resolveModel, sanitizeConversationTitle } from '@fizz/agent'
+import { buildConversationTitlePrompt, generateConversationTitle, sanitizeConversationTitle } from '@fizz/agent'
 import { abortAcpTurn, runAcpAgent } from '@fizz/acp'
 import { splitPasteBlocks } from '@fizz/contracts'
 import { withModelApiStyle } from '@fizz/contracts/types'
@@ -155,7 +155,7 @@ export function scheduleConversationTitle(input: AutoConversationTitleInput): vo
             const modelConfig = domain.resolveModelConfig(setting.configId, setting.modelId)
             apiKey = modelConfig.apiKey
             title = await generateConversationTitle({
-              model: resolveModel(withModelApiStyle(modelConfig)),
+              model: withModelApiStyle(modelConfig),
               abortSignal,
               ...(input.userText ? { userText: input.userText } : {}),
               ...(input.fileNames?.length ? { fileNames: input.fileNames } : {})

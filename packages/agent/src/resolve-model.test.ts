@@ -2,13 +2,13 @@
  * 防不同 SSE 响应共享 UTF-8 解码状态：一条异常截断的流不能污染后续正常响应。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { normalizeReasoningFetch } from './resolve-model'
+import { debugHttpFetch } from './resolve-model'
 
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('normalizeReasoningFetch', () => {
+describe('debugHttpFetch', () => {
   it('截断的 UTF-8 字节不污染后续响应', async () => {
     const encoder = new TextEncoder()
     const fetchMock = vi
@@ -37,12 +37,12 @@ describe('normalizeReasoningFetch', () => {
       )
     vi.stubGlobal('fetch', fetchMock)
 
-    const first = await normalizeReasoningFetch('https://first.example/chat')
+    const first = await debugHttpFetch('https://first.example/chat')
     await first.text()
-    const second = await normalizeReasoningFetch('https://second.example/chat')
+    const second = await debugHttpFetch('https://second.example/chat')
 
     const secondText = await second.text()
-    expect(secondText).toContain('"reasoning_content":"中文"')
+    expect(secondText).toContain('"reasoning":"中文"')
     expect(secondText).not.toContain('\ufffd')
   })
 })

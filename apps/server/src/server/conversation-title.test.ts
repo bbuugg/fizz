@@ -12,14 +12,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentConversation, AiModelConfig } from '@fizz/contracts/types'
 
-const { generateConversationTitle, resolveModel } = vi.hoisted(() => ({
-  generateConversationTitle: vi.fn(),
-  resolveModel: vi.fn(() => ({ id: 'fake-model' }))
+const { generateConversationTitle } = vi.hoisted(() => ({
+  generateConversationTitle: vi.fn()
 }))
 
 vi.mock('@fizz/agent', () => ({
   generateConversationTitle,
-  resolveModel,
   buildConversationTitlePrompt: (s: { userText?: string }) => ({ system: 'SYS', prompt: s.userText ? `PROMPT:${s.userText}` : '' }),
   sanitizeConversationTitle: (raw: string) => raw.trim().split(/\r?\n/)[0] || undefined
 }))
@@ -294,7 +292,7 @@ describe('scheduleConversationTitle', () => {
     await flush()
 
     expect(domain.resolveModelConfig).toHaveBeenCalledWith('small-cfg', 'mini')
-    expect(resolveModel).toHaveBeenCalledWith(expect.objectContaining({ id: 'small-cfg' }))
+    expect(generateConversationTitle).toHaveBeenCalledWith(expect.objectContaining({ model: expect.objectContaining({ id: 'small-cfg' }) }))
   })
 })
 

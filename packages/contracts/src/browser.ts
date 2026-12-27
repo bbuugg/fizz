@@ -49,7 +49,7 @@ export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = { enabled: false, chann
  * 工具结果里的多模态内容（`@playwright/mcp` 截图返回 image 等）。
  *
  * 落盘时工具结果挂在 `tool-call.output` 上：纯文本结果仍是字符串，带图片的结果是
- * {@link ToolContentOutput}，由 agent 的 `toModelOutput` / `model-messages` 还原成模型能吃的
+ * {@link ToolContentOutput}，由 agent 的 Pi 事件映射 / `model-messages` 还原成模型能吃的
  * content 输出；**两边必须共用这一份判定**，否则刷新会话后图片会被 json 化或丢掉。
  */
 export type ToolContentPart =

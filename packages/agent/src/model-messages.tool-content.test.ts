@@ -30,30 +30,22 @@ const history = [
 ]
 
 function toolOutput(messages: Awaited<ReturnType<typeof toModelMessages>>) {
-  const toolMessage = messages.find((message) => message.role === 'tool')
+  const toolMessage = messages.find((message) => message.role === 'toolResult')
   expect(toolMessage).toBeTruthy()
-  const content = toolMessage!.content as Array<{ output?: unknown }>
-  return content[0]?.output
+  return toolMessage!.content
 }
 
 describe('工具结果里的图片内容块', () => {
   it('支持图片输入的模型收到原生的 text + file content 输出', async () => {
     const messages = await toModelMessages(history, { allowImages: true })
-    expect(toolOutput(messages)).toEqual({
-      type: 'content',
-      value: [
-        { type: 'text', text: 'Saved screenshot' },
-        { type: 'file', data: { type: 'data', data: 'AAAA' }, mediaType: 'image/png' }
-      ]
-    })
+    expect(toolOutput(messages)).toEqual([
+      { type: 'text', text: 'Saved screenshot' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }
+    ])
   })
 
   it('不支持图片输入的模型只拿到文本与省略说明，不带 file 块', async () => {
     const messages = await toModelMessages(history, { allowImages: false })
-    expect(toolOutput(messages)).toEqual({
-      type: 'text',
-      value: 'Saved screenshot\n(1 image(s) omitted because image input is disabled for the current model.)'
-    })
+    expect(toolOutput(messages)).toEqual([{type: 'text', text: 'Saved screenshot' }, { type: 'text', text: '(1 image(s) omitted because image input is disabled for the current model.)'}])
   })
 
   it('失败的工具结果仍走 error-text，不把媒体块塞进错误结果', async () => {
@@ -72,9 +64,7 @@ describe('工具结果里的图片内容块', () => {
         ]
       }
     ])
-    expect(toolOutput(messages)).toEqual({
-      type: 'error-text',
-      value: 'Saved screenshot\n(1 media output(s) omitted from failed tool result.)'
-    })
+    expect(messages.find(m => m.role === 'toolResult')).toMatchObject({ isError: true })
+    expect(toolOutput(messages)).toEqual([{type: 'text', text: 'Saved screenshot' }, { type: 'text', text: '(1 media output(s) omitted from failed tool result.)'}])
   })
 })

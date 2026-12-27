@@ -12,7 +12,7 @@ import {
   TooltipTrigger,
 } from "@fizz/ui/tooltip";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
-import type { FileUIPart, UIMessage } from "ai";
+import type { AttachmentDisplay, MessageDisplayRole } from "@fizz/agent-kit/shared/ai-elements/types";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -25,7 +25,7 @@ import { Streamdown } from "streamdown";
 import { useStreamdownOptions } from "@fizz/agent-kit/shared/lib/streamdown";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
-  from: UIMessage["role"];
+  from: MessageDisplayRole;
 };
 
 export const Message = ({ className, from, ...props }: MessageProps) => (
@@ -219,7 +219,7 @@ export const MessageBranchContent = ({
 };
 
 export type MessageBranchSelectorProps = HTMLAttributes<HTMLDivElement> & {
-  from: UIMessage["role"];
+  from: MessageDisplayRole;
 };
 
 export const MessageBranchSelector = ({
@@ -341,7 +341,7 @@ export const MessageResponse = memo(
 MessageResponse.displayName = "MessageResponse";
 
 export type MessageAttachmentProps = HTMLAttributes<HTMLDivElement> & {
-  data: FileUIPart;
+  data: AttachmentDisplay;
   className?: string;
   onRemove?: () => void;
 };

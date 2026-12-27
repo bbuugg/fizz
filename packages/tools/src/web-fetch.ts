@@ -38,7 +38,7 @@
  * 还把落空的失败信息灌进上下文。装好后下一轮装配自动带上（与 `chat-turn` 的 `browser_*`
  * 装配闸、工具条那颗开关同一判据）。
  */
-import { tool, type ToolSet } from 'ai'
+import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 import { createLocalBackend } from './backend'
@@ -371,7 +371,7 @@ export function buildWebFetchTool(
         ? 'Fetch a web page and return structured Markdown. By default, Node fetch retrieves static HTML (faster and lighter); set engine="browser" to render JavaScript with a headless Playwright browser (useful for SPAs, dynamic content, and search-result pages). Use it for web research, documentation, blog posts, articles, or following links. Long pages are clipped to the beginning and end, with the full text saved to a workspace file; the result includes its relative path and line numbers. Read the rest with read offset/limit or search it with grep. Read-only; it does not write files. The browser engine requires the bundled browser runtime (headless shell), which the user installs in Settings → Browser. If it is not installed, this engine tells you to use fetch and does not download it.'
         : 'Fetch a web page and return structured Markdown using Node fetch for static HTML. This machine has no bundled browser runtime, so this is the only available engine. Use it for web research, documentation, blog posts, articles, or following links. If JavaScript-rendered content (such as an SPA) is missing or empty, do not repeatedly retry the same URL; try an accessible static page or mirror. Long pages are clipped to the beginning and end, with the full text saved to a workspace file; the result includes its relative path and line numbers. Read the rest with read offset/limit or search it with grep. Read-only; it does not write files.',
       // 两个 schema 是**不同形状**（有没有 engine 取决运行时），所以 execute 里显式标注入参
-      inputSchema: browserEngine
+      parameters: browserEngine
         ? z.object({
             url: urlField,
             engine: z

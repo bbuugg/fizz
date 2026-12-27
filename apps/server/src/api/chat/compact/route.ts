@@ -18,9 +18,7 @@ import { getPluginRuntime } from '@/lib/server/plugin-runtime'
 import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
 import {
   compactContext,
-  compactionTailBudget,
   compactionThresholdTokens,
-  COMPACT_MAX_OUTPUT_TOKENS,
   defaultContextWindowFromEnv,
   modelUserMessageIds,
   toModelMessageGroups
@@ -111,16 +109,10 @@ export async function POST(request: Request) {
           onSave: state => { piState = state } },
         messages,
         // 这些预算由 withPiCompaction 按 Pi 策略统一覆盖。
-        maxTailTokens: compactionTailBudget(
-          contextWindow,
-          baseTokens,
-          prefs.compactionMaxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS,
-          prefs.compactionSafetyMargin
-        ),
+          maxTailTokens: 0,
         maxContextTokens: compactionThresholdTokens(contextWindow),
         baseTokens,
         maxOutputTokens: prefs.compactionMaxOutputTokens,
-        safetyMarginTokens: prefs.compactionSafetyMargin,
         userMessageIds: modelUserMessageIds(conversation.messages, groups),
         // 与自动压缩同一套首帧：请求一发出就立起「正在压缩」块，不等摘要的第一个字
         onStart: (before) => {

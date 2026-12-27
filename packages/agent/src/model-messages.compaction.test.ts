@@ -100,7 +100,7 @@ describe('压缩锚点以实际保留边界重建历史', () => {
         { type: 'text', text: '接着完成' }
       ])
     ])
-    expect(messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'tool', 'assistant'])
+    expect(messages.map((m) => m.role)).toEqual(['user', 'user', 'assistant', 'toolResult', 'assistant'])
     expect(JSON.stringify(messages)).toContain('文件内容')
     expect(JSON.stringify(messages)).toContain('当前任务')
   })
@@ -130,6 +130,6 @@ describe('压缩锚点以实际保留边界重建历史', () => {
     const messages = await toModelMessages([
       user('u1', '必须保留原始任务'), assistant('a1', [part])
     ])
-    expect(messages).toEqual([{ role: 'user', content: '必须保留原始任务' }])
+    expect(messages).toEqual([{ timestamp: 0, role: 'user', content: '必须保留原始任务' }])
   })
 })

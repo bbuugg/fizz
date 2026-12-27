@@ -509,8 +509,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     setMaxSteps: s.setMaxSteps,
     compactionMaxOutputTokens: s.compactionMaxOutputTokens,
     setCompactionMaxOutputTokens: s.setCompactionMaxOutputTokens,
-    compactionSafetyMargin: s.compactionSafetyMargin,
-    setCompactionSafetyMargin: s.setCompactionSafetyMargin,
     subagentIdleTimeoutSec: s.subagentIdleTimeoutSec,
     setSubagentIdleTimeoutSec: s.setSubagentIdleTimeoutSec,
     pluginRpcTimeoutSec: s.pluginRpcTimeoutSec,

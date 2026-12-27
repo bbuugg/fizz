@@ -1,3 +1,4 @@
+import { historyAssistant } from './model-messages'
 /**
  * 子智能体派活的两份契约。
  *
@@ -23,7 +24,8 @@
  * 收尾要掐干净。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { asSchema, type FlexibleSchema } from 'ai'
+import { defineTool, type ToolParameters } from '@fizz/plugin'
+import { validateToolArguments } from '@earendil-works/pi-ai'
 import { z } from 'zod'
 import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/contracts/types'
 import type { AgentStreamEvent, AiModelConfig, SubagentDefinition, SubagentId } from '@fizz/contracts/types'
@@ -198,9 +200,9 @@ const toolHooks = vi.hoisted(() => ({
  * 工具集：子智能体现在用**全部内置工具**，这里给一份有代表性的集合，
  * 用例能看出「写 / 命令 / 联网」都真的传给了子 run。
  */
-const fakeTool = (name: string) => ({
+const fakeTool = (name: string) => defineTool({
   description: name,
-  inputSchema: z.object({}),
+  parameters: z.object({}),
   execute: vi.fn(async () => '')
 })
 vi.mock('@fizz/tools', () => ({
@@ -228,12 +230,7 @@ vi.mock('@fizz/tools', () => ({
 
 type DelegationTool = {
   description: string
-  inputSchema: FlexibleSchema<{
-    task: string
-    summary?: string
-    images?: string[]
-    run_in_background?: boolean
-  }>
+  parameters: ToolParameters
   execute: (
     input: { task: string; summary?: string; images?: string[]; run_in_background?: boolean },
     options: { toolCallId: string }
@@ -266,7 +263,7 @@ function fakeStream(text: string) {
       if (text) yield { type: 'text-delta', text }
       yield { type: 'finish', finishReason: 'stop' }
     })(),
-    response: Promise.resolve({ messages: text ? [{ role: 'assistant', content: [{ type: 'text', text }] }] : [] }),
+    response: Promise.resolve({ messages: text ? [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text }] }] : [] }),
     usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
     finishReason: Promise.resolve('stop')
   }
@@ -311,7 +308,7 @@ function resolvedStream(text: string) {
       yield { type: 'text-delta', text }
       yield { type: 'finish', finishReason: 'stop' }
     })(),
-    response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text }] }] }),
+    response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text }] }] }),
     usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
     finishReason: Promise.resolve('stop')
   }
@@ -627,7 +624,7 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
         yield { type: 'text-delta', text: '半截' }
         yield reason === 'error' || reason === 'abort' ? { type: reason } : { type: 'finish', finishReason: reason }
       })(),
-      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '半截' }] }] }),
+      response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: '半截' }] }] }),
       usage: Promise.resolve({}),
       finishReason: Promise.resolve(reason)
     } as never)
@@ -658,10 +655,7 @@ describe('子智能体收尾 · 结论不能被「最后一步是工具调用」
         yield { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }
         yield { type: 'finish', finishReason: 'tool-calls' }
       })(),
-      response: Promise.resolve({ messages: [{ role: 'assistant', content: [
-        { type: 'text', text: 'auth 的入口在 src/auth.ts:12。' },
-        { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: {} }
-      ] }] }),
+      response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: 'auth 的入口在 src/auth.ts:12。' }, { type: 'toolCall', id: 'c1', name: 'read', arguments: {} }] }] }),
       usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15 }),
       finishReason: Promise.resolve('tool-calls')
     } as never).mockReturnValue(fakeStream('') as never)
@@ -761,7 +755,7 @@ describe('run_in_background 后台派活', () => {
         yield { type: 'text-delta', text: '后台结论' }
         yield { type: 'finish', finishReason: 'stop' }
       })(),
-      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
+      response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
       usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
       finishReason: Promise.resolve('stop')
     })) as never)
@@ -942,7 +936,7 @@ describe('子智能体步数上限 · 设置 → 引擎', () => {
         yield { type: 'finish-step', usage: { inputTokens: 5, outputTokens: 12 } }
         yield { type: 'text-delta', text }
       })(),
-      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text }] }] }),
+      response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text }] }] }),
       usage: Promise.resolve({ inputTokens: 5, outputTokens: 12, totalTokens: 17 }),
       finishReason: Promise.resolve('stop'),
       totalUsage: new Promise(() => {})
@@ -980,7 +974,7 @@ describe('子智能体步数上限 · 设置 → 引擎', () => {
       fullStream: (async function* () {
         yield { type: 'tool-call', toolCallId: `c${modelStream.mock.calls.length}`, toolName: 'read', input: {} }
       })(),
-      response: Promise.resolve({ messages: [{ role: 'assistant', content: [] }] }),
+      response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [] }] }),
       usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
       finishReason: Promise.resolve('tool-calls')
     })) as never)
@@ -1174,14 +1168,12 @@ describe('列出后台任务', () => {
     const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
     modelStream.mockReturnValue(resolvedStream('ok') as never)
     const tool = built.tools['agent-explorer'] as DelegationTool
-    const parsed = await asSchema(tool.inputSchema).validate!({
+    const parsed = validateToolArguments({ name: 'agent-explorer', description: tool.description, parameters: tool.parameters }, { id: 'p1', type: 'toolCall', name: 'agent-explorer', arguments: {
       task: '先看 src/auth.ts\n再看 index.ts',
       run_in_background: true,
       ...(summary !== undefined ? { summary } : {})
-    })
-    expect(parsed.success).toBe(true)
-    if (!parsed.success) throw parsed.error
-    await tool.execute(parsed.value as { task: string; run_in_background?: boolean }, { toolCallId: 'p1' })
+    } })
+    await tool.execute(parsed as { task: string; run_in_background?: boolean }, { toolCallId: 'p1' })
     expect(await listTasks(built)).toContain('先看 src/auth.ts')
   })
 
@@ -1322,7 +1314,7 @@ describe('读图子智能体（image_reader）', () => {
   })
 
   it('父轮插件工具不按名字硬编码：整组透传给子 run（零内置工具的也拿到）', async () => {
-    const pluginEcho = { description: 'plugin echo', inputSchema: z.object({}), execute: vi.fn() }
+    const pluginEcho = defineTool({ description: 'plugin echo', parameters: z.object({}), execute: vi.fn() })
     const built = build({
       ids: ['image_reader'],
       images: { attachments: [shot], read: async () => ({ mediaType: 'image/png', bytes: PNG }) },
@@ -1388,7 +1380,7 @@ describe('读图子智能体（image_reader）', () => {
     const args = lastRunArgs()
     const content = args.messages[0].content as Array<{ type: string; mediaType?: string; text?: string }>
     expect(Array.isArray(content)).toBe(true)
-    expect(content[0]).toMatchObject({ type: 'file', mediaType: 'image/png' })
+    expect(content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' })
     expect(content[content.length - 1]?.type).toBe('text')
     // 图片是输入、不是工具结果：读图默认零工具，图片仍能正常喂进去
     expect(args.tools).toEqual({})
@@ -1412,7 +1404,7 @@ describe('读图子智能体（image_reader）', () => {
 
     const content = lastRunArgs().messages[0].content as Array<{ type: string }>
     expect(read.mock.calls.map(([url]) => url)).toEqual(['/api/uploads/one.png', '/api/uploads/two.png'])
-    expect(content.filter((part) => part.type === 'file')).toHaveLength(2)
+    expect(content.filter((part) => part.type === 'image')).toHaveLength(2)
   })
 
   it('显式给工作区路径也能读；越界 / 非图片被跳过并写进任务说明', async () => {
@@ -1429,7 +1421,7 @@ describe('读图子智能体（image_reader）', () => {
 
     const content = lastRunArgs().messages[0].content as Array<{ type: string; text?: string }>
     // 只有一张真的进了消息
-    expect(content.filter((part) => part.type === 'file')).toHaveLength(1)
+    expect(content.filter((part) => part.type === 'image')).toHaveLength(1)
     const text = content[content.length - 1]?.text ?? ''
     expect(text).toContain('设计稿有几个区块')
     // 没带上的必须说出来：静默丢掉会让它把「没看到」编成结论
@@ -1460,7 +1452,7 @@ describe('读图子智能体（image_reader）', () => {
     )
 
     const content = lastRunArgs().messages[0].content as Array<{ type: string }>
-    expect(content.filter((part) => part.type === 'file')).toHaveLength(1)
+    expect(content.filter((part) => part.type === 'image')).toHaveLength(1)
   })
 
   it('一张都没拿到就当场拒绝，不空跑一次子 run', async () => {
@@ -1602,7 +1594,7 @@ describe('子智能体转后台', () => {
           yield { type: 'text-delta', text: '后台结论' }
           yield { type: 'finish', finishReason: 'stop' }
         })(),
-        response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
+        response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
         usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
         finishReason: Promise.resolve('stop')
       }
@@ -1712,7 +1704,7 @@ describe('后台子智能体的内部命令不挂父轮停止表', () => {
         yield { type: 'text-delta', text: '后台结论' }
         yield { type: 'finish', finishReason: 'stop' }
       })(),
-      response: Promise.resolve({ messages: [{ role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
+      response: Promise.resolve({ messages: [{ ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: '后台结论' }] }] }),
       usage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
       finishReason: Promise.resolve('stop')
     })) as never)

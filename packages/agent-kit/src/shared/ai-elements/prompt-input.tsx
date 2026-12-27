@@ -40,7 +40,7 @@ import {
   loadChatDraft,
 } from "@fizz/agent-kit/shared/lib/chat-draft";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
-import type { ChatStatus, FileUIPart } from "ai";
+import type { ChatDisplayStatus, AttachmentDisplay } from "@fizz/agent-kit/shared/ai-elements/types";
 import {
   CornerDownLeftIcon,
   ImageIcon,
@@ -79,7 +79,7 @@ import {
 // ============================================================================
 
 export type AttachmentsContext = {
-  files: (FileUIPart & { id: string })[];
+  files: (AttachmentDisplay & { id: string })[];
   add: (files: File[] | FileList) => void;
   remove: (id: string) => void;
   clear: () => void;
@@ -222,7 +222,7 @@ export function PromptInputProvider({
 
   // ----- attachments state (global when wrapped)
   const [attachmentFiles, setAttachmentFiles] = useState<
-    (FileUIPart & { id: string })[]
+    (AttachmentDisplay & { id: string })[]
   >([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const openRef = useRef<() => void>(() => {});
@@ -350,7 +350,7 @@ export const usePromptInputAttachments = () => {
 };
 
 export type PromptInputAttachmentProps = HTMLAttributes<HTMLDivElement> & {
-  data: FileUIPart & { id: string };
+  data: AttachmentDisplay & { id: string };
   className?: string;
 };
 
@@ -449,7 +449,7 @@ export type PromptInputAttachmentsProps = Omit<
   HTMLAttributes<HTMLDivElement>,
   "children"
 > & {
-  children: (attachment: FileUIPart & { id: string }) => ReactNode;
+  children: (attachment: AttachmentDisplay & { id: string }) => ReactNode;
 };
 
 export function PromptInputAttachments({
@@ -502,7 +502,7 @@ export const PromptInputActionAddAttachments = ({
 
 export type PromptInputMessage = {
   text: string;
-  files: FileUIPart[];
+  files: AttachmentDisplay[];
 };
 
 export type PromptInputProps = Omit<
@@ -550,7 +550,7 @@ export const PromptInput = ({
   const formRef = useRef<HTMLFormElement | null>(null);
 
   // ----- Local attachments (only used when no provider)
-  const [items, setItems] = useState<(FileUIPart & { id: string })[]>([]);
+  const [items, setItems] = useState<(AttachmentDisplay & { id: string })[]>([]);
   const files = usingProvider ? controller.attachments.files : items;
 
   // Keep a ref to files for cleanup on unmount (avoids stale closure)
@@ -618,7 +618,7 @@ export const PromptInput = ({
             message: "Too many files. Some were not added.",
           });
         }
-        const next: (FileUIPart & { id: string })[] = [];
+        const next: (AttachmentDisplay & { id: string })[] = [];
         for (const file of capped) {
           next.push({
             id: nanoid(),
@@ -811,7 +811,7 @@ export const PromptInput = ({
         return item;
       })
     )
-      .then((convertedFiles: FileUIPart[]) => {
+      .then((convertedFiles: AttachmentDisplay[]) => {
         try {
           const result = onSubmit({ text, files: convertedFiles }, event);
 
@@ -1092,7 +1092,7 @@ export const PromptInputActionMenuItem = ({
 // are provided in opt-in modules (e.g., prompt-input-attachments).
 
 export type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
-  status?: ChatStatus;
+  status?: ChatDisplayStatus;
 };
 
 export const PromptInputSubmit = ({
