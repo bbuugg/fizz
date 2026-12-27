@@ -1,0 +1,191 @@
+{
+  "id": "frp",
+  "name": "FRP 面板",
+  "version": "1.0.1",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "activationEvents": [
+    "onStartup",
+    "onRpc"
+  ],
+  "requires": {
+    "services": [
+      "rpc",
+      "tasks"
+    ]
+  },
+  "icon": "icon.svg",
+  "description": "管理 frpc / frps 进程、端口映射和日志，支持手动下载并校验官方二进制。",
+  "settings": [
+    {
+      "id": "role",
+      "title": "运行模式",
+      "type": "select",
+      "default": "frpc",
+      "options": [
+        {
+          "label": "客户端 frpc",
+          "value": "frpc"
+        },
+        {
+          "label": "服务端 frps",
+          "value": "frps"
+        }
+      ]
+    },
+    {
+      "id": "autoStart",
+      "title": "自动启动",
+      "type": "boolean",
+      "default": false,
+      "description": "插件激活后启动已有二进制；不会自动下载。保存配置会重载插件并停止旧进程。"
+    },
+    {
+      "id": "binaryPath",
+      "title": "自定义二进制路径",
+      "type": "path",
+      "description": "可选，需与运行模式匹配；留空时查找插件数据目录或系统 PATH。"
+    },
+    {
+      "id": "token",
+      "title": "认证 Token",
+      "type": "string",
+      "secret": true,
+      "description": "客户端与服务端必须一致；启动前必须配置，不通过环境变量读取。"
+    },
+    {
+      "id": "serverAddr",
+      "title": "FRP 服务端地址",
+      "type": "string",
+      "default": "127.0.0.1",
+      "dependsOn": {
+        "id": "role",
+        "equals": "frpc"
+      }
+    },
+    {
+      "id": "serverPort",
+      "title": "FRP 服务端端口",
+      "type": "number",
+      "default": 7000,
+      "min": 1,
+      "max": 65535,
+      "integer": true,
+      "dependsOn": {
+        "id": "role",
+        "equals": "frpc"
+      }
+    },
+    {
+      "id": "bindAddr",
+      "title": "服务端监听地址",
+      "type": "string",
+      "default": "0.0.0.0",
+      "dependsOn": {
+        "id": "role",
+        "equals": "frps"
+      }
+    },
+    {
+      "id": "bindPort",
+      "title": "服务端监听端口",
+      "type": "number",
+      "default": 7000,
+      "min": 1,
+      "max": 65535,
+      "integer": true,
+      "dependsOn": {
+        "id": "role",
+        "equals": "frps"
+      }
+    },
+    {
+      "id": "vhostHTTPPort",
+      "title": "HTTP 虚拟主机端口",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 65535,
+      "integer": true,
+      "description": "0 表示关闭。",
+      "dependsOn": {
+        "id": "role",
+        "equals": "frps"
+      }
+    },
+    {
+      "id": "vhostHTTPSPort",
+      "title": "HTTPS 虚拟主机端口",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 65535,
+      "integer": true,
+      "description": "0 表示关闭。",
+      "dependsOn": {
+        "id": "role",
+        "equals": "frps"
+      }
+    },
+    {
+      "id": "proxies",
+      "title": "映射规则 JSON",
+      "type": "string",
+      "multiline": true,
+      "default": "[]",
+      "description": "建议在 FRP 面板中编辑；仅保存非敏感的 TCP / UDP / HTTP / HTTPS 映射。",
+      "dependsOn": {
+        "id": "role",
+        "equals": "frpc"
+      }
+    }
+  ],
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "status",
+        "title": "FRP 状态",
+        "placement": "statusBar",
+        "statusBarSide": "right"
+      },
+      {
+        "kind": "view",
+        "id": "main",
+        "title": "FRP 面板",
+        "placement": "settings",
+        "order": 0,
+        "replacesSettings": true
+      }
+    ]
+  },
+  "i18n": {
+    "en": {
+      "name": "FRP Panel",
+      "description": "Manage frpc / frps, proxy rules, process logs, and manually download verified official binaries.",
+      "surface.status.title": "FRP Status",
+      "surface.main.title": "FRP Panel",
+      "settings.role.title": "Mode",
+      "settings.autoStart.title": "Start automatically",
+      "settings.autoStart.description": "Start an existing binary after plugin activation; never auto-download. Saving settings reloads the plugin and stops its old process.",
+      "settings.binaryPath.title": "Custom binary path",
+      "settings.binaryPath.description": "Optional; must match the selected mode. Otherwise checks the plugin data directory or PATH.",
+      "settings.token.title": "Authentication token",
+      "settings.token.description": "Must match on client and server. Required before starting; not read from environment variables.",
+      "settings.serverAddr.title": "FRP server address",
+      "settings.serverPort.title": "FRP server port",
+      "settings.bindAddr.title": "Server bind address",
+      "settings.bindPort.title": "Server bind port",
+      "settings.vhostHTTPPort.title": "HTTP virtual host port",
+      "settings.vhostHTTPSPort.title": "HTTPS virtual host port",
+      "settings.vhostHTTPPort.description": "0 disables this listener.",
+      "settings.vhostHTTPSPort.description": "0 disables this listener.",
+      "settings.proxies.title": "Proxy rules JSON",
+      "settings.proxies.description": "Prefer the FRP panel editor. Only non-secret TCP / UDP / HTTP / HTTPS proxy rules are stored.",
+      "settings.role.options.frpc": "Client frpc",
+      "settings.role.options.frps": "Server frps"
+    }
+  }
+}
