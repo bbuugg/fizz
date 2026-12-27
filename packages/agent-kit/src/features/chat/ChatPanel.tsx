@@ -59,6 +59,7 @@ import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { useConversationViewEntryHeld } from "@fizz/agent-kit/shared/lib/conversation-entry-hold";
+import { onConversationSpeechVisibility } from "@fizz/agent-kit/features/chat/conversation-speech";
 import { type AgentChatMessage } from "@fizz/contracts/types";
 import { MessagesLoadError } from "@fizz/agent-kit/features/chat/MessagesLoadError";
 import { NewTaskView } from "@fizz/agent-kit/features/chat/NewTaskView";
@@ -140,6 +141,14 @@ function ChatPanelInner({
   // 手机版从列表滑入会话页时先保持消息区在骨架态；动画结束松开后才渲染 / 装载消息。
   const entryHold = useConversationViewEntryHeld(app.activeConversationId);
   const visibleMessages = useMemo(() => (entryHold ? [] : messages), [entryHold, messages]);
+  // 朗读跟着「当前可见会话」走：切走暂停保留断点，切回来从断点继续。
+  const speechConversationId = app.activeConversationId;
+  useEffect(() => {
+    if (!speechConversationId) return;
+    if (active) onConversationSpeechVisibility(speechConversationId, true);
+    else onConversationSpeechVisibility(speechConversationId, false);
+    return () => { onConversationSpeechVisibility(speechConversationId, false); };
+  }, [active, speechConversationId]);
   const messagesLoading = app.messagesLoading || entryHold;
   const editScopeRef = useRef(app.activeConversationId);
   editScopeRef.current = app.activeConversationId;

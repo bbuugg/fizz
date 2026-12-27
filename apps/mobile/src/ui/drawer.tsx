@@ -15,10 +15,9 @@ import * as React from "react"
 import { cn } from "cn"
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer"
 import { asChildSlot } from "./polymorphic"
+import { attachOverlayMotion, attachPopupMotion } from "./drawer-motion"
 
-function Drawer({
-  ...props
-}: DrawerPrimitive.Root.Props) {
+function Drawer({ ...props }: DrawerPrimitive.Root.Props) {
   return <DrawerPrimitive.Root data-slot="drawer" {...props} />
 }
 
@@ -56,17 +55,37 @@ function DrawerClose({
   )
 }
 
+function setForwardedRef<T>(ref: React.Ref<T> | undefined, value: T | null) {
+  if (typeof ref === 'function') ref(value)
+  else if (ref) (ref as { current: T | null }).current = value
+}
+
 function DrawerOverlay({
   className,
+  ref: forwardedRef,
   ...props
-}: DrawerPrimitive.Backdrop.Props) {
+}: DrawerPrimitive.Backdrop.Props & { ref?: React.Ref<HTMLDivElement> }) {
+  const forwardedRefRef = React.useRef(forwardedRef)
+  forwardedRefRef.current = forwardedRef
+  const cleanupRef = React.useRef<(() => void) | null>(null)
+  const setRef = React.useCallback((node: HTMLDivElement | null) => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+    setForwardedRef(forwardedRefRef.current, node)
+    if (node) cleanupRef.current = attachOverlayMotion(node)
+  }, [])
+  React.useEffect(() => () => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+  }, [])
   return (
     <DrawerPrimitive.Backdrop
+      ref={setRef}
       data-slot="drawer-overlay"
+      // Base UI 默认不给 React 上下文内嵌套的抽屉渲染 Backdrop；抽屉套抽屉需要内层自己的压暗遮罩。
+      forceRender
       className={cn(
-        // 上沿读 `--overlay-top`（手机 = 安全区），见 tokens.css。
-        // 拖动时 `data-swiping` 关掉过渡，起止帧淡入淡出。
-        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-[200] bg-black/10 supports-backdrop-filter:backdrop-blur-xs transition-opacity duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] data-swiping:duration-0 data-starting-style:opacity-0 data-ending-style:opacity-0",
+        "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-[200] bg-black/10 supports-backdrop-filter:backdrop-blur-xs",
         className
       )}
       {...props}
@@ -79,11 +98,26 @@ function DrawerContent({
   children,
   overlayClassName,
   viewportClassName,
+  ref: forwardedRef,
   ...props
 }: DrawerPrimitive.Popup.Props & {
   overlayClassName?: string
   viewportClassName?: string
+  ref?: React.Ref<HTMLDivElement>
 }) {
+  const forwardedRefRef = React.useRef(forwardedRef)
+  forwardedRefRef.current = forwardedRef
+  const cleanupRef = React.useRef<(() => void) | null>(null)
+  const setRef = React.useCallback((node: HTMLDivElement | null) => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+    setForwardedRef(forwardedRefRef.current, node)
+    if (node) cleanupRef.current = attachPopupMotion(node)
+  }, [])
+  React.useEffect(() => () => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+  }, [])
   return (
     <DrawerPortal data-slot="drawer-portal">
       <DrawerOverlay className={overlayClassName} />
@@ -93,16 +127,13 @@ function DrawerContent({
         className={cn("fixed inset-0 z-[200] flex items-end justify-center", viewportClassName)}
       >
         <DrawerPrimitive.Popup
+          ref={setRef}
           data-slot="drawer-content"
           className={cn(
             // 面板本体：贴底、上圆角、上边框。`max-h` 交给调用方（抽屉内容长短不一）。
             "group/drawer-content relative flex h-auto w-full flex-col rounded-t-xl border-t bg-popover text-sm text-popover-foreground shadow-lg outline-hidden",
-            // 滑动位移来自 Base UI 的 CSS 变量；起始 / 结束帧整块移出屏幕。
-            "[transform:translateY(var(--drawer-swipe-movement-y))] will-change-transform",
-            "transition-transform duration-[450ms] ease-[cubic-bezier(0.32,0.72,0,1)]",
-            "data-swiping:select-none data-swiping:duration-0",
-            "data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)]",
-            "data-ending-style:duration-[calc(var(--drawer-swipe-strength)*400ms)]",
+            // 静止与手势位移由 CSS 变量承担；进出动画由 drawer-motion 的 WAAPI 驱动。
+            "[transform:translateY(var(--drawer-swipe-movement-y))] will-change-transform data-swiping:select-none",
             className
           )}
           {...props}

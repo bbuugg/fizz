@@ -66,8 +66,8 @@ function queueDeps(conversationId: string): AutoReadAloudQueueDeps<TtsPreparedAu
         synthesize: (input, reqSignal) => api.ttsSynthesize(input, reqSignal)
       })
     },
-    playPrepared: (prepared, signal) => ttsPlayback.playPrepared(prepared, { signal }),
-    async speakDirect(item, providerId, signal) {
+    playPrepared: (prepared, signal, resume) => ttsPlayback.playPrepared(prepared, { signal, resume }),
+    async speakDirect(item, providerId, signal, resume) {
       const providers = (await refreshTtsProviders())?.providers ?? getTtsProviders()?.providers ?? []
       if (signal.aborted) throw new DOMException('朗读已停止', 'AbortError')
       await ttsPlayback.speak({
@@ -75,6 +75,7 @@ function queueDeps(conversationId: string): AutoReadAloudQueueDeps<TtsPreparedAu
         providerId,
         providers,
         signal,
+        resume,
         synthesize: (input, reqSignal) => {
           const api = useAgentStore.getState().getApi()
           if (!api) return Promise.reject(new Error('API 不可用'))
@@ -92,6 +93,7 @@ function queueDeps(conversationId: string): AutoReadAloudQueueDeps<TtsPreparedAu
     },
     getProviderId: getAutoTtsProvider,
     getPrefetchCount: () => ttsPrefetchCountFromPref(getPreference('fizz.agent.ttsPrefetchCount', '1')),
+    pausePlayback: () => ttsPlayback.pause(),
     stopPlayback: () => ttsPlayback.stop(),
     onActiveChange(key) {
       if (key !== null) {
@@ -150,13 +152,55 @@ export function stopAutoReadAloud(conversationId?: string): void {
   }
 }
 
+/**
+ * 暂停自动朗读并保留断点（切会话 / 让出手动朗读时调用，不清空队列）。
+ * - 传 `conversationId`：只暂停这一条会话；
+ * - 不传：暂停全部会话的队列。
+ */
+export function pauseAutoReadAloud(conversationId?: string): void {
+  if (conversationId === undefined) {
+    for (const [id, queue] of queues) {
+      queue.pause()
+      if (activeConversationId === id) activeConversationId = null
+    }
+    publish(null, null)
+    return
+  }
+  const queue = queues.get(conversationId)
+  if (!queue) return
+  queue.pause()
+  if (activeConversationId === conversationId) {
+    activeConversationId = null
+    publish(null, null)
+  }
+}
+
+/** 除指定会话外，其它会话的自动朗读队列全部暂停并保留断点。 */
+export function pauseAutoReadAloudExcept(keepConversationId: string): void {
+  for (const [id, queue] of queues) {
+    if (id === keepConversationId) continue
+    queue.pause()
+    if (activeConversationId === id) activeConversationId = null
+  }
+  if (activeConversationId !== null && activeConversationId !== keepConversationId) {
+    activeConversationId = null
+  }
+  if (activeConversationId === null) publish(null, null)
+}
+
+/** 从暂停处继续播放指定会话的自动朗读队列。 */
+export function resumeAutoReadAloud(conversationId: string): void {
+  if (activeConversationId !== null && activeConversationId !== conversationId) {
+    pauseAutoReadAloud(activeConversationId)
+  }
+  queues.get(conversationId)?.resume()
+}
+
 export function enqueueAutoReadAloud(conversationId: string, text: string, segmentKey: string): void {
   if (!conversationId) return
-  // 全局只有一个播放器：另一条会话开始自动朗读时先停掉它正在播的队列，避免互相抢音频。
+  // 全局只有一个播放器：另一条会话开始自动朗读时先暂停它正在播的队列（保留断点），避免互相抢音频。
   if (activeConversationId !== null && activeConversationId !== conversationId) {
-    const previous = queues.get(activeConversationId)
-    queues.delete(activeConversationId)
-    previous?.stop()
+    pauseAutoReadAloud(activeConversationId)
   }
   void refreshTtsProviders()
   queueOf(conversationId).enqueue(text, segmentKey)

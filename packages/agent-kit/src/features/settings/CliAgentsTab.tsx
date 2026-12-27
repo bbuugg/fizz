@@ -216,6 +216,8 @@ function CliEditor({
   const [error, setError] = useState('')
   const [result, setResult] = useState('')
   const picker = useDirectoryPicker(app, t('选择 CLI 所在目录，再选择可执行文件。'))
+  const [dialogOpen, setDialogOpen] = useState(true)
+  const requestClose = (): void => setDialogOpen(false)
   function change(patch: Partial<CliAgentConfig>) {
     setConfig((old) => ({ ...old, ...patch }))
     setResult('')
@@ -251,7 +253,7 @@ function CliEditor({
       })
       if (action === 'save') {
         toast.success(t('已保存'))
-        close()
+        requestClose()
       } else setResult([t('版本测试通过'), response.version, response.path].filter(Boolean).join(' · '))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -290,9 +292,12 @@ function CliEditor({
   const hook = ['claude', 'codex', 'codebuddy'].includes(config.preset ?? '')
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) close()
+      open={dialogOpen}
+      onOpenChange={(next) => {
+        if (!next && !busy) requestClose()
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) close()
       }}
     >
       <DialogContent className="flex max-h-[75vh] flex-col gap-3 overflow-hidden sm:max-w-md">
@@ -558,7 +563,7 @@ function CliEditor({
           >
             {t('测试版本')}
           </Button>
-          <Button data-dialog-dismiss="" type="button" size="sm" variant="ghost" disabled={busy} onClick={close}>
+          <Button data-dialog-dismiss="" type="button" size="sm" variant="ghost" disabled={busy} onClick={requestClose}>
             {t('取消')}
           </Button>
           <Button type="submit" form={uid} size="sm" disabled={busy || !app.api}>

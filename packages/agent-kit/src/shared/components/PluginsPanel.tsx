@@ -1196,11 +1196,16 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onClose }: InstallTaskDia
           ? tr('安装已取消，临时文件已清理。')
           : tr('安装中…')
 
+  const [open, setOpen] = useState(true)
+  const requestClose = (): void => setOpen(false)
   return (
     <Dialog
-      open
+      open={open}
       onOpenChange={(next) => {
-        if (!next && !running) onClose()
+        if (!next && !running) requestClose()
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClose()
       }}
     >
       <DialogContent className="sm:max-w-md" showCloseButton={!running}>
@@ -1272,7 +1277,7 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onClose }: InstallTaskDia
               )}
             </Button>
           ) : (
-            <Button onClick={onClose}>{tr('完成')}</Button>
+            <Button onClick={requestClose}>{tr('完成')}</Button>
           )}
         </DialogFooter>
       </DialogContent>
@@ -1404,6 +1409,8 @@ export function PluginsPanel({
   const [gitOpen, setGitOpen] = useState(false)
   /** 待确认的安装：插件库点安装、填完 Git 地址、选完目录 / 压缩包都先停在这里，二次确认后才启动 */
   const [pendingInstall, setPendingInstall] = useState<PendingInstall | null>(null)
+  /** 退场期间仍保留最后一份待安装内容，避免 `pendingInstall` 一清空就把 `<Dialog>` 根卸载 */
+  const lastPendingInstallRef = useRef<PendingInstall | null>(null)
   /** 插件库弹窗：plugins/ 目录只作候选库，用户选中才安装进用户级目录 */
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalogItems, setCatalogItems] = useState<PluginCatalogItem[] | null>(null)
@@ -2125,7 +2132,10 @@ export function PluginsPanel({
     }
   }
 
-  const installConfirmDialog = pendingInstall ? (
+  if (pendingInstall) lastPendingInstallRef.current = pendingInstall
+  const installItem = pendingInstall ?? lastPendingInstallRef.current
+  // `<Dialog>` 根必须常驻、只切 `open`：关闭时立刻卸载根会让退场动画整段消失。
+  const installConfirmDialog = installItem ? (
     <Dialog
       open={pendingInstall !== null}
       onOpenChange={(open) => {
@@ -2135,26 +2145,26 @@ export function PluginsPanel({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {pendingInstall.kind === 'git'
+            {installItem.kind === 'git'
               ? tr('从 Git 仓库安装插件？')
               : tr('安装插件「{name}」？', {
                   name:
-                    pendingInstall.kind === 'catalog'
-                      ? pluginNameOf(pendingInstall.item.i18n, pendingInstall.item.name)
-                      : pendingInstall.kind === 'directory'
-                        ? pendingInstall.rootName
-                        : pendingInstall.archive.name
+                    installItem.kind === 'catalog'
+                      ? pluginNameOf(installItem.item.i18n, installItem.item.name)
+                      : installItem.kind === 'directory'
+                        ? installItem.rootName
+                        : installItem.archive.name
                 })}
           </DialogTitle>
           <DialogDescription>
             {tr('插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。')}
           </DialogDescription>
         </DialogHeader>
-        {pendingInstall.kind === 'catalog' ? (
+        {installItem.kind === 'catalog' ? (
           <div className="flex items-start gap-2.5 rounded-md border border-border/60 px-3 py-2.5">
-            {pendingInstall.item.icon ? (
+            {installItem.item.icon ? (
               <img
-                src={pendingInstall.item.icon}
+                src={installItem.item.icon}
                 alt=""
                 aria-hidden
                 className="size-8 shrink-0 rounded-md object-contain"
@@ -2168,29 +2178,29 @@ export function PluginsPanel({
               <div className="flex min-w-0 items-center gap-1.5">
                 <span
                   className="min-w-0 truncate text-sm font-medium text-foreground"
-                  title={pluginNameOf(pendingInstall.item.i18n, pendingInstall.item.name)}
+                  title={pluginNameOf(installItem.item.i18n, installItem.item.name)}
                 >
-                  {pluginNameOf(pendingInstall.item.i18n, pendingInstall.item.name)}
+                  {pluginNameOf(installItem.item.i18n, installItem.item.name)}
                 </span>
-                {pendingInstall.item.version && (
+                {installItem.item.version && (
                   <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                    v{pendingInstall.item.version}
+                    v{installItem.item.version}
                   </span>
                 )}
               </div>
               <p className="line-clamp-2 text-xs text-muted-foreground">
-                {pluginDescOf(pendingInstall.item.i18n, pendingInstall.item.description) ||
-                  pendingInstall.item.id}
+                {pluginDescOf(installItem.item.i18n, installItem.item.description) ||
+                  installItem.item.id}
               </p>
             </div>
           </div>
-        ) : pendingInstall.kind === 'git' ? (
+        ) : installItem.kind === 'git' ? (
           <p className="break-all rounded-md border border-border/60 bg-muted/40 px-2.5 py-2 font-mono text-xs text-muted-foreground">
-            {pendingInstall.url}
+            {installItem.url}
           </p>
-        ) : pendingInstall.kind === 'directory' ? (
+        ) : installItem.kind === 'directory' ? (
           <p className="text-xs text-muted-foreground">
-            {tr('共 {count} 个文件', { count: pendingInstall.entries.length })}
+            {tr('共 {count} 个文件', { count: installItem.entries.length })}
           </p>
         ) : null}
         <DialogFooter>

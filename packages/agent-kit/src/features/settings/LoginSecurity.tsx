@@ -35,6 +35,7 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
   const [failed, setFailed] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const [action, setAction] = useState<Action>()
+  const [dialogOpen, setDialogOpen] = useState(false)
   const tokenTtlMin = Number(
     normalizePref(
       'fizz.web.tokenTtl',
@@ -72,7 +73,15 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
     </SettingsGroup>
   )
   if (!api || !status?.available) return null
+  const openDialog = (next: Action) => {
+    setAction(next)
+    setDialogOpen(true)
+  }
   const close = () => {
+    setDialogOpen(false)
+  }
+  // 退场动画结束后再卸载表单，避免直接 remove 掉正在收起的抽屉/弹窗
+  const closed = () => {
     setAction(undefined)
     setRefresh(v => v + 1)
   }
@@ -93,21 +102,21 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
         <SettingsRow
           icon={<KeyRound className="size-4" />}
           title={t('修改登录密码')}
-          onClick={() => setAction('password')}
+          onClick={() => openDialog('password')}
         />
         <LoginDevices api={api} disconnect={app.disconnect} />
         {status.hasPassword && (
           <SettingsRow
             icon={<ShieldCheck className="size-4" />}
             title={titles.bind}
-            onClick={() => setAction('bind')}
+            onClick={() => openDialog('bind')}
           />
         )}
         {status.enabled && (
           <SettingsRow
             icon={<RotateCcw className="size-4" />}
             title={titles.regenerate}
-            onClick={() => setAction('regenerate')}
+            onClick={() => openDialog('regenerate')}
           />
         )}
         {status.enabled && (
@@ -115,7 +124,7 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
             icon={<ShieldOff className="size-4" />}
             title={titles.disable}
             destructive
-            onClick={() => setAction('disable')}
+            onClick={() => openDialog('disable')}
           />
         )}
       </SettingsGroup>
@@ -218,7 +227,8 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
       </SettingsGroup>
 
       {action && (
-        <SecurityDialog action={action} title={titles[action]} enabled={status.enabled} close={close}
+        <SecurityDialog action={action} open={dialogOpen} title={titles[action]} enabled={status.enabled} close={close}
+          onClosed={closed}
           recovering={action === 'bind' && status.canReplace}
           api={api} disconnect={app.disconnect} />
       )}
@@ -226,12 +236,14 @@ export function LoginSecurity({ app }: { app: AgentApp }) {
   )
 }
 
-function SecurityDialog({ action, title, enabled, recovering, close, api, disconnect }: {
+function SecurityDialog({ action, open, title, enabled, recovering, close, onClosed, api, disconnect }: {
   recovering: boolean
   action: Action
+  open: boolean
   title: string
   enabled: boolean
   close: () => void
+  onClosed: () => void
   api: NonNullable<AgentApp['api']>
   disconnect: () => void
 }) {
@@ -288,10 +300,11 @@ function SecurityDialog({ action, title, enabled, recovering, close, api, discon
     }
   }
   return (
-    <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
+    <Dialog open={open} onOpenChange={next => { if (!next && !busy) close() }} onOpenChangeComplete={next => { if (!next) onClosed() }}>
       <DialogContent
         className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-md"
         showCloseButton={!busy}
+        initialFocus={false}
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{title}</DialogTitle>
@@ -321,7 +334,7 @@ function SecurityDialog({ action, title, enabled, recovering, close, api, discon
               <>
                 <div className="space-y-1.5">
                   <label htmlFor={passwordId} className="block text-xs font-medium">{t(changePassword ? '新密码' : '当前登录密码')}</label>
-                  <Input id={passwordId} type="password" name="password" autoFocus required variant="muted"
+                  <Input id={passwordId} type="password" name="password" required variant="muted"
                     autoComplete={changePassword ? 'new-password' : 'current-password'} />
                 </div>
                 {enabled && !recovering && <FactorInput phase={feedback.phase} onEdit={editCode} variant="muted" />}

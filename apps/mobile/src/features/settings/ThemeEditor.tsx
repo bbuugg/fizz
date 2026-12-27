@@ -107,6 +107,8 @@ export function ThemeEditor({
   })
   const tr = useT()
   const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(true)
+  const requestClose = (): void => setOpen(false)
 
   const setVar = (varName: string, value: string): void => {
     setVars((current) => ({ ...current, [mode]: { ...current[mode], [varName]: value } }))
@@ -158,12 +160,12 @@ export function ThemeEditor({
       tabStyle,
       vars
     })
-    if (ok) onClose()
+    if (ok) requestClose()
     else setError(tr('存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。'))
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }} onOpenChangeComplete={(next) => { if (!next) onClose() }}>
       {/*
         宽度写成 `min(56rem, calc(100% - 2rem))`：`sm:max-w-4xl` 这类固定断点在 640~896px
         会顶掉基础类的 `max-w-[calc(100%-2rem)]`，弹窗直接贴屏幕两边（设置弹窗踩过）。
