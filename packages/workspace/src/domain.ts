@@ -91,8 +91,6 @@ import {
 import {
   normalizeBrowserSettings,
   type BrowserSettings,
-  normalizeSystemMonitorSettings,
-  type SystemMonitorSettings,
   normalizeLanguage,
   type AppLanguage,
   normalizeContainerPublicSettings,
@@ -3226,29 +3224,6 @@ export class AgentDomain {
       d.conversationTitleModel = normalizeConversationTitleModel(value)
     })
     return this.store.snapshot().conversationTitleModel
-  }
-
-  // ---------- 系统监控偏好（总开关） ----------
-
-  /** 读系统监控偏好；老数据 / 手改坏的都在 store.load 时归一化成默认值（开） */
-  getSystemMonitorSettings(): SystemMonitorSettings {
-    return this.store.snapshot().systemMonitorSettings
-  }
-
-  /**
-   * 存系统监控偏好。`patch` 里缺的字段 = **保留**；归一化在落盘前再走一遍。
-   *
-   * ⚠️ 采样器的启停由**调用方**（`/api/system/settings` 的 POST）随后显式同步 ——
-   * 这里只负责落盘，别在领域层去 import server 的采样器（那是另一层的职责）。
-   */
-  saveSystemMonitorSettings(patch: Partial<SystemMonitorSettings>): SystemMonitorSettings {
-    this.store.mutate((d) => {
-      d.systemMonitorSettings = normalizeSystemMonitorSettings({
-        ...d.systemMonitorSettings,
-        ...patch
-      })
-    })
-    return this.store.snapshot().systemMonitorSettings
   }
 
   // ---------- 界面语言 ----------

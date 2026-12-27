@@ -265,10 +265,10 @@ export function PluginClientSurface({
   const [settingsOpen, setSettingsOpen] = useState(false)
   const appContext = useContext(AppContext)
   const surfaces = usePluginSurfaces(app)
-  const settingsSurface = surfaces.find(
-    (surface) => surface.pluginId === pluginId && surface.id === id && surface.placement === 'settings'
-  )
+  const currentSurface = surfaces.find(surface => surface.pluginId === pluginId && surface.id === id)
+  const settingsSurface = currentSurface?.placement === 'settings' ? currentSurface : undefined
   const isSettingsSurface = Boolean(settingsSurface)
+  const canEditSettings = isSettingsSurface || currentSurface?.placement === 'statusBar'
   const workspaceId = app.activeWorkspaceId ?? undefined
   const confirm = useConfirm()
   const tr = useT()
@@ -612,7 +612,7 @@ export function PluginClientSurface({
       saveFile,
       openConversation,
       openPluginSettings,
-      ...(isSettingsSurface ? { pluginSettings } : {})
+      ...(canEditSettings ? { pluginSettings } : {})
     }),
     [
       pluginId,
@@ -640,7 +640,7 @@ export function PluginClientSurface({
       openConversation,
       openPluginSettings,
       pluginSettings,
-      isSettingsSurface
+      canEditSettings
     ]
   )
 

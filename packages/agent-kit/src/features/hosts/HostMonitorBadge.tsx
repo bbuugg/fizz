@@ -3,10 +3,7 @@
 /**
  * 远端 SSH 主机的性能监控徽标（状态栏右侧，**只在该主机标签是焦点标签时出现**）。
  *
- * ## 与本机那颗（`SystemMonitorBadge`）的关系
- *
- * 长得一样、零件共用（`shared/components/monitor-parts`），但数据源与生命周期不同：
- * 本机那颗常驻、走 `/api/system`；这颗跟着**焦点主机标签**挂载 / 卸载，走
+ * 跟着焦点主机标签挂载 / 卸载，轮询
  * `/api/ssh/hosts/:id/metrics`。服务端按「最近还有人来取数」决定要不要继续采
  * （空闲 30s 回收，见 `server/ssh/monitor.ts`），所以这里的轮询同时充当心跳 ——
  * 切走标签后本组件卸载、请求停止，服务端过一会儿自己收摊，不会养僵尸连接。
@@ -43,13 +40,12 @@ import {
   Section,
   Sparkline,
   UsageBar,
-  formatBytes,
-  formatRate,
   formatUptime,
   loadLevel,
   pct,
   pctText
-} from '@fizz/agent-kit/shared/components/monitor-parts'
+} from './monitor-parts'
+import { formatBytes, formatRate } from '@fizz/agent-kit/shared/lib/format-bytes'
 
 /** 可选采集间隔（毫秒）：前端换挡只是换个 `interval` 参数，服务端随即按新节奏采。 */
 const INTERVALS = [200, 500, 1000, 2000, 5000] as const
@@ -211,7 +207,7 @@ export function HostMonitorBadge({
         </button>
       </PopoverTrigger>
 
-      {/* 高度固定 + 夹一层 Radix 可用高度：与 SystemMonitorBadge 同一套（见那边的长注释） */}
+      {/* 固定面板高度，不超过 Radix 计算的可用空间。 */}
       <PopoverContent
         side="top"
         align="end"
@@ -328,7 +324,7 @@ export function HostMonitorBadge({
                 value={t('{n} 核', { n: snap.cores })}
               />
               <Row label={t('负载 (1 / 5 / 15 分)')} value={`${snap.load1.toFixed(2)} / ${snap.load5.toFixed(2)} / ${snap.load15.toFixed(2)}`} />
-              <Row label={t('已运行')} value={formatUptime(snap.uptime)} />
+              <Row label={t('已运行')} value={formatUptime(snap.uptime, t)} />
             </Section>
 
             {/* 内存 + swap */}

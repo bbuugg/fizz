@@ -83,7 +83,7 @@ function normalizeDomainList(value: unknown): string[] {
   return out
 }
 
-/** 收敛：手改坏的数据文件 / 缺字段都不该让读接口抛错（同 `normalizeSystemMonitorSettings`）。 */
+/** 收敛：手改坏的数据文件 / 缺字段都不该让读接口抛错。 */
 export function normalizeContainerPublicSettings(value: unknown): ContainerPublicSettings {
   const raw = value as { domains?: unknown; publicIp?: unknown } | undefined
   const publicIp = typeof raw?.publicIp === 'string' ? raw.publicIp.trim().slice(0, 128) : ''

@@ -176,7 +176,7 @@ function parseClientManifest(raw: unknown): {
           'client.surfaces 不再有 opens：插件不占图标栏，点插件默认打开 order 最小的那个面'
         )
       }
-      if (!['kind', 'id', 'title', 'icon', 'order', 'placement', 'replacesSettings', 'widget'].includes(key)) {
+      if (!['kind', 'id', 'title', 'icon', 'order', 'placement', 'statusBarSide', 'replacesSettings', 'widget'].includes(key)) {
         throw new Error(`client.surfaces 里有未知字段「${key}」`)
       }
     }
@@ -203,6 +203,10 @@ function parseClientManifest(raw: unknown): {
         throw new Error(`client.surfaces「${surfaceId}」的 order 必须是数字`)
       }
       order = Math.round(surface.order)
+    }
+    const statusBarSide = surface.statusBarSide
+    if (statusBarSide !== undefined && (surface.placement !== 'statusBar' || (statusBarSide !== 'left' && statusBarSide !== 'right'))) {
+      throw new Error(`client.surfaces「${surfaceId}」的 statusBarSide 仅用于 statusBar，且只能是 left 或 right`)
     }
     let placement: PluginStaticSurface['placement'] | undefined
     if (surface.placement !== undefined) {
@@ -271,6 +275,7 @@ function parseClientManifest(raw: unknown): {
       ...(icon ? { icon } : {}),
       ...(order === undefined ? {} : { order }),
       ...(placement ? { placement } : {}),
+      ...(statusBarSide ? { statusBarSide } : {}),
       ...(replacesSettings ? { replacesSettings } : {})
     })
   }

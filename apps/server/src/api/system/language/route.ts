@@ -1,8 +1,7 @@
 /**
  * 界面语言（全局一份）：GET / POST `/api/system/language`。
  *
- * 与 `/api/system/settings` 分开：那条是监控采样开关，这条是语言。两者都不该因为
- * 对方加字段而改形状。鉴权由根 `app.ts` 的中间件统一兜底。
+ * 鉴权由根 `app.ts` 的中间件统一兜底。
  */
 import type { AppLanguage } from '@fizz/contracts'
 import { normalizeLanguage } from '@fizz/contracts'

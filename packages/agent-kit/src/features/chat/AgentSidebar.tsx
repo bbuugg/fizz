@@ -1679,9 +1679,7 @@ export function AgentSidebar({
           /*
             git 不可用告警：它是侧栏底部**唯一**残留的行，所以整行只在告警出现时才渲染
             （`!git.available` 为假时这里传下去的是 `false`，渲染成空）。
-            原先这里的「服务器性能监控」卡片与「菜单」按钮都已搬走 —— 监控改成了**底部状态栏**
-            右侧的徽标（见 SystemMonitorBadge），菜单也进了那条状态栏（见 StatusBar）；
-            两者都整宽常驻、不随功能区切换消失，比挤在「AI Agent」侧栏底部更合适。
+            插件徽标与菜单由底部状态栏（StatusBar）承载，不随功能区切换消失。
             探测的是服务端机器（git 操作 / 建 worktree 都在那边）。
           */
           !git.available && (

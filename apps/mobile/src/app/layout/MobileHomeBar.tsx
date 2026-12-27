@@ -1,6 +1,6 @@
 /**
  * 手机首页顶栏：左侧项目筛选 + 点击后展开的横向项目列表（可添加项目），
- * 右侧「新对话」按钮左边放系统监控 / 后台任务 / 保活终端徽标；传输与隧道徽标仍在下方状态条。
+ * 右侧「新对话」按钮左边放状态栏左侧插件入口 / 后台任务 / 保活终端徽标；传输与隧道徽标仍在下方状态条。
  */
 import { useMemo } from 'react'
 import { Folder, ListFilter, MessageSquarePlus, Plus } from 'lucide-react'
@@ -11,7 +11,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
 import { groupWorktreesByParent } from '@fizz/agent-kit/features/chat/sidebar-conversations'
 import { WorkspaceBadge } from '@fizz/agent-kit/features/chat/WorkspaceBadge'
-import { SystemMonitorBadge } from '@fizz/agent-kit/shared/components/SystemMonitorBadge'
+import { PluginStatusBarItems } from '@fizz/agent-kit/features/plugins/PluginStatusBarItems'
 import { BackgroundTasksBadge } from '@fizz/agent-kit/shared/components/BackgroundTasksBadge'
 import { TransferBadge } from '@fizz/agent-kit/shared/components/TransferBadge'
 import { TunnelBadge } from '@fizz/agent-kit/features/tunnels/TunnelBadge'
@@ -85,14 +85,7 @@ export function MobileHomeBar({
           <ListFilter aria-hidden className={cn('size-4 shrink-0', filterOpen || selected ? 'text-primary' : 'text-muted-foreground')} />
         </button>
         <div className="flex h-10 shrink-0 items-center gap-0.5 [&>button]:h-9 [&>button]:rounded-full [&>button]:px-2">
-          {app.systemMonitorSettings?.enabled !== false && (
-            <SystemMonitorBadge
-              api={app.api}
-              refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
-              side="bottom"
-              className="h-9 w-auto gap-1.5 rounded-full px-2 text-[0.6875rem]"
-            />
-          )}
+          <PluginStatusBarItems app={app} side="left" compact />
           <BackgroundTasksBadge app={app} side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
           <TerminalSessionsBadge side="bottom" contentClassName="w-[calc(100vw-1rem)]" />
         </div>

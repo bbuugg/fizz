@@ -90,10 +90,6 @@ export function startBackgroundServices(): void {
   run('triggers', () => {
     void import('./scheduler').then((m) => m.startTriggerScheduler())
   })
-  // 服务器性能监控采样器：喂给 /api/system（侧栏常驻卡片）
-  run('system-monitor', () => {
-    void import('./services/system-monitor').then((m) => m.startSystemMonitor())
-  })
   // SSH 隧道：把配了「服务启动后自动拉起」的隧道起起来（错开 300ms，失败只落在各自状态里）。
   //
   // ⚠️ 隧道监听的是**跑 server 的这台机器**的端口，所以这件事必须由 server 侧做、
@@ -139,14 +135,9 @@ export async function stopBackgroundServices(): Promise<void> {
   const { stopPluginProcesses } = await import('@fizz/plugin/loader')
   stopPluginProcesses()
   try {
-    const [{ stopTriggerScheduler }, { stopSystemMonitor }, { stopWorkspaceHealthWatch }] =
-      await Promise.all([
-        import('./scheduler'),
-        import('./services/system-monitor'),
-        import('./workspace-health')
-      ])
+    const [{ stopTriggerScheduler }, { stopWorkspaceHealthWatch }] =
+      await Promise.all([import('./scheduler'), import('./workspace-health')])
     await stopTriggerScheduler(3_000)
-    stopSystemMonitor()
     stopWorkspaceHealthWatch()
     // 隧道：每条都持有真实 socket（本地监听 + SSH 连接），不关会拖着进程不退出
     const { stopAllTunnels } = await import('./ssh/tunnels')

@@ -267,7 +267,7 @@ export interface PluginClientRenderContext {
   openConversation: (conversationId: string, workspaceId?: string) => void
   /** 打开当前插件的设置：有自定义设置面时进入详情页，否则弹出静态表单。 */
   openPluginSettings: () => void
-  /** 自定义设置面读写宿主设置项（普通面不提供） */
+  /** 设置面和状态栏面可读写本插件设置；Field 只在设置面渲染。 */
   pluginSettings?: PluginSettingsBridge
 }
 

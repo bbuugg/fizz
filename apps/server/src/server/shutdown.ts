@@ -104,12 +104,6 @@ export async function runShutdown(
 
   // 3. 停后台维护定时器
 
-  // 3.5 停性能监控采样器（定时器已 unref，本就不挡退出；这里是干净收尾）
-  await step('停止性能监控采样器', async () => {
-    const { stopSystemMonitor } = await import('./services/system-monitor')
-    stopSystemMonitor()
-  })
-
   // 3.55 收掉内置浏览器与 Playwright MCP 子进程：都是独立进程，不关会变孤儿
   await step('关闭内置浏览器与 MCP 子进程', async () => {
     const { browserSessions, closeAllBrowserBridges } = await import('@fizz/tools')

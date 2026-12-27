@@ -47,9 +47,6 @@ import { normalizeModelEntries } from './model-entries'
 // 「列出来的」子路径写了 alias（前缀匹配下未列出的子路径会被拼成 index.ts/browser），
 // 而根入口四处都登记过。browser.ts 本身就是浏览器安全的，从根入口引不会带进 Node 代码。
 import {
-  normalizeSystemMonitorSettings,
-  DEFAULT_SYSTEM_MONITOR_SETTINGS,
-  type SystemMonitorSettings,
   detectLanguageFromLocale,
   type AppLanguage,
   normalizeContainerPublicSettings,
@@ -236,13 +233,6 @@ export interface CoreData {
    */
   conversationTitleModel: ConversationTitleModelSetting | null
   /**
-   * 服务器性能监控偏好（总开关）：默认开，与「状态栏监控一直采着」的老行为一致。
-   *
-   * 全局一份而不是按项目：它决定的是**server 所在机器**的采样开销（采集器
-   * `apps/server/src/server/services/system-monitor.ts` 每 ~2s 采一帧），与项目无关。
-   */
-  systemMonitorSettings: SystemMonitorSettings
-  /**
    * 界面语言（全局一份）：前端据此选字典，服务端据此构建工具描述与系统提示词。
    * **首次运行跟随系统 locale**（中文环境 zh，其它 en，见 `detectDefaultLanguage`）；
    * 一旦用户在设置页改过就落盘，后续以文件里的值为准。老数据文件里已写着的
@@ -342,7 +332,6 @@ function emptyData(): CoreData {
     skillSettings: { disabled: [], extraDirs: [] },
     subagentSettings: { enabled: [] },
     conversationTitleModel: null,
-    systemMonitorSettings: { ...DEFAULT_SYSTEM_MONITOR_SETTINGS },
     language: detectDefaultLanguage(),
     prefs: { ...DEFAULT_PREFS },
     containerPublicSettings: normalizeContainerPublicSettings(undefined),
@@ -629,9 +618,6 @@ export class JsonStore {
         subagentSettings: normalizeSubagentSettings(raw.subagentSettings),
         // 会话标题模型：老数据没有这个字段 → 没选（标题生成关闭）
         conversationTitleModel: normalizeConversationTitleModel(raw.conversationTitleModel),
-        // 系统监控偏好：老数据没有这个字段 → 归一化成默认值（开），
-        // 也就是「和加这个开关之前的行为完全一致」，升级后监控照常。
-        systemMonitorSettings: normalizeSystemMonitorSettings(raw.systemMonitorSettings),
         // 界面语言：旧数据文件没有这个字段时按系统 locale 推断（见 detectDefaultLanguage），
         // 已写着的合法值原样保留
         language:

@@ -88,6 +88,8 @@ export interface PluginStaticSurface {
    * `composer` 面由宿主挂在输入框 header 里，随当前会话渲染，不占标签页 / 插件列表。
    */
   placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay' | 'desktop-widget'
+  /** 仅 statusBar 可用；省略时保留右侧操作区位置。 */
+  statusBarSide?: 'left' | 'right'
   /** 独立桌面挂件的初始窗口偏好；是否启用由用户决定。 */
   widget?: import('@fizz/contracts/types').DesktopWidgetOptions
   /**

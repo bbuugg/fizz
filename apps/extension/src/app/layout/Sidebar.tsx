@@ -34,10 +34,8 @@
  * （`SidebarMenu`，紧跟命令面板），手机壳没有那条栏，所以落在这排。它同样是全局、低频、
  * 与当前会话无关的入口，点完顺手收起抽屉。
  *
- * **系统监控**（CPU / 内存 / 进程表）跟在定时任务右边；窄抽屉放不下时自然换行：桌面在底部状态栏显示监控徽标，
- * 手机壳没有那条栏。诊断类入口低频、全局、与当前会话无关，
- * 和设置同属「一周点一次」的东西，放一起最不占地方。跑着的后台任务另有常驻位 ——
- * 顶栏那颗徽标（见 `MobileAppBar`），它是「随时要看」的，不能也塞进抽屉。
+ * 桌面状态栏左侧的插件入口放在定时任务右边；窄抽屉放不下时自然换行。
+ * 后台任务徽标常驻顶栏（见 `MobileAppBar`）。
  *
  * 抽屉头**只剩品牌**：手机版不提供命令面板的按钮入口（顶栏与抽屉都不放），
  * 用户要的就是一个没有搜索按钮的干净顶栏。命令面板仍被共享的「新建工作区」逻辑
@@ -53,7 +51,7 @@ import {
 import { SidebarScaffold } from '@fizz/agent-kit/shared/components/SidebarScaffold'
 import { setMobileSidebarOpen } from '@fizz/agent-kit/shared/lib/mobile-sidebar'
 import { openTriggersTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import { SystemMonitorBadge } from '@fizz/agent-kit/shared/components/SystemMonitorBadge'
+import { PluginStatusBarItems } from '@fizz/agent-kit/features/plugins/PluginStatusBarItems'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { AppBrand } from '@fizz/agent-kit/shared/components/AppBrand'
 
@@ -113,7 +111,7 @@ function MobileShell({
             </button>
             {/*
               定时任务：web / desktop 的入口是底部状态栏菜单里的一项（`SidebarMenu`，紧跟
-              命令面板），手机壳没有那条栏，所以落在抽屉左下角这一排 —— 与设置 / 系统监控
+              命令面板），手机壳没有那条栏，所以落在抽屉左下角这一排 —— 与设置
               同属「全局、低频、与当前会话无关」的东西。点完顺手收起抽屉，和选会话一致。
             */}
             <button
@@ -128,13 +126,8 @@ function MobileShell({
             >
               <CalendarClock aria-hidden className="size-5 shrink-0" />
             </button>
-            {/* 手机没有底部状态栏；复用同一颗监控入口，点开后再加载进程列表。 */}
-            {app.systemMonitorSettings?.enabled !== false && (
-              <SystemMonitorBadge
-                api={app.api}
-                refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
-              />
-            )}
+            {/* 在抽屉中显示状态栏左侧的插件入口。 */}
+            <PluginStatusBarItems app={app} side="left" />
           </div>
         </div>
       }

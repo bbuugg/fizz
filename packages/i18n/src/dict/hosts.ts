@@ -142,6 +142,7 @@ export const HOSTS: Record<string, string> = {
   '地址未填写': 'Address not set',
   // ---- 性能监控徽标（HostMonitorBadge） ----
   '监控不可用': 'Monitoring unavailable',
+  'CPU 与内存近期占用趋势': 'Recent CPU and memory usage',
   'CPU 占用 {value}': 'CPU usage {value}',
   '内存占用 {value}%': 'Memory usage {value}%',
   '{host} 性能监控': '{host} performance monitor',

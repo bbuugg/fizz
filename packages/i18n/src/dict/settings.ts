@@ -117,10 +117,6 @@ export const SETTINGS: Record<string, string> = {
   'Docker 连接': 'Docker connection',
   '运行配置': 'Runtime configuration',
   '镜像管理': 'Image management',
-  '系统监控': 'System monitor',
-  '关闭后停止采样并隐藏监控':
-    'Turns off sampling and hides the monitor',
-  '已关闭（后台不再采集性能数据）': 'Off (no background sampling)',
   '当前系统语言': 'System language',
   '跟随系统': 'System',
   '标签样式': 'Tab style',

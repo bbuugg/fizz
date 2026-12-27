@@ -185,6 +185,7 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
           id: decl.id,
           title: decl.title,
           ...(decl.placement ? { placement: decl.placement } : {}),
+          ...(decl.statusBarSide ? { statusBarSide: decl.statusBarSide } : {}),
           ...(decl.widget ? { widget: decl.widget } : {}),
           ...(decl.replacesSettings ? { replacesSettings: decl.replacesSettings } : {}),
           ...(decl.icon ? { icon: decl.icon } : {}),

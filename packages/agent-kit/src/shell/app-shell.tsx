@@ -62,7 +62,6 @@ import { LogsButton } from "@fizz/agent-kit/shell/layout/LogsButton";
 import { FilesButton } from "@fizz/agent-kit/shell/layout/FilesButton";
 import { AppUpdateBadge } from "@fizz/agent-kit/shell/layout/AppUpdateBadge";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
-import { SystemMonitorBadge } from "@fizz/agent-kit/shared/components/SystemMonitorBadge";
 import { BackgroundTasksBadge } from "@fizz/agent-kit/shared/components/BackgroundTasksBadge";
 import { PluginServicesBadge } from "@fizz/agent-kit/shared/components/PluginServicesBadge";
 import { TransferBadge } from "@fizz/agent-kit/shared/components/TransferBadge";
@@ -375,7 +374,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
    * `SettingsShell` 自己的 `settingsNavForm()` 决定，与外壳无关。
    *
    * 桌面端原先走宿主 `openSettingsWindow` 开独立 BrowserWindow —— 那是另一个渲染进程 =
-   * 另一份模块级 store 单例，设置里改完主窗口不知道（插件图标 / 系统监控开关 / 子智能体
+   * 另一份模块级 store 单例，设置里改完主窗口不知道（插件图标 / 子智能体
    * 偏好都踩过）。
    *
    * 普通入口不指定分组：`openSettingsTab()` 不带参时保留上次看的那一页。
@@ -726,19 +725,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               app={app}
               onOpenSettings={openSettings}
               onOpenCommandPalette={() => openPalette()}
-              /*
-            系统监控条由设置 →「系统监控」的开关控制：关掉时整条不渲染（组件卸载 =
-            轮询随之停；服务端的采样器已在保存设置时停掉）。`null` = 偏好还没拉到 →
-            按默认（开）显示，免得首帧闪一下。
-          */
-              left={
-                app.systemMonitorSettings?.enabled === false ? null : (
-                  <SystemMonitorBadge
-                    api={app.api}
-                    refreshIntervalMs={app.systemMonitorSettings?.refreshIntervalMs}
-                  />
-                )
-              }
+              left={<PluginStatusBarItems app={app} side="left" />}
               right={<StatusBarNodes app={app} />}
               /*
                 右端 `actions` 槽：**后台任务** + **SFTP 传输**两个清单入口 + **更新指示条**

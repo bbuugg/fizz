@@ -24,9 +24,8 @@
  *
  * ## 挂在 globalThis 的原因
  *
- * 与 `services/system-monitor.ts` 同一条：采集器由路由（Turbopack 加载）创建，
- * `stopAllHostMonitors()` 却从 `shutdown.ts`（tsx 侧）调，两边模块缓存不互通 ——
- * 只有把注册表也放 `globalThis`，收尾时才关得掉 Turbopack 侧建的那些连接。
+ * 路由按需创建采集器，`shutdown.ts` 调用 `stopAllHostMonitors()` 统一回收。
+ * 注册表放到 `globalThis`，确保不同模块实例也能找到同一批 SSH 连接。
  */
 import type { Client } from 'ssh2'
 import type {
@@ -158,7 +157,7 @@ class HostMonitor {
    * 排下一帧。
    *
    * 递归 `setTimeout` 而不是 `setInterval`：上一帧要等 SSH 往返，`setInterval` 会在远端
-   * 慢的时候把多帧叠在一起（并发 exec 把连接占满）。与 `system-monitor.ts` 同一取舍。
+   * 慢的时候把多帧叠在一起（并发 exec 把连接占满）。
    *
    * `unref()` 让这个定时器不挡进程退出（CLI / 测试里跑完就该能退）。
    */

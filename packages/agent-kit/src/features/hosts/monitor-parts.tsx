@@ -1,20 +1,7 @@
-'use client'
-
-/**
- * 监控徽标 / 详情弹窗的**共用零件**。
- *
- * 本机监控（`SystemMonitorBadge`，数据来自 `/api/system`）与远端 SSH 主机监控
- * （`features/hosts/HostMonitorBadge`，数据来自 `/api/ssh/hosts/:id/metrics`）是两份
- * 不同的数据源，但「怎么把一份指标画成徽标 + 弹窗」这件事**完全一样** —— 分级配色、
- * 字节 / 速率 / 运行时长格式化、迷你折线、分区小标题 / 行 / 进度条。
- *
- * 抽到这里只有一个理由：**两处必须长得一模一样**。同一块状态栏里，本机那颗与主机那颗
- * 如果各写一套阈值或各写一个格式化函数，慢慢就会漂成「一个黄一个灰」，读的人反而以为
- * 出问题了。零件只放**纯展示 + 纯函数**，不碰任何数据获取。
- */
+/** SSH 主机监控的徽标、负载分级与详情展示。 */
+import { formatBytes } from '@fizz/agent-kit/shared/lib/format-bytes'
 import type { ReactNode } from 'react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { t } from '@fizz/i18n'
 import { Progress } from '@fizz/ui/progress'
 import { monitorTrend } from './monitor-trend'
 
@@ -52,20 +39,7 @@ export const LOAD_TEXT_CLASS: Record<LoadLevel, string> = {
 // 格式化（全部纯函数）
 // ---------------------------------------------------------------------------
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
-  const v = bytes / 1024 ** i
-  const text = i === 0 || v >= 100 ? String(Math.round(v)) : v.toFixed(1)
-  return `${text} ${units[i]}`
-}
-
-export function formatRate(bytesPerSec: number): string {
-  return `${formatBytes(bytesPerSec)}/s`
-}
-
-export function formatUptime(sec: number): string {
+export function formatUptime(sec: number, t: (key: string, vars: Record<string, number>) => string): string {
   if (!Number.isFinite(sec) || sec <= 0) return '—'
   if (sec < 60) return t('{n} 秒', { n: Math.floor(sec) })
   const m = Math.floor(sec / 60)
@@ -88,17 +62,14 @@ export const pctText = (n: number | null): string => (n == null ? '—' : `${pct
 export function Sparkline({
   label,
   solid,
-  dashed = [],
-  scale = 'percent',
-  height = 44
+  dashed
 }: {
   label: string
   solid: (number | undefined)[]
-  dashed?: (number | undefined)[]
-  scale?: 'percent' | 'auto'
-  height?: number
+  dashed: (number | undefined)[]
 }) {
-  const { solidPath, dashedPath } = monitorTrend(solid, dashed, height, scale)
+  const height = 44
+  const { solidPath, dashedPath } = monitorTrend(solid, dashed, height)
 
   return (
     <svg

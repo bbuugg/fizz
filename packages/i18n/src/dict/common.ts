@@ -498,7 +498,6 @@ export const COMMON: Record<string, string> = {
   '文件管理': 'Files',
   'SSH 隧道 · 本地转发 / 远程转发 / SOCKS5 动态代理': 'SSH tunnel · Local / remote forwarding and SOCKS5 dynamic proxy',
   '文件管理 · 服务端这台机器上的文件（整盘，可上传 / 下载 / 压缩 / 回收站）': 'Files · Files on the server machine (full disk; upload / download / compress / recycle bin)',
-  '系统监控 · 服务端这台机器的 CPU / 内存 / 磁盘，以及任务管理器（可结束进程）': 'System monitor · CPU / memory / disk on the server machine, plus task manager (end processes)',
   '应用日志 · 全部业务事件记录（按命名空间分组）': 'App logs · All business event records (grouped by namespace)',
   '定时任务 · 到点在绑定的工作区内自动起一轮会话': 'Scheduled tasks · Start a chat on schedule in the bound workspace',
   '脚本 · 管理可复用的命令（按分组整理，选任意主机运行）': 'Scripts · Manage reusable commands (grouped; run on any host)',

@@ -115,6 +115,14 @@ describe('client.fileOpeners manifest 校验', () => {
     }
   })
 
+  it('保留状态栏左侧入口，非状态栏面不能指定左右位置', async () => {
+    const item = { kind: 'view', id: 'metrics', title: '监控', placement: 'statusBar', statusBarSide: 'left' }
+    const dir = await makePlugin({ surfaces: [item] })
+    expect((await readPluginManifest(dir)).manifest.client?.surfaces?.[0]).toMatchObject(item)
+    await makePlugin({ surfaces: [{ ...item, placement: 'tab' }] })
+    await expect(readPluginManifest(dir)).rejects.toThrow('statusBarSide')
+  })
+
   it.each(['settings', 'statusBar', 'overlay', 'desktop-widget'])('%s 面可以独立声明，但不能用于文件预览', async (placement) => {
     const surfaces = [{ kind: 'view', id: 'models', title: '模型', placement }]
     const dir = await makePlugin({ surfaces })

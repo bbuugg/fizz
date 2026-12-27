@@ -116,10 +116,6 @@ import type {
   ConversationQueuePumpResult,
   ConversationQueueState,
   UsageSummary,
-  SystemMetrics,
-  SystemTaskKillInput,
-  SystemTaskKillResult,
-  SystemTaskList,
   HostMetrics,
   FollowupReplyInput,
   FsDirsResult,
@@ -200,7 +196,7 @@ import type {
   PluginSurfacesResult,
   SubagentsResponse,
 } from "@fizz/contracts/agent-api";
-// 系统监控偏好 / 容器型项目类型走根入口（子路径 alias 只在各端列出来的那几个里有效，见 packages/workspace/src/store.ts）
+// 容器型项目类型走根入口（子路径 alias 只在各端列出来的那几个里有效，见 packages/workspace/src/store.ts）
 import type {
   ContainerImagesSnapshot,
   ContainerProjectCreateInput,
@@ -210,7 +206,6 @@ import type {
   HistoryMcpSettings,
   DockerConnectionSettings,
   DockerConnectionView,
-  SystemMonitorSettings,
 } from "@fizz/contracts";
 /**
  * 公网访问域名的**生效视图**（`GET/POST /api/system/container-public` 的响应）。
@@ -1215,39 +1210,6 @@ export function createApi(
         `${API_ROUTES.usage}${days ? `?days=${days}` : ""}${limit ? `${days ? "&" : "?"}limit=${limit}` : ""}`,
       ),
 
-    /**
-     * 服务器性能监控快照（当前值 + 近期曲线）。
-     *
-     * `detail` = 追加磁盘分区占用和网速历史，打开系统监控面板时传 `true`。
-     */
-    getSystemMetrics: (detail?: boolean) =>
-      request<SystemMetrics>(
-        `${API_ROUTES.system}${detail ? "?detail=1" : ""}`,
-      ),
-    /**
-     * 任务管理器：读服务端那台机器的进程表（含瞬时 CPU / 内存 / 累计 CPU 时间）。
-     *
-     * ⚠️ 与 `getSystemMetrics` **是两条采集通路**：那个读常驻采样器的快照（零子进程），
-     * 这个每次**现采**一次 `ps` / `tasklist`。所以只在任务管理器标签打开时调它 ——
-     * 别顺手塞进某个每 2s 的全局轮询里，那会把「按需」变成「常驻」。
-     */
-    listSystemTasks: () => request<SystemTaskList>(API_ROUTES.systemTasks),
-    /**
-     * 结束一个进程。
-     *
-     * **不要用 `try/catch` 兜业务失败**：进程已退出 / 没权限 / 是系统进程这些都回 200 +
-     * `ok: false`，原因在 `error` 里（见 `SystemTaskKillResult`）。这里只会在网络 /
-     * 鉴权层面抛。
-     */
-    killSystemTask: (input: SystemTaskKillInput) =>
-      request<SystemTaskKillResult>(API_ROUTES.systemTaskKill, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
-    /**
-     * 读系统监控偏好（总开关）。关掉后服务端不采样、状态栏也不显示监控条。
-     * 设置页「系统监控」小节的状态源，也是 `refresh()` 全量刷新的一项。
-     */
     /** 读界面语言（全局一份） */
     getLanguage: () =>
       request<{ language: AppLanguage }>(API_ROUTES.systemLanguage),
@@ -1256,17 +1218,6 @@ export function createApi(
       request<{ language: AppLanguage }>(API_ROUTES.systemLanguage, {
         method: "POST",
         body: JSON.stringify({ language }),
-      }),
-    getSystemMonitorSettings: () =>
-      request<SystemMonitorSettings>(API_ROUTES.systemSettings),
-    /**
-     * 保存系统监控偏好。**缺字段 = 保留**（与其它偏好保存接口同款语义）。
-     * 服务端落盘后会立刻同步采样器（关 = 停采，开 = 重新起采）。
-     */
-    saveSystemMonitorSettings: (patch: Partial<SystemMonitorSettings>) =>
-      request<SystemMonitorSettings>(API_ROUTES.systemSettings, {
-        method: "POST",
-        body: JSON.stringify(patch),
       }),
     /**
      * 读容器型项目的**公网访问域名**（设置页「容器」一节）。

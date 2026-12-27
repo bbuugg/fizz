@@ -64,8 +64,7 @@ import type {
   AppLanguage,
   ContainerProjectCreateInput,
   ContainerProjectUpdateInput,
-  ConversationTitleModelSetting,
-  SystemMonitorSettings
+  ConversationTitleModelSetting
 } from '@fizz/contracts'
 import { getLanguage, setLanguage, t } from '@fizz/i18n'
 import { persistLanguage } from '@fizz/agent-kit/shared/lib/language'
@@ -190,11 +189,6 @@ export interface ServerListsSlice {
    * 每个会话自己的浏览器偏好在会话对象上（`AgentConversation.browserSettings`，默认关）。
    */
   browserInstalled: boolean
-  /**
-   * 系统监控偏好（总开关）；`null` = 还没拉过。
-   * 设置页「系统监控」小节的开关、以及状态栏是否渲染监控条都读它（见 `app-shell.tsx`）。
-   */
-  systemMonitorSettings: SystemMonitorSettings | null
   /**
    * 界面语言（全局一份，服务端为权威值）。
    * 首帧先用 localStorage 里的值，连接后由 `refresh()` 对账覆盖。
@@ -401,11 +395,6 @@ export interface ServerListsSlice {
    * 服务端一次落盘、一次刷新。
    */
   resetSubagent: (id: SubagentId) => Promise<boolean>
-  /**
-   * 保存系统监控偏好（只传要改的字段）。关掉后服务端停采、状态栏也不再渲染监控条；
-   * 走 `withRefresh`，保存成功后靠全量刷新把 store 里的 `systemMonitorSettings` 写回。
-   */
-  saveSystemMonitorSettings: (patch: Partial<SystemMonitorSettings>) => Promise<boolean>
   /**
    * 登记一个本地目录为项目。成功返回新工作区（列表已刷新），失败返回 null（原因进 error）。
    *
@@ -704,7 +693,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     subagentBuiltins: [],
     conversationTitleModel: null,
     browserInstalled: false,
-    systemMonitorSettings: null,
     language: getLanguage(),
 
     refresh: async (): Promise<void> => {
@@ -728,7 +716,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           nextSubagents,
           nextConversationTitleModel,
           nextBrowserRuntime,
-          nextSystemMonitor,
           nextLanguage
         ] = await Promise.all([
           api.health(),
@@ -751,9 +738,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           api.getConversationTitleModel(),
           // 内置浏览器装没装：决定工具条那颗开关显不显示（`runtime.installed`）
           api.getBrowserRuntime(),
-          // 系统监控偏好同理：`saveSystemMonitorSettings` 也走 withRefresh，
-          // 漏了这一条，关掉监控后状态栏的监控条不会消失（开关也会弹回去）。
-          api.getSystemMonitorSettings(),
           // 界面语言：服务端是权威值（工具 / 提示词都按它生成）
           api.getLanguage()
         ])
@@ -778,7 +762,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
           subagentBuiltins: nextSubagents.builtin ?? [],
           conversationTitleModel: nextConversationTitleModel,
           browserInstalled: nextBrowserRuntime.runtime.installed,
-          systemMonitorSettings: nextSystemMonitor,
           language: nextLanguage.language,
           error: null
         })
@@ -1182,11 +1165,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
       )
     },
     /**
-     * 系统监控偏好：与浏览器偏好同款 —— 原样透传要改的字段（服务端「缺字段 = 保留」），
-     * 保存成功后服务端会同步采样器启停，`withRefresh` 再把新的 `systemMonitorSettings`
-     * 写回 store（app-shell 据此决定要不要渲染监控条）。
-     */
-    /**
      * 保存界面语言：先让本机界面立刻切过去（乐观更新），再写服务端。
      * 服务端成功返回归一化后的值，以它为准；失败则把错误写进全局 error，但本机选择保留。
      */
@@ -1210,8 +1188,6 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
         return false
       }
     },
-    saveSystemMonitorSettings: (patch) =>
-      withRefresh(() => requireApi().saveSystemMonitorSettings(patch)),
     addWorkspace: async (input) => {
       const api = get().getApi()
       if (!api) {

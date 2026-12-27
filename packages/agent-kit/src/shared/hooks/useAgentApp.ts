@@ -222,11 +222,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     collaborationEnabled: scoped.collaborationEnabled === true,
     /** 内置浏览器装好了没有（没装时工具条不渲染那颗开关） */
     browserInstalled: s.browserInstalled,
-    /**
-     * 系统监控偏好（总开关）：设置页「系统监控」开关的状态源，也是状态栏是否渲染
-     * 监控条的依据（见 `app-shell.tsx`）。`null` = 还没拉过 → 按「开」处理，免得首帧闪。
-     */
-    systemMonitorSettings: s.systemMonitorSettings,
     /** 界面语言（全局一份；设置页语言切换的当前值） */
     language: s.language,
     /** 保存界面语言（同时切本机 i18n 单例） */
@@ -688,11 +683,6 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 保存这个视图的会话的协作开关（每个会话独立；下一轮生效）。 */
     saveCollaborationEnabled: bindSetting(s.setCollaborationEnabled),
     /**
-     * 保存系统监控偏好（总开关）。关掉后服务端**停止采样**、状态栏也不再渲染监控条 ——
-     * 只传要改的字段（服务端「缺字段 = 保留」）。见设置页「系统监控」小节。
-     */
-    saveSystemMonitorSettings: s.saveSystemMonitorSettings,
-    /**
      * 重新扫一遍技能（不整表刷新）：技能是**磁盘上的目录**，用户可能在外部新装了一个，
      * 列表不会自己变 —— 设置页的「刷新」按钮走这里。GET 每次都在服务端重扫。
      */
@@ -952,7 +942,7 @@ export function useAgentApp(): AgentApp {
    * 从**别的窗口**回来时对齐一次服务端配置。
    *
    * desktop 的「设置」是**独立窗口**（另一个渲染进程、各自一份 store），web 也可能同时开着
-   * 两个标签页；而模型配置 / 权限档 / MCP / 技能 / 插件 / 系统监控这些**都存在服务端**，
+   * 两个标签页；而模型配置 / 权限档 / MCP / 技能 / 插件这些**都存在服务端**，
    * 本窗口只在自己启动或自己改配置时 `refresh()` —— 不补这一下，在设置窗口改了默认模型，
    * 回到主窗口还是旧的，得重启才认。
    *

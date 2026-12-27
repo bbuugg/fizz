@@ -1,23 +1,16 @@
 /**
- * 通用设置：界面语言 + 系统监控 + 屏幕常亮 + 运行方式（原生 APK 有本机引擎时）。
+ * 通用设置：界面语言 + 屏幕常亮 + 运行方式（原生 APK 有本机引擎时）。
  *
  * 通知、存储路径、远程访问与安全、软件更新都已经各自独立成页（见
  * `NotificationsTab` / `StorageTab` / `RemoteAccessTab` / `AboutTab`），
  * 这里只留日常交互偏好，按手机系统设置的「分组列表」呈现。
  */
-import { useState } from 'react'
-import { Activity, Cpu, Languages, Sun } from 'lucide-react'
+import { Cpu, Languages, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { SettingsGroup, SettingsPage, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import {
-  APP_LANGUAGES,
-  DEFAULT_SYSTEM_MONITOR_SETTINGS,
-  type SystemMonitorSettings
-} from '@fizz/contracts'
-import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
+import { APP_LANGUAGES } from '@fizz/contracts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { toast } from 'sonner'
 import {
   retryWakeLock,
   saveWakeLockMode,
@@ -49,15 +42,6 @@ export function GeneralTab({ app }: { app: AgentApp }) {
     { value: 'local' as const, label: tr('使用本机引擎') }
   ]
 
-  const systemMonitor = app.systemMonitorSettings ?? DEFAULT_SYSTEM_MONITOR_SETTINGS
-  const [monitorSaving, setMonitorSaving] = useState(false)
-  const saveMonitor = async (patch: Partial<SystemMonitorSettings>): Promise<void> => {
-    setMonitorSaving(true)
-    const ok = await app.saveSystemMonitorSettings(patch)
-    setMonitorSaving(false)
-    if (!ok) toast.error(tr('保存失败：{reason}', { reason: useAgentStore.getState().error ?? tr('未知原因') }))
-  }
-
   return (
     <SettingsPage>
       <SettingsGroup title={tr('界面与系统')}>
@@ -72,15 +56,6 @@ export function GeneralTab({ app }: { app: AgentApp }) {
             value: item.value,
             label: item.label === 'English' ? 'English' : tr('中文')
           }))}
-        />
-        <SettingsSwitchRow
-          id="system-monitor-enabled"
-          icon={<Activity className="size-3.5" />}
-          title={tr('系统监控')}
-          description={tr('关闭后停止采样并隐藏监控')}
-          checked={systemMonitor.enabled}
-          disabled={monitorSaving}
-          onCheckedChange={(next) => void saveMonitor({ enabled: next })}
         />
       </SettingsGroup>
 

@@ -6,6 +6,7 @@
 @source '.';
 /* 领域组件（@fizz/agent-kit）：绝大多数工具类都在这里，漏扫等于整站样式塌掉 */
 @source '../../../packages/agent-kit/src';
+@source '../../../plugins';
 /* 无业务原语（@fizz/ui）：同样必须显式扫，否则按钮 / 输入框的工具类不会生成 */
 @source '../../../packages/ui/src';
 /* ⚠️ Streamdown（助手正文 / 思考内容的 markdown 渲染器）的工具类**必须**由这里的 Tailwind

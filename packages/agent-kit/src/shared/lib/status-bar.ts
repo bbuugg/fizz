@@ -5,7 +5,7 @@
  * `h-full` 让悬停底色铺满整条底栏（`h-8`），而不是缩成一个小圆角块。
  *
  * 放在 `shared/lib/` 而不是从 `app/layout/StatusBar.tsx` 导出：后者已经被
- * `app/` 自己使用，而注入项（如 `SystemMonitorBadge`）在 `shared/` ——
+ * `app/` 自己使用，而注入项（如 `BackgroundTasksBadge`）在 `shared/` ——
  * 反过来让 `shared/` 去 import `app/` 会把分层倒过来。所以这条「状态栏的样式契约」
  * 落在这里，两侧都从这儿取。
  */
