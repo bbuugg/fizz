@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="audio-player-band" x1="3" y1="5" x2="20" y2="17" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0891B2"/>
+      <stop offset="1" stop-color="#4F46E5"/>
+    </linearGradient>
+  </defs>
+  <path d="M2.8 15v-3a9.2 9.2 0 0 1 18.4 0v3" stroke="url(#audio-player-band)" stroke-width="2.6"/>
+  <path d="M5 12a4 4 0 0 0-4 4v1a4 4 0 0 0 4 4h1v-9Zm14 0a4 4 0 0 1 4 4v1a4 4 0 0 1-4 4h-1v-9Z" fill="#6366F1"/>
+  <rect x="4.5" y="11.3" width="3" height="10.4" rx="1.5" fill="#3730A3"/>
+  <rect x="16.5" y="11.3" width="3" height="10.4" rx="1.5" fill="#3730A3"/>
+  <path d="M9.5 12v3m2.5-6.5v10m2.5-7.5v5" stroke="#0D9488" stroke-width="1.7" stroke-linecap="round"/>
+</svg>
