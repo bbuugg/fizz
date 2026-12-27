@@ -17,6 +17,7 @@ import {
   CommandList
 } from '@fizz/ui/command'
 import type { AgentApi } from '@fizz/agent-client/api'
+import { conversationTitleHits, mergeConversationSearchHits } from '@fizz/agent-kit/shared/lib/conversation-search'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
 /** 输入停顿多久才真的发请求（与侧栏搜索一致） */
@@ -24,14 +25,19 @@ const DEBOUNCE_MS = 250
 
 export function CommandPaletteSearch({
   api,
+  active,
   keyword,
+  conversations,
   workspaces,
   onKeywordChange,
   onBack,
   onOpenHit
 }: {
-  /** 可能为 null（尚未连上服务端）；此时发不了请求，结果恒为空 */
+  /** 可能为 null（尚未连上服务端）；此时只显示已有摘要的标题命中。 */
   api: AgentApi | null
+  active: boolean
+  /** 已同步的轻量摘要：标题搜索不发请求，不等待防抖。 */
+  conversations: AgentApp['conversations']
   /** 搜索词：真源在 CommandPalette（Esc「先清词再返回」要读它） */
   keyword: string
   /** 工作区清单：结果行右侧标注会话属于哪个项目 */
@@ -43,36 +49,31 @@ export function CommandPaletteSearch({
   onOpenHit: (hit: ConversationSearchHit) => void
 }) {
   const t = useT()
-  const [results, setResults] = useState<ConversationSearchHit[]>([])
-  const [searching, setSearching] = useState(false)
+  const [remote, setRemote] = useState<{ api: AgentApi | null; keyword: string; hits: ConversationSearchHit[]; done: boolean; error: boolean }>({
+    api: null, keyword: '', hits: [], done: false, error: false
+  })
+  const trimmed = keyword.trim().slice(0, 256)
+  const titles = conversationTitleHits(conversations, trimmed, 20)
+  const enoughTitles = titles.length >= 20
+  const current = remote.api === api && remote.keyword === trimmed
+  const results = mergeConversationSearchHits(titles, current ? remote.hits : [], 20)
+  const searching = active && !!api && !!trimmed && !enoughTitles && (!current || !remote.done)
+  const error = current && remote.error
 
-  const trimmed = keyword.trim()
-
-  // 输入即搜，防抖 250ms（cancelled 标记防过期响应回写）。
-  // 清空关键词不在 effect 里同步清结果：渲染由 trimmed 分叉（空词显示提示行），
-  // 旧 results 留着不可见，下次输入会被新一轮请求覆盖。
+  // 本地标题立即渲染；只有正文阶段防抖。离开、关面板或改词都走显式任务取消。
   useEffect(() => {
-    if (!trimmed) return
-    let cancelled = false
+    if (!active || !api || !trimmed || enoughTitles) return
+    const controller = new AbortController()
     const timer = setTimeout(() => {
-      setSearching(true)
-      void (async () => {
-        try {
-          const hits = await api?.searchConversations(trimmed)
-          // 期间用户可能又改了关键词 / 退回了根级
-          if (!cancelled) setResults(hits ?? [])
-        } catch {
-          if (!cancelled) setResults([])
-        } finally {
-          if (!cancelled) setSearching(false)
-        }
-      })()
+      setRemote({ api, keyword: trimmed, hits: [], done: false, error: false })
+      void api.searchConversations(trimmed, 20, controller.signal).then(hits => {
+        if (!controller.signal.aborted) setRemote({ api, keyword: trimmed, hits: hits ?? [], done: true, error: false })
+      }, () => {
+        if (!controller.signal.aborted) setRemote({ api, keyword: trimmed, hits: [], done: true, error: true })
+      })
     }, DEBOUNCE_MS)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [trimmed, api])
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [active, trimmed, api, enoughTitles])
 
   return (
     <>
@@ -99,10 +100,7 @@ export function CommandPaletteSearch({
         }
       />
       <CommandList className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
-        {/* cmdk 已关本地过滤（shouldFilter=false）：命中来自服务端（含消息正文），
-            不能再被 cmdk 按标题筛一遍，否则「内容命中、标题不含关键词」的行会被吃掉。
-            搜索期间结果区保留上一轮结果不动（防跳变），新结果到了才整体替换 ——
-            进度信号由输入框图标位置的转圈承担。 */}
+        {/* cmdk 不再按标题二次过滤；先展示当前词的标题，再补正文，不沿用旧词结果。 */}
         {!trimmed ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {t('输入关键词，按标题与消息内容搜索全部会话')}
@@ -110,11 +108,7 @@ export function CommandPaletteSearch({
         ) : results.length > 0 ? (
           <CommandGroup heading={t('会话')}>
             {results.map((hit) => {
-              // 同一会话可能标题、消息各命中一条：key / value 都带上命中点保证唯一
-              const key =
-                hit.where === 'message'
-                  ? `${hit.conversationId}-${hit.messageId}`
-                  : `${hit.conversationId}-title`
+              const key = hit.conversationId
               const workspaceName = workspaces.find((w) => w.id === hit.workspaceId)?.name
               return (
                 <CommandItem
@@ -151,17 +145,17 @@ export function CommandPaletteSearch({
             })}
           </CommandGroup>
         ) : searching ? (
-          /* 只有首轮搜索（还没有上一轮结果可保留）才在列表里显示进度；
-             后续搜索列表保持不动，转圈在输入框图标位置 */
+          /* 标题仍可选择，正文等待状态由输入框图标显示。 */
           <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
             {t('搜索中…')}
           </div>
-        ) : (
+        ) : error ? null : (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {t('没有匹配「{keyword}」的会话', { keyword: trimmed })}
           </p>
         )}
+        {!!trimmed && error && <p role="status" className="px-2 py-4 text-sm text-muted-foreground">{t('此数据源暂不可用，其他结果不受影响')}</p>}
       </CommandList>
     </>
   )

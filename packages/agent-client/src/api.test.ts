@@ -15,6 +15,22 @@ vi.mock('./download-file', async (importOriginal) => {
   }) }
 })
 
+/** 防回归：公开 API 仍走鉴权 / serverBase，但搜索取消不能只转发传输层 signal。 */
+it('会话搜索经任务协议且每步保留连接配置', async () => {
+  const hits = [{ conversationId: 'c', where: 'title' }]
+  const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+    if (init?.method === 'POST') return Response.json({ taskId: JSON.parse(init.body as string).id }, { status: 202 })
+    if (init?.method === 'DELETE') return Response.json({})
+    return Response.json(hits)
+  })
+  const api = createApi({ token: 'test', serverBase: 'https://example.com/fizz' }, fetcher)
+  expect(await api.searchConversations('needle', 12, new AbortController().signal)).toEqual(hits)
+  expect(fetcher.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['POST', 'GET', 'DELETE'])
+  expect(String(fetcher.mock.calls[0]![0])).toBe('https://example.com/fizz/api/conversations/search')
+  expect(fetcher.mock.calls.every(([url, init]) => String(url).startsWith('https://example.com/fizz/') &&
+    new Headers(init?.headers).get('authorization') === 'Bearer test' && !init?.signal)).toBe(true)
+})
+
 const HTML_502 =
   '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>';
 

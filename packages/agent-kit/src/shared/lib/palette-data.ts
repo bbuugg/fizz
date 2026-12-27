@@ -12,7 +12,9 @@ export interface PaletteProvider {
   itemIcon?: (item: PaletteResultItem) => 'terminal' | 'host' | 'script' | 'conversation'
   inline?: boolean
   searchOnly?: boolean
-  load?: (query: PaletteQuery) => Promise<PaletteResult>
+  /** 已同步数据的即时首屏；异步结果补齐后按路径去重，标题等本地结果优先。 */
+  preview?: (query: PaletteQuery) => PaletteResult
+  load?: (query: PaletteQuery, signal?: AbortSignal) => Promise<PaletteResult>
   enter?: () => void
   execute: (item: PaletteResultItem) => void | Promise<void>
 }

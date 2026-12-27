@@ -64,7 +64,7 @@ function ProviderGroup({ provider, query, path = [], root = false, cache, scopeT
         controller.abort()
         setRemote(prev => ({ key: base, result: prev.key === base ? prev.result : EMPTY, pending: false, error: true }))
       }, 6000)
-      void paletteSearchQueue.run(provider.key, () => load({ providerId: definition.id, query: trimmed, path: JSON.parse(pathKey) as string[], limit: 30, locale, ...(cursor ? { cursor } : {}) }), controller.signal)
+      void paletteSearchQueue.run(provider.key, () => load({ providerId: definition.id, query: trimmed, path: JSON.parse(pathKey) as string[], limit: 30, locale, ...(cursor ? { cursor } : {}) }, controller.signal), controller.signal)
         .then(result => {
           if (cancelled || controller.signal.aborted) return
           const previous = remoteRef.current
@@ -86,9 +86,17 @@ function ProviderGroup({ provider, query, path = [], root = false, cache, scopeT
     return () => { cancelled = true; clearTimeout(timer); controller.abort() }
     // definition 来自注册表稳定快照；app / provider 包装对象不是 effect 依赖。
   }, [shouldLoad, base, cursor, retry, definition, provider.key, provider.context, trimmed, locale, pathKey, cache])
-  const result = provider.load
+  const loaded = provider.load
     ? remote.key === base ? remote.result : cached?.result ?? EMPTY
     : searchPaletteTree(definition, { providerId: definition.id, path, query: trimmed, limit: Math.min(300, 30 + Number(cursor ?? 0)) })
+  const preview = provider.preview?.({ providerId: definition.id, path, query: trimmed, limit: 30, locale })
+  const seen = new Set<string>()
+  const result = preview ? { ...loaded, items: [...preview.items, ...loaded.items].filter(item => {
+    const key = JSON.stringify(item.path)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  }).slice(0, 30) } : loaded
   const error = shouldLoad && remote.key === base && remote.error
   const pending = shouldLoad && (remote.key !== base || remote.pending)
   const entry = root && !provider.inline && !provider.searchOnly && (!trimmed || paletteMatches(trimmed, [definition.title, definition.description, ...(definition.keywords ?? [])]))

@@ -17,10 +17,66 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JsonStore } from './store'
 import { AgentDomain, normalizeModelEntries, sameWorkspacePath } from './domain'
 import { acpAgentKey } from '@fizz/contracts/agent-api'
+import * as conversationHistory from './conversation-store'
 
 let dataDir: string
 let store: JsonStore
 let domain: AgentDomain
+
+/** 防回归：分阶段正文搜索不重复标题，取消时停止后续历史读取。 */
+describe('可取消的会话正文搜索', () => {
+  it('正文阶段跳过标题匹配的会话，只返回正文命中', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    const title = domain.saveConversation({ workspaceId: workspace.id, title: 'needle title' })
+    const body = domain.saveConversation({ workspaceId: workspace.id, title: 'other' })
+    domain.appendMessages(body.id, [{ id: 'm', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'needle body' }] }])
+    const reader = vi.spyOn(conversationHistory, 'messagesForScanAsync')
+    try {
+      const hits = await domain.searchConversations('needle', 20, { scope: 'messages' })
+      expect(hits).toEqual([expect.objectContaining({ conversationId: body.id, where: 'message' })])
+      expect(reader.mock.calls.some(([conversation]) => conversation.id === title.id)).toBe(false)
+    } finally { reader.mockRestore() }
+  })
+  it('已经取消的查询不读任何历史', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    domain.saveConversation({ workspaceId: workspace.id, title: 'other' })
+    const reader = vi.spyOn(conversationHistory, 'messagesForScanAsync')
+    const controller = new AbortController()
+    controller.abort()
+    try {
+      await expect(domain.searchConversations('needle', 20, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(reader).not.toHaveBeenCalled()
+    } finally { reader.mockRestore() }
+  })
+  it('热缓存大历史扫描也让出事件循环，取消后不继续遍历', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    domain.saveConversation({ workspaceId: workspace.id, title: 'cached' })
+    const messages = Array.from({ length: 10_000 }, (_, i) => ({ id: `m${i}`, role: 'user' as const, createdAt: i, parts: [] }))
+    const reader = vi.spyOn(conversationHistory, 'messagesForScanAsync').mockResolvedValue(messages)
+    const controller = new AbortController()
+    try {
+      const pending = domain.searchConversations('needle', 20, { signal: controller.signal })
+      setImmediate(() => controller.abort())
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      expect(reader).toHaveBeenCalledTimes(1)
+    } finally { reader.mockRestore() }
+  })
+  it('读取期间取消后不扫描结果、不再打开下一份历史', async () => {
+    const workspace = await domain.addWorkspace({ path: dataDir })
+    domain.saveConversation({ workspaceId: workspace.id, title: 'one' })
+    domain.saveConversation({ workspaceId: workspace.id, title: 'two' })
+    const controller = new AbortController()
+    const reader = vi.spyOn(conversationHistory, 'messagesForScanAsync').mockImplementation(async (_conversation, signal) => {
+      expect(signal).toBe(controller.signal)
+      controller.abort()
+      return [{ id: 'm', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'needle' }] }]
+    })
+    try {
+      await expect(domain.searchConversations('needle', 20, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
+      expect(reader).toHaveBeenCalledTimes(1)
+    } finally { reader.mockRestore() }
+  })
+})
 
 /** 防回归：全库检索与统计异步读历史，不阻塞事件循环，也不永久装载全部消息。 */
 it('搜索与用量在重启后仍正确，统计复用会话版本缓存', async () => {

@@ -103,13 +103,16 @@ export function messagesForScan(conversation: AgentConversation): AgentChatMessa
 }
 
 /** 批量检索用异步 I/O；只保留最近少量历史，不触发会话的同步访问器。 */
-export async function messagesForScanAsync(conversation: AgentConversation): Promise<AgentChatMessage[]> {
+export async function messagesForScanAsync(conversation: AgentConversation, signal?: AbortSignal): Promise<AgentChatMessage[]> {
+  signal?.throwIfAborted()
   const path = lazyMessagePaths.get(conversation)
   if (!path) return conversation.messages
   const cached = recentMessages.get(path)
   if (cached) return cached
   const version = savedMessages.get(path)
-  const messages = parseMessages(await fs.readFile(path, 'utf8'), path)
+  const raw = await fs.readFile(path, { encoding: 'utf8', signal })
+  signal?.throwIfAborted()
+  const messages = parseMessages(raw, path)
   if (lazyMessagePaths.get(conversation) !== path) return conversation.messages
   // 读盘期间可能有新一轮落盘，不能把旧读结果盖回最新缓存。
   if (savedMessages.get(path) === version) rememberMessages(path, messages)

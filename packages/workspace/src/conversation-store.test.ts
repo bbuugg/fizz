@@ -63,6 +63,24 @@ describe('历史存储扩展性', () => {
       expect(Object.getOwnPropertyDescriptor(loaded, 'messages')?.get).toBeTypeOf('function')
     } finally { reader.mockRestore() }
   })
+  /** 防回归：取消信号传到底层异步 I/O，取消后的内容不能再解析或写回缓存。 */
+  it('异步读取取消后不解析响应，重试仍能读取原始历史', async () => {
+    const root = fallbackConversationRoot(dataDir)
+    const conversation = { id: 'cancel-scan', workspaceId: 'w', title: 'scan', createdAt: 1, updatedAt: 2,
+      messages: [{ id: 'm', role: 'user' as const, createdAt: 1, parts: [] }] }
+    await writeConversation(root, conversation)
+    const loaded = (await readConversationDir(join(root, 'cancel-scan')))!
+    const controller = new AbortController()
+    const reader = vi.spyOn(fs, 'readFile').mockImplementationOnce(async () => {
+      controller.abort()
+      return 'not JSON: canceled reads must not be parsed'
+    })
+    try {
+      await expect(messagesForScanAsync(loaded, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(reader).toHaveBeenCalledWith(expect.any(String), { encoding: 'utf8', signal: controller.signal })
+      expect(await messagesForScanAsync(loaded)).toEqual(conversation.messages)
+    } finally { reader.mockRestore() }
+  })
   it('扫描与摘要不读取消息体，元数据修改不重写消息文件', async () => {
     const root = fallbackConversationRoot(dataDir)
     const conversation = { id: 'lazy', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2,

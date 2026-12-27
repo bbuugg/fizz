@@ -76,6 +76,7 @@ import type {
   SftpUploadChunkInput,
   SftpUploadChunkResult,
 } from "@fizz/contracts/agent-api";
+import { searchConversations } from './conversation-search'
 import { getAgentHostOrNull } from "./host";
 import {
   normalizeServerBase,
@@ -108,7 +109,6 @@ import type {
   ClientToolResultInput,
   ConversationSummary,
   ConversationInput,
-  ConversationSearchHit,
   ConversationTargetInput,
   ConversationTargetResult,
   ConversationQueueOperation,
@@ -1201,14 +1201,11 @@ export function createApi(
     listConversations: () =>
       request<ConversationSummary[]>(API_ROUTES.conversations),
     /**
-     * 搜会话（标题 + 消息正文）。结果只带摘要与命中片段，不带整条消息。
+     * 搜会话（标题 + 消息正文），只返回摘要与片段；界面先用已有摘要即时显示标题。
+     * 慢扫描采用可取消后台任务，signal 触发显式取消请求，IPC 不需要转发它。
      */
-    searchConversations: (keyword: string, limit?: number) =>
-      request<ConversationSearchHit[]>(
-        `${API_ROUTES.conversationSearch}?q=${encodeURIComponent(keyword)}${
-          limit ? `&limit=${limit}` : ""
-        }`,
-      ),
+    searchConversations: (keyword: string, limit?: number, signal?: AbortSignal) =>
+      searchConversations(request, keyword, limit, signal),
     /**
      * 用量汇总（按天 + 按会话）。只返回 token，**不含金额** —— 没有单价表，
      * 折算出来的钱会骗人（见 `UsageSummary` 注释）。

@@ -46,7 +46,7 @@ function deferred() {
 function result(title: string): PaletteResult {
   return { items: [{ id: 'item', path: ['item'], title, kind: 'action', action: { type: 'rpc', method: 'open' } }] }
 }
-function fixture(load: (query: unknown) => Promise<PaletteResult>) {
+function fixture(load: NonNullable<PaletteProvider['load']>) {
   const provider: PaletteProvider = { key: 'test', definition: { id: 'tools', title: 'Tools', rpc: 'search' }, load, execute: vi.fn() }
   const props: Parameters<typeof PaletteProviderResults>[0] = { providers: [provider], query: 'json', active: true, root: true, onPage: vi.fn() }
   const render = () => {
@@ -127,6 +127,38 @@ describe('palette async provider state', () => {
     await vi.advanceTimersByTimeAsync(300)
     expect(load).toHaveBeenCalledTimes(1)
     expect(elements(f.render()).some(el => el.props.children === '格式化')).toBe(true)
+  })
+  it('本地预览不等防抖或正文，随后合并远程结果并去重', async () => {
+    const pending = deferred()
+    const load = vi.fn(() => pending.promise)
+    const f = fixture(load)
+    f.provider.preview = () => result('即时标题')
+    expect(elements(f.render()).some(el => el.props.children === '即时标题')).toBe(true)
+    f.commit()
+    expect(load).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(250)
+    pending.resolve({ items: [...result('重复标题').items, { ...result('正文命中').items[0]!, id: 'body', path: ['body'] }] })
+    await vi.advanceTimersByTimeAsync(0)
+    const rows = elements(f.render())
+    expect(rows.some(el => el.props.children === '即时标题')).toBe(true)
+    expect(rows.some(el => el.props.children === '正文命中')).toBe(true)
+    expect(rows.some(el => el.props.children === '重复标题')).toBe(false)
+  })
+  it('改词和关闭时把真实取消信号传给在飞加载器', async () => {
+    const signals: AbortSignal[] = []
+    const f = fixture((_query, signal) => {
+      signals.push(signal!)
+      return new Promise<PaletteResult>(resolve => signal?.addEventListener('abort', () => resolve({ items: [] }), { once: true }))
+    })
+    f.render(); f.commit(); await vi.advanceTimersByTimeAsync(250)
+    expect(signals[0]).toBeInstanceOf(AbortSignal)
+    f.props.query = 'yaml'
+    f.render(); f.commit()
+    expect(signals[0]!.aborted).toBe(true)
+    await vi.advanceTimersByTimeAsync(250)
+    f.props.active = false
+    f.render(); f.commit()
+    expect(signals[1]!.aborted).toBe(true)
   })
   it('不可取消的旧请求晚到，也不能覆盖新词的结果', async () => {
     const old = deferred(), next = deferred()

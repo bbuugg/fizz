@@ -1070,8 +1070,11 @@ export class AgentDomain {
    */
   async searchConversations(
     keyword: string,
-    limit = 20
+    limit = 20,
+    options: { signal?: AbortSignal; scope?: 'all' | 'messages' } = {}
   ): Promise<ConversationSearchHit[]> {
+    const { signal } = options
+    signal?.throwIfAborted()
     const query = keyword.trim().toLowerCase()
     if (!query) return []
 
@@ -1081,7 +1084,7 @@ export class AgentDomain {
     const conversations = [...this.store.snapshot().conversations].sort((a, b) => b.updatedAt - a.updatedAt)
     for (const conversation of conversations) {
       const titleMatched = conversation.title.toLowerCase().includes(query)
-      if (titleMatched) {
+      if (titleMatched && options.scope !== 'messages') {
         titleHits.push({
           conversationId: conversation.id,
           title: conversation.title,
@@ -1097,15 +1100,22 @@ export class AgentDomain {
     }
 
     for (const conversation of conversations) {
+      signal?.throwIfAborted()
       if (conversation.title.toLowerCase().includes(query)) continue
 
       /**
        * 从**后往前**找第一条命中的消息：消息数组按时间升序，末尾就是最新的，
        * 「最新命中的那条」最可能是用户此刻在找的。
        */
-      const messages = await messagesForScanAsync(conversation)
+      const messages = await messagesForScanAsync(conversation, signal)
+      signal?.throwIfAborted()
+      let scanned = 0
       for (let i = messages.length - 1; i >= 0; i--) {
-        if (i % 1000 === 0) await new Promise<void>(resolve => setImmediate(resolve))
+        // 热缓存也要让出事件循环，显式取消才能及时进入，而不是等整段历史扫完。
+        if (scanned++ % 64 === 0) {
+          await new Promise<void>(resolve => setImmediate(resolve))
+          signal?.throwIfAborted()
+        }
         const message = messages[i]!
         const { text, lower } = this.messageText(message)
         const index = lower.indexOf(query)
@@ -1128,6 +1138,7 @@ export class AgentDomain {
       // 热缓存命中时 await Promise 只让出微任务；每个会话也让出一次事件循环给 SSE / WS。
       await new Promise<void>(resolve => setImmediate(resolve))
     }
+    signal?.throwIfAborted()
 
     const byRecency = (a: ConversationSearchHit, b: ConversationSearchHit): number =>
       b.updatedAt - a.updatedAt

@@ -83,6 +83,8 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CommandPaletteEntry } from '@fizz/agent-kit/shared/lib/command-palette'
+import type { ConversationSearchHit } from '@fizz/contracts/agent-api'
+import { conversationTitleHits } from '@fizz/agent-kit/shared/lib/conversation-search'
 import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title'
 import { CommandPaletteSearch } from './CommandPaletteSearch'
 
@@ -321,19 +323,23 @@ export function CommandPalette({
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   const conversationDefinition = useMemo(() => ({ id: 'conversation-search', title: t('搜索会话'), rpc: 'search' }), [t, locale])
   const api = app.api
+  const conversationItems = (hits: ConversationSearchHit[]): PaletteResultItem[] => hits.map(hit => ({
+    // 每个会话最多一条；本地标题与异步结果共用身份，补齐时不重复、也不换选中项。
+    id: hit.conversationId, path: [hit.conversationId], title: hit.title || t('未命名会话'),
+    description: hit.where === 'message' ? hit.snippet : undefined,
+    kind: 'action', action: { type: 'rpc', method: 'conversation.open', payload: { id: hit.conversationId, workspaceId: hit.workspaceId } },
+    breadcrumb: [app.workspaces.find(w => w.id === hit.workspaceId)?.name ?? '']
+  }))
   const providers: PaletteProvider[] = [
     ...localizedProviders.map(view => pluginPaletteProvider(view, api, activeWorkspaceId ?? undefined, executePluginItem)),
     hostSearchProvider(app.sshHosts, app.hostGroups ?? [], t('主机'), t('未分组'), host => run(() => onOpenHost(host))()),
     scriptSearchProvider(app.scripts, app.scriptGroups ?? [], t('脚本'), t('未分组'), id => run(() => openRunScriptDialog(id))()),
     ...(api ? [{ key: 'builtin:conversation-search', definition: conversationDefinition, searchOnly: true, context: api, itemIcon: () => 'conversation' as const,
-      load: async (query: import('@fizz/contracts').PaletteQuery) => {
-        const hits = await api.searchConversations(query.query, query.limit)
-        return { items: (hits ?? []).slice(0, query.limit).map((hit): PaletteResultItem => ({
-          id: hit.where === 'message' ? `${hit.conversationId}-${hit.messageId}` : `${hit.conversationId}-title`,
-          path: [hit.where === 'message' ? `${hit.conversationId}-${hit.messageId}` : `${hit.conversationId}-title`], title: hit.title || t('未命名会话'), description: hit.where === 'message' ? hit.snippet : undefined,
-          kind: 'action', action: { type: 'rpc', method: 'conversation.open', payload: { id: hit.conversationId, workspaceId: hit.workspaceId } },
-          breadcrumb: [app.workspaces.find(w => w.id === hit.workspaceId)?.name ?? '']
-        })) }
+      preview: query => ({ items: conversationItems(conversationTitleHits(app.conversations, query.query, query.limit)) }),
+      load: async (query, signal) => {
+        if (conversationTitleHits(app.conversations, query.query, query.limit).length >= query.limit) return { items: [] }
+        const hits = await api.searchConversations(query.query, query.limit, signal)
+        return { items: conversationItems(hits ?? []) }
       }, execute: (item: PaletteResultItem) => {
         const target = item.action?.type === 'rpc' ? item.action.payload as { id: string; workspaceId?: string } : undefined
         if (target) run(() => onOpenConversation(target.id, target.workspaceId))()
@@ -874,7 +880,9 @@ export function CommandPalette({
       ) : (
         <CommandPaletteSearch
           api={app.api}
+          active={open}
           keyword={keyword}
+          conversations={app.conversations}
           workspaces={app.workspaces}
           onKeywordChange={setKeyword}
           onBack={pop}

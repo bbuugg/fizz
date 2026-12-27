@@ -242,6 +242,7 @@ export const API_ROUTES = {
    * ⚠️ 路径必须放在 `/api/conversations/:id/...` **之前**匹配 —— Next 的路由按具体度
    * 排序，`search` 会先于 `[id]` 命中；若写成 `/api/conversations/:id/search` 则多一个段。
    */
+  /** GET ?q 保留旧协议；POST 确认任务登记，GET ?taskId 等待可取消搜索结果。 */
   conversationSearch: "/api/conversations/search",
   /**
    * 用量汇总：GET /api/usage?days=30&limit=20
@@ -1630,11 +1631,20 @@ export type ConversationSummary = Omit<AgentConversation, "messages"> & {
   messageCount: number;
 };
 
+/** 渲染端指定任务身份；取消走既有后台任务接口，不依赖 HTTP / IPC 连接断开。 */
+export interface ConversationSearchInput {
+  id: string;
+  keyword: string;
+  limit?: number;
+}
+
+export interface ConversationSearchStarted {
+  taskId: string;
+}
+
 /**
  * 一条会话搜索结果。
- *
- * 刻意只回**摘要 + 命中片段**，不回整条消息：会话是产品里最核心的资产，攒到几十上百条之后
- * 就彻底找不回来了；而搜索结果列表要能一眼看出「是不是我要的那条」，靠的就是那段上下文。
+ * 刻意只回摘要与命中片段，不回整条消息，供用户识别并定位会话。
  */
 export type ConversationSearchHit =
   | {
