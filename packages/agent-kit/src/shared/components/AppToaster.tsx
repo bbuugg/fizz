@@ -11,7 +11,7 @@
  * 时回来对一眼那两个默认值。顶部沿用 0.5rem。
  */
 import { Toaster } from '@fizz/ui/sonner'
-import { COMPACT_TOAST_CENTER_FIX_CSS, COMPACT_TOAST_STYLE } from '@fizz/agent-kit/shared/lib/compact-toast'
+import { COMPACT_TOAST_CSS, COMPACT_TOAST_STYLE } from '@fizz/agent-kit/shared/lib/compact-toast'
 
 const SAFE_AREA_OFFSET = {
   top: 'calc(var(--safe-area-inset-top, 0px) + 0.5rem)',
@@ -32,7 +32,7 @@ export function AppToaster({
 }) {
   return (
     <>
-      <style>{COMPACT_TOAST_CENTER_FIX_CSS}</style>
+      <style>{COMPACT_TOAST_CSS}</style>
       {safeArea ? (
         <Toaster
           theme={theme}
