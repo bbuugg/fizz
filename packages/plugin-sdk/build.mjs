@@ -53,6 +53,7 @@ write('dist/client.d.ts', [
   declaration('agent-client/src/host', 'WorkbenchSocket'),
   declaration('agent-kit/src/features/plugins/plugin-client', 'PluginSettingsBridgeItem'),
   declaration('agent-kit/src/features/plugins/plugin-client', 'PluginSettingsBridge'),
+  declaration('agent-kit/src/features/plugins/plugin-client', 'PluginPanelActionItem'),
   declaration('agent-kit/src/features/plugins/plugin-client', 'PluginClientRenderContext')
 ].join('\n'))
 

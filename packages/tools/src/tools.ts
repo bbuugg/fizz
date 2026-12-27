@@ -1043,18 +1043,22 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
           .describe(
             'Run in the background and return a job id immediately. No timeout applies. Do not set it when this turn needs the output.'
           ),
-        sandbox_permissions: z
-          .enum(['workspace-write', 'danger-full-access'])
-          .optional()
-          .describe(
-            'Only together with `justification`: ask the user to widen the command sandbox for THIS call, after a write was denied. Omit it when the work can stay inside the workspace.'
-          ),
-        justification: z
-          .string()
-          .optional()
-          .describe(
-            'Required with `sandbox_permissions`: one short sentence for the user explaining why this exact command must write outside the workspace.'
-          )
+        // 沙箱关着时连提权字段都不暴露：模型看到可选参数就会预先填上，结果每次都撞
+        // 「sandbox is off」报错白烧一步（与 web_fetch 没装浏览器时不暴露 engine 同一条口径）。
+        ...(sandboxPolicy ? {
+          sandbox_permissions: z
+            .enum(['workspace-write', 'danger-full-access'])
+            .optional()
+            .describe(
+              'Only together with `justification`: ask the user to widen the command sandbox for THIS call, after a write was denied. Omit it when the work can stay inside the workspace.'
+            ),
+          justification: z
+            .string()
+            .optional()
+            .describe(
+              'Required with `sandbox_permissions`: one short sentence for the user explaining why this exact command must write outside the workspace.'
+            )
+        } : {})
       }),
       execute: async (input, options) => {
         const { command } = input

@@ -338,6 +338,27 @@ describe('buildAgentTools · 全部经后端路由', () => {
   })
 })
 
+describe('run_command 沙箱提权参数', () => {
+  const paramNames = (def: unknown): string[] => {
+    const schema = (def as { inputSchema?: { shape?: Record<string, unknown> } }).inputSchema
+    return Object.keys(schema?.shape ?? {})
+  }
+
+  it('沙箱关闭时 schema 里没有提权字段，避免模型预填后反复报错', () => {
+    const names = paramNames(toolsWith(fakeBackend()).run_command)
+    expect(names).not.toContain('sandbox_permissions')
+    expect(names).not.toContain('justification')
+  })
+
+  it('沙箱开启时才暴露成对的提权字段', () => {
+    const names = paramNames(
+      toolsWith(fakeBackend(), { sandboxMode: 'workspace-write' }).run_command
+    )
+    expect(names).toContain('sandbox_permissions')
+    expect(names).toContain('justification')
+  })
+})
+
 describe('applyLiteralEdit', () => {
   it('默认必须唯一命中，否则报多处', () => {
     expect(() => applyLiteralEdit('a\na\n', 'a', 'b', false, 'x.txt')).toThrow(

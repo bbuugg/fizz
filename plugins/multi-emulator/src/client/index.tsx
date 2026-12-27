@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
-import { Gamepad2, Loader2, Maximize2, Minimize2, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PluginClientRenderContext as Context, PluginPanelActionItem } from '@fizz/plugin-sdk/client'
+import { Check, Loader2, Maximize2, Minimize2, Monitor, RotateCcw } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { acceptsEmulatorOrigin, getEmulatorHtml } from './emulator-html'
 import { getDosHtml } from './dos-html'
 import { getFlashHtml } from './flash-html'
@@ -162,58 +161,66 @@ function GameSurface({ ctx }: { ctx: Context }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId, reloadKey])
 
-  const restart = () => { setError(''); setReplay(value => value + 1) }
+  const restart = useCallback(() => { setError(''); setReplay(value => value + 1) }, [])
   const retryLoad = () => {
     setError('')
     if (rom && loaded) setReplay(value => value + 1)
     else setReloadKey(value => value + 1)
   }
-  const toggleFullscreen = async () => {
+  const toggleFullscreen = useCallback(async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen()
       else await stageRef.current?.requestFullscreen()
     } catch { ctx.notify.error(tr('全屏失败')) }
-  }
+  }, [ctx, tr])
+  const chooseJ2meSize = useCallback((value: string) => {
+    if (!J2ME_SIZES.includes(value as (typeof J2ME_SIZES)[number])) return
+    setJ2meSize(value)
+    setError('')
+    setReplay(current => current + 1)
+  }, [])
 
   const currentSystem = rom?.system ?? pendingSystem
   const currentSystemDef = getSystem(currentSystem)
 
+  // 游戏画面不再画顶部标题栏，重新开始 / 全屏 / J2ME 尺寸等操作统一登记到面板操作菜单。
+  useEffect(() => {
+    const items: PluginPanelActionItem[] = [
+      {
+        id: 'emulator-restart',
+        label: tr('重新开始'),
+        icon: <RotateCcw />,
+        disabled: busy || !rom || !loaded,
+        onSelect: restart
+      },
+      {
+        id: 'emulator-fullscreen',
+        label: isFullscreen ? tr('退出全屏') : tr('全屏'),
+        icon: isFullscreen ? <Minimize2 /> : <Maximize2 />,
+        onSelect: () => void toggleFullscreen()
+      }
+    ]
+    if (rom && currentSystemDef.kind === 'j2me') {
+      items.push({
+        id: 'emulator-j2me-size',
+        label: tr('J2ME 显示尺寸'),
+        icon: <Monitor />,
+        trailing: j2meSize.replace('size-', ''),
+        children: J2ME_SIZES.map(size => ({
+          id: `emulator-j2me-size:${size}`,
+          label: size.replace('size-', ''),
+          trailing: j2meSize === size ? <Check /> : undefined,
+          onSelect: () => chooseJ2meSize(size)
+        }))
+      })
+    }
+    ctx.setPanelActions(items)
+    // ctx 是渲染快照，不放进依赖；面板操作随游戏状态更新重新登记。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, rom, loaded, isFullscreen, currentSystemDef.kind, j2meSize, restart, toggleFullscreen, chooseJ2meSize, tr])
+
   return (
     <div className="multi-emulator-root">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card/60 px-2 py-2 sm:px-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          <Gamepad2 className="size-4" aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-foreground">{rom?.name || tr('多平台模拟器')}</div>
-          <div className="hidden truncate text-xs text-muted-foreground sm:block">{tr('WASM 模拟器')} · {tr(currentSystemDef.labelKey)}</div>
-        </div>
-        {rom && currentSystemDef.kind === 'j2me' && (
-          <Select
-            value={j2meSize}
-            onValueChange={value => {
-              if (!J2ME_SIZES.includes(value as (typeof J2ME_SIZES)[number])) return
-              setJ2meSize(value)
-              setError('')
-              setReplay(current => current + 1)
-            }}
-          >
-            <SelectTrigger variant="muted" className="h-8 w-32 shrink-0" aria-label={tr('J2ME 显示尺寸')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {J2ME_SIZES.map(size => <SelectItem key={size} value={size}>{size.replace('size-', '')}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        )}
-        <span className="hidden truncate text-xs text-muted-foreground lg:block">{tr('支持键盘、触屏与手柄操作')}</span>
-        <Button variant="ghost" size="sm" disabled={busy || !rom || !loaded} title={tr('重新开始')} aria-label={tr('重新开始')} onClick={restart}>
-          <RotateCcw aria-hidden="true" /><span className="hidden md:inline">{tr('重新开始')}</span>
-        </Button>
-        <Button variant="ghost" size="sm" title={isFullscreen ? tr('退出全屏') : tr('全屏')} aria-label={isFullscreen ? tr('退出全屏') : tr('全屏')} onClick={() => void toggleFullscreen()}>
-          {isFullscreen ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-        </Button>
-      </div>
       <div ref={stageRef} className="multi-emulator-stage">
         {rom && loaded ? <iframe key={replay} ref={frameRef} title={rom.name} srcDoc={frameHtml(rom.system)}
           sandbox="allow-scripts allow-same-origin allow-pointer-lock allow-downloads"

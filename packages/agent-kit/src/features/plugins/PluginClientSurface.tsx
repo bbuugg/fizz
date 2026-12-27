@@ -61,8 +61,14 @@ import {
   loadPluginClient,
   unloadPluginClient,
   type PluginClientModule,
-  type PluginClientRenderContext
+  type PluginClientRenderContext,
+  type PluginPanelActionItem
 } from '@fizz/agent-kit/features/plugins/plugin-client'
+import {
+  clearPluginPanelActions,
+  pluginPanelActionsKey,
+  setPluginPanelActions
+} from '@fizz/agent-kit/features/plugins/plugin-panel-actions'
 
 type SurfaceParams = Record<string, string | number | boolean>
 
@@ -573,6 +579,21 @@ export function PluginClientSurface({
     return () => clearTabDecoration(tabKey)
   }, [tabKey])
 
+  /** 插件登记的面板操作菜单项：按标签 + 视图栈条目存，卸载 / 换条目时回收 */
+  const panelActionsKey = tabKey ? pluginPanelActionsKey(tabKey, viewEntryId) : null
+  const setPanelActions = useCallback(
+    (items: PluginPanelActionItem[] | null) => {
+      if (!panelActionsKey) return
+      if (!items || items.length === 0) clearPluginPanelActions(panelActionsKey)
+      else setPluginPanelActions(panelActionsKey, items)
+    },
+    [panelActionsKey]
+  )
+  useEffect(() => {
+    if (!panelActionsKey) return
+    return () => clearPluginPanelActions(panelActionsKey)
+  }, [panelActionsKey])
+
   const activeWorkspaceId = app.activeWorkspaceId
   const fetchWorkspaceFileUrl = useCallback(
     async (path: string, targetWorkspaceId?: string): Promise<string> => {
@@ -607,6 +628,7 @@ export function PluginClientSurface({
       subscribe,
       setTitle,
       setTabIcon,
+      setPanelActions,
       setCloseGuard,
       pickFiles,
       saveFile,
@@ -634,6 +656,7 @@ export function PluginClientSurface({
       subscribe,
       setTitle,
       setTabIcon,
+      setPanelActions,
       setCloseGuard,
       pickFiles,
       saveFile,

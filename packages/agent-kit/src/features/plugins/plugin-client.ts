@@ -157,6 +157,21 @@ export interface PluginSettingsBridge {
   Field: React.ComponentType<{ id: string }>
 }
 
+/** 插件登记到宿主「面板操作」菜单的菜单项（与标签条右端菜单同一套交互与样式）。 */
+export interface PluginPanelActionItem {
+  id: string
+  label: string
+  icon?: React.ReactNode
+  /** 右侧状态（勾选 / 数量徽标…） */
+  trailing?: React.ReactNode
+  hint?: string
+  danger?: boolean
+  disabled?: boolean
+  /** 子菜单：点进去 / 右方向键展开，返回键或左方向键回到上一级 */
+  children?: PluginPanelActionItem[]
+  onSelect?: () => void
+}
+
 /** 一次 `render` 的上下文 */
 export interface PluginClientRenderContext {
   /** 仅独立桌面挂件提供。坐标/尺寸使用 DIP；命中测试为窗口内 CSS 像素。 */
@@ -257,6 +272,11 @@ export interface PluginClientRenderContext {
   setTitle: (label: string) => void
   /** 更新当前插件标签页的图标（传 null 恢复面 / 插件默认图标；没有标签 key 时无效） */
   setTabIcon: (icon: React.ReactNode | null) => void
+  /**
+   * 登记当前插件标签页的「面板操作」菜单项（与宿主自带的刷新 / 设置合并显示）；
+   * 传空数组或 null 清除，插件面卸载时宿主自动清除；没有标签 key 的面无效。
+   */
+  setPanelActions: (items: PluginPanelActionItem[] | null) => void
   /** 注册关闭 / 刷新守卫：返回 false 取消；传 null 清除 */
   setCloseGuard: (guard: (() => boolean | Promise<boolean>) | null) => void
   /** 弹出宿主文件选择框，返回选中的文件字节（web / desktop / mobile 都可用） */

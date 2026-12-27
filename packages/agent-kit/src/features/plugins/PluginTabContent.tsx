@@ -26,6 +26,10 @@ import {
   type PanelActionItem
 } from '@fizz/agent-kit/shell/layout/panel-view/panel-actions'
 import {
+  pluginPanelActionsKey,
+  usePluginPanelActions
+} from '@fizz/agent-kit/features/plugins/plugin-panel-actions'
+import {
   fetchPluginSettingsEntryMeta,
   getPluginSettingsEntryMetaVersion,
   openPluginSettingsPage,
@@ -104,16 +108,22 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
   const settingsTitle = meta
     ? localizePluginText(meta.i18n, language, 'name', meta.name) || meta.name
     : (tool?.label ?? '')
+  // 插件自己登记的操作项（按当前标签 / 手机视图栈顶页取）与宿主自带的刷新 / 设置合并
+  const pluginActions = usePluginPanelActions(
+    pluginId ? pluginPanelActionsKey(tabKey, stackEnabled ? top?.id : undefined) : null
+  )
   const panelActions = useMemo<PanelActionItem[]>(() => {
     if (!pluginId) return NO_PANEL_ACTIONS
-    const items: PanelActionItem[] = [
-      {
-        id: 'plugin-reload',
-        label: t('刷新'),
-        icon: <RefreshCw />,
-        onSelect: () => refreshPluginTab(appRef.current, tabKey)
-      }
-    ]
+    const items: PanelActionItem[] = [...pluginActions]
+    if (pluginActions.length > 0) {
+      items.push({ kind: 'separator', id: 'sep:plugin-actions' })
+    }
+    items.push({
+      id: 'plugin-reload',
+      label: t('刷新'),
+      icon: <RefreshCw />,
+      onSelect: () => refreshPluginTab(appRef.current, tabKey)
+    })
     if (hasSettings) {
       items.push({
         id: 'plugin-settings',
@@ -123,7 +133,7 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
       })
     }
     return items
-  }, [hasSettings, pluginId, settingsTitle, t, tabKey])
+  }, [hasSettings, pluginActions, pluginId, settingsTitle, t, tabKey])
   useRegisterPanelActions(pluginId ? tabKey : null, panelActions)
 
   // 栈内多页共用一个标签 key，关闭 / 刷新守卫由这里统一向当前活动栈各页询问。
