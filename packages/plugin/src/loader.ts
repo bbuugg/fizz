@@ -721,7 +721,8 @@ function candidate<S extends string>(
   manifest: PluginManifest,
   file: string,
   dir: string,
-  clientFile?: string
+  clientFile?: string,
+  installedAt?: number
 ): PluginCandidate<S> {
   return {
     id: manifest.id,
@@ -731,8 +732,17 @@ function candidate<S extends string>(
     dir,
     root: root.dir,
     source: root.source,
-    ...(clientFile ? { clientFile } : {})
+    ...(clientFile ? { clientFile } : {}),
+    ...(installedAt ? { installedAt } : {})
   }
+}
+
+/** 插件目录的安装时间：优先 birthtime（Windows / macOS / 现代 Linux），不支持时退到 ctime */
+async function pluginInstalledAt(dir: string): Promise<number | undefined> {
+  const info = await fs.stat(dir).catch(() => null)
+  if (!info) return undefined
+  const time = info.birthtimeMs || info.ctimeMs || info.mtimeMs
+  return time > 0 ? Math.floor(time) : undefined
 }
 
 /**
@@ -760,14 +770,20 @@ export async function scanPluginRoot<S extends string>(
     const dir = join(root.dir, entry.name)
     try {
       const { manifest, file, clientFile } = await readPluginManifest(dir)
-      out.push(candidate(root, manifest, file, dir, clientFile))
+      out.push(candidate(root, manifest, file, dir, clientFile, await pluginInstalledAt(dir)))
     } catch (err) {
       console.warn(`[plugin] 跳过 ${dir}：${err instanceof Error ? err.message : String(err)}`)
     }
   }
-  // 稳定排序，免得 readdir 顺序不同导致 UI 列表抖动
+  // 发现顺序按 id 稳定排序，免得 readdir 顺序不同导致运行时加载顺序抖动；
+  // 展示层（已安装插件列表 / 插件侧栏）再按 installedAt 把新安装的排前面。
   out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return out
+}
+
+/** 已安装插件列表的排序：安装时间新的在前，同一时间（或取不到时间）按 id 升序稳定排序 */
+export function sortPluginCandidates<T extends { id: string; installedAt?: number }>(list: T[]): T[] {
+  return list.sort((a, b) => (b.installedAt ?? 0) - (a.installedAt ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
 /** 在根目录的 plugins.yml 条目里找匹配这个候选的那条（按 module 相对路径解析） */

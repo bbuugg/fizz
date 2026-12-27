@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PluginDescriptor } from './types'
-import { inspectPluginUi, readPluginManifest } from './loader'
+import { inspectPluginUi, readPluginManifest, sortPluginCandidates } from './loader'
 
 vi.mock('node:child_process', () => ({ fork: vi.fn(() => { throw new Error('列表不应启动进程') }), spawn: vi.fn() }))
 const item = (patch: Partial<PluginDescriptor> = {}): PluginDescriptor => ({
@@ -56,6 +56,24 @@ describe('static plugin settings', () => {
 
     vi.stubEnv('FIZZ_SAFE_MODE', '1')
     expect((await inspectPluginUi([disabled])).ui.disabled?.settings).toHaveLength(1)
+  })
+
+  it('已安装插件按安装时间倒序（新装的在前），同时间或缺时间按 id 稳定排序', () => {
+    expect(
+      sortPluginCandidates([
+        { id: 'old', installedAt: 1000 },
+        { id: 'newest', installedAt: 3000 },
+        { id: 'middle', installedAt: 2000 }
+      ]).map((item) => item.id)
+    ).toEqual(['newest', 'middle', 'old'])
+    expect(
+      sortPluginCandidates([
+        { id: 'b', installedAt: 2000 },
+        { id: 'a', installedAt: 2000 },
+        { id: 'z' },
+        { id: 'c' }
+      ]).map((item) => item.id)
+    ).toEqual(['a', 'b', 'c', 'z'])
   })
 
   it('仓库内置插件的静态 settings 合法，且源码里不调用 ctx.ui.setting', async () => {

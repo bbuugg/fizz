@@ -1,0 +1,45 @@
+{
+  "id": "tts-local",
+  "name": "本地语音合成",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "process",
+  "icon": "icon.svg",
+  "description": "使用本机 ONNX 模型进行离线语音合成（Kokoro / MeloTTS / VITS 中文）；模型按需下载，不随 Fizz 安装包分发",
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.4"
+  },
+  "settings": [
+    {
+      "id": "rate",
+      "title": "语速偏移",
+      "type": "number",
+      "default": 0,
+      "min": -50,
+      "max": 100,
+      "integer": true,
+      "description": "百分比：0 为默认，正数更快，负数更慢。"
+    }
+  ],
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "models",
+        "title": "本地合成模型",
+        "order": 0
+      }
+    ]
+  },
+  "i18n": {
+    "en": {
+      "name": "Local speech synthesis",
+      "description": "Offline speech synthesis with on-device ONNX models (Kokoro / MeloTTS / VITS Chinese); models are downloaded on demand and not bundled with Fizz",
+      "surface.models.title": "Local synthesis models",
+      "settings.rate.title": "Rate offset",
+      "settings.rate.description": "Percentage: 0 is default, positive is faster, negative is slower."
+    }
+  }
+}

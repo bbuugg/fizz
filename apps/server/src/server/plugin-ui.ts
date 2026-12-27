@@ -16,6 +16,7 @@ import {
   surfaceKeyOf,
   withRuntimeConfig
 } from './plugin-roots'
+import { sortPluginCandidates } from '@fizz/plugin/loader'
 import { withPluginCallContext, type PluginCallContext, type WorkspaceInfo } from '@fizz/plugin'
 import { domain } from './state'
 import { agentPrefs } from './prefs'
@@ -116,7 +117,8 @@ async function runWithTimeout<T>(
  */
 export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceView[]; fileOpeners: PluginFileOpenerView[]; commands: PluginCommandView[]; errors: string[]; enabledPluginIds: string[]; pluginClients: PluginClientEntryView[] }> {
   const all = await discoverServerPlugins()
-  const enabled = withRuntimeConfig(all.filter((p) => p.enabled))
+  // 新安装的插件排前面：侧栏 / 手机插件页按安装时间倒序展示
+  const enabled = withRuntimeConfig(sortPluginCandidates(all.filter((p) => p.enabled)))
   const globalHidden = new Set(domain.getGlobalPluginSettings().hiddenActivities ?? [])
   const surfaces: PluginSurfaceView[] = []
   const fileOpeners: PluginFileOpenerView[] = []
@@ -158,6 +160,7 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
         ...(item.manifest.description ? { pluginDescription: item.manifest.description } : {}),
         ...(item.manifest.i18n ? { pluginI18n: item.manifest.i18n } : {}),
         ...(item.manifest.version ? { pluginVersion: item.manifest.version } : {}),
+        ...(item.installedAt ? { pluginInstalledAt: item.installedAt } : {}),
         ...(pluginActivity ? { pluginActivity } : {})
       }
       for (const decl of clientSurfaces) {

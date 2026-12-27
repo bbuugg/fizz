@@ -8,6 +8,7 @@ import {
   TTS_AUTO_PROVIDER_ID,
   TTS_MAX_TEXT_CHARS,
   TTS_NONE_PROVIDER_ID,
+  ttsTimeoutSecFromPref,
   type TtsSynthesizeInput,
   type TtsSynthesizeResult
 } from '@fizz/contracts'
@@ -20,8 +21,6 @@ import { registerActiveTtsRequest } from './active'
 import { getRegisteredTtsProviders, type RegisteredTtsProvider } from './providers'
 
 const LOG_SCOPE = 'tts'
-/** 单次合成请求的超时（毫秒） */
-const SYNTHESIZE_TIMEOUT_MS = 60_000
 
 export class TtsProviderNotFoundError extends Error {
   constructor(id: string) {
@@ -153,7 +152,7 @@ export async function synthesizeSpeech(input: TtsSynthesizeInput): Promise<TtsSy
   }
   const timer = setTimeout(() => {
     void cancel('合成超时')
-  }, SYNTHESIZE_TIMEOUT_MS)
+  }, ttsTimeoutSecFromPref(domain.getPrefs()['fizz.agent.ttsTimeout']) * 1000)
   timer.unref?.()
   unregister = registerActiveTtsRequest({ pluginId: provider.pluginId, cancel })
 

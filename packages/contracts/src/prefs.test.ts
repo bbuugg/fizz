@@ -19,7 +19,8 @@ import {
   normalizePref,
   normalizePrefs,
   normalizePrefsPatch,
-  ttsPrefetchCountFromPref
+  ttsPrefetchCountFromPref,
+  ttsTimeoutSecFromPref
 } from './prefs'
 
 describe('normalizePrefsPatch（写入口）', () => {
@@ -217,6 +218,18 @@ describe('normalizePrefs（读侧 / 落盘）', () => {
     expect(ttsPrefetchCountFromPref('abc')).toBe(1)
     expect(normalizePrefsPatch({ 'fizz.agent.ttsPrefetchCount': 'abc' })).toEqual({})
     expect(normalizePrefs({})['fizz.agent.ttsPrefetchCount']).toBe('1')
+  })
+
+  it('语音合成超时默认 120 秒，夹在 10–3600，脏值丢弃', () => {
+    expect(DEFAULT_PREFS['fizz.agent.ttsTimeout']).toBe('120')
+    expect(ttsTimeoutSecFromPref(undefined)).toBe(120)
+    expect(ttsTimeoutSecFromPref('30')).toBe(30)
+    expect(ttsTimeoutSecFromPref('5')).toBe(10)
+    expect(ttsTimeoutSecFromPref('99999')).toBe(3600)
+    expect(ttsTimeoutSecFromPref('abc')).toBe(120)
+    expect(normalizePrefsPatch({ 'fizz.agent.ttsTimeout': 'abc' })).toEqual({})
+    expect(normalizePrefsPatch({ 'fizz.agent.ttsTimeout': '30' })).toEqual({ 'fizz.agent.ttsTimeout': '30' })
+    expect(normalizePrefs({})['fizz.agent.ttsTimeout']).toBe('120')
   })
 
   it('每个白名单 key 都有默认值（加 key 忘了补默认会在这里炸）', () => {

@@ -13,7 +13,7 @@
  * 自动 / 关闭语音输入 / 浏览器识别 / 某个插件服务 —— 选「关闭语音输入」= 输入框不显示麦克风。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Languages, Layers, Loader2, Mic, RefreshCw, Volume2, Waves } from 'lucide-react'
+import { Languages, Layers, Loader2, Mic, RefreshCw, Timer, Volume2, Waves } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   SPEECH_AUTO_PROVIDER_ID,
@@ -23,9 +23,13 @@ import {
   TTS_BROWSER_PROVIDER_ID,
   TTS_NONE_PROVIDER_ID,
   DEFAULT_TTS_PREFETCH_COUNT,
+  DEFAULT_TTS_TIMEOUT_SEC,
   MAX_TTS_PREFETCH_COUNT,
+  MAX_TTS_TIMEOUT_SEC,
   MIN_TTS_PREFETCH_COUNT,
+  MIN_TTS_TIMEOUT_SEC,
   ttsPrefetchCountFromPref,
+  ttsTimeoutSecFromPref,
   type SpeechProviderInfo,
   type SpeechProvidersResult,
   type TtsProviderInfo,
@@ -105,6 +109,7 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
   const ttsProviderPref = usePreference('fizz.agent.ttsProvider', 'auto')
   const ttsAutoPlay = usePreference('fizz.agent.ttsAutoPlay', '0') !== '0'
   const ttsPrefetchCount = ttsPrefetchCountFromPref(usePreference('fizz.agent.ttsPrefetchCount', String(DEFAULT_TTS_PREFETCH_COUNT)))
+  const ttsTimeoutSec = ttsTimeoutSecFromPref(usePreference('fizz.agent.ttsTimeout', String(DEFAULT_TTS_TIMEOUT_SEC)))
   const language = usePreference('fizz.web.voiceLanguage', 'auto')
   const silenceSec = useVoiceSilenceTimeout()
   const voiceSupported = getAgentHost().capabilities.voice
@@ -446,6 +451,26 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
             options={ttsOptions}
             onSelect={(value) => setPreference('fizz.agent.ttsProvider', value)}
             footer={ttsFooter}
+          />
+          <SettingsRow
+            icon={<Timer className="size-3.5" />}
+            title={tr('合成超时')}
+            description={tr('单次语音合成的最长等待时间，超时后终止请求')}
+            trailing={(
+              <span className="flex shrink-0 items-center gap-1.5">
+                <NumberField
+                  variant="muted"
+                  value={ttsTimeoutSec}
+                  min={MIN_TTS_TIMEOUT_SEC}
+                  max={MAX_TTS_TIMEOUT_SEC}
+                  onValueChange={(next) => setPreference('fizz.agent.ttsTimeout', String(next ?? DEFAULT_TTS_TIMEOUT_SEC))}
+                  invalidHint={tr('需为 10–3600 的整数秒')}
+                  aria-label={tr('合成超时')}
+                  className="w-24 font-mono"
+                />
+                <span className="text-xs text-muted-foreground">{tr('秒')}</span>
+              </span>
+            )}
           />
           <SettingsRow
             icon={<Waves className="size-3.5" />}

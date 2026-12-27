@@ -265,6 +265,12 @@ export interface PluginCandidate<S extends string = string> {
   /** 来源根目录 */
   root: string
   source: S
+  /**
+   * 安装时间（毫秒时间戳，取插件目录的创建时间；不支持 birthtime 的文件系统退到 ctime）。
+   *
+   * 只用于列表排序（新装的排前面），不参与身份 / 启停判断；取不到就是 undefined。
+   */
+  installedAt?: number
 }
 
 /** 带配置与启停态的插件描述（API 返回给设置页的形状） */

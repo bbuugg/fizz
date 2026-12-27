@@ -128,7 +128,9 @@ export const PREF_KEYS = [
   'fizz.agent.ttsAutoPlay',
   'fizz.agent.ttsProvider',
   /** 自动朗读预取段数（0..5，0 = 不预取，默认 1；仅服务端插件合成预取） */
-  'fizz.agent.ttsPrefetchCount'
+  'fizz.agent.ttsPrefetchCount',
+  /** 单次语音合成超时（**秒**，默认 120；合法区间 [10, 3600]） */
+  'fizz.agent.ttsTimeout'
 ] as const
 
 export type PrefKey = (typeof PREF_KEYS)[number]
@@ -172,6 +174,10 @@ export const MAX_LOGIN_RATE_WINDOW_SEC = 86400
 export const DEFAULT_TTS_PREFETCH_COUNT = 1
 export const MIN_TTS_PREFETCH_COUNT = 0
 export const MAX_TTS_PREFETCH_COUNT = 5
+/** 单次语音合成超时（秒）：本地推理比云端慢，默认给 120 秒 */
+export const DEFAULT_TTS_TIMEOUT_SEC = 120
+export const MIN_TTS_TIMEOUT_SEC = 10
+export const MAX_TTS_TIMEOUT_SEC = 3600
 /** 可被自定义镜像 tag 覆盖的运行环境 id（与 `CONTAINER_ENV_IMAGES` 一致） */
 export const CONTAINER_IMAGE_OVERRIDE_ENVS = ['node', 'php', 'golang', 'vite', 'nextjs'] as const
 export type ContainerImageOverrideEnv = (typeof CONTAINER_IMAGE_OVERRIDE_ENVS)[number]
@@ -572,7 +578,8 @@ const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.agent.speechProvider': speechProvider,
   'fizz.agent.ttsAutoPlay': bool,
   'fizz.agent.ttsProvider': ttsProvider,
-  'fizz.agent.ttsPrefetchCount': intInRange(MIN_TTS_PREFETCH_COUNT, MAX_TTS_PREFETCH_COUNT)
+  'fizz.agent.ttsPrefetchCount': intInRange(MIN_TTS_PREFETCH_COUNT, MAX_TTS_PREFETCH_COUNT),
+  'fizz.agent.ttsTimeout': intInRange(MIN_TTS_TIMEOUT_SEC, MAX_TTS_TIMEOUT_SEC)
 }
 
 /**
@@ -637,12 +644,18 @@ export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.agent.ttsAutoPlay': '0',
   // 自动：用第一个已配置的服务端语音合成 provider
   'fizz.agent.ttsProvider': 'auto',
-  'fizz.agent.ttsPrefetchCount': String(DEFAULT_TTS_PREFETCH_COUNT)
+  'fizz.agent.ttsPrefetchCount': String(DEFAULT_TTS_PREFETCH_COUNT),
+  'fizz.agent.ttsTimeout': String(DEFAULT_TTS_TIMEOUT_SEC)
 }
 
 /** 读自动朗读预取段数（缺失 / 脏值回落默认，越界夹紧） */
 export function ttsPrefetchCountFromPref(raw: unknown): number {
   return Number(normalizePref('fizz.agent.ttsPrefetchCount', raw))
+}
+
+/** 读单次语音合成超时（秒；缺失 / 脏值回落默认，越界夹紧） */
+export function ttsTimeoutSecFromPref(raw: unknown): number {
+  return Number(normalizePref('fizz.agent.ttsTimeout', raw))
 }
 
 const PREF_KEY_SET: ReadonlySet<string> = new Set(PREF_KEYS)

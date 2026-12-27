@@ -1,8 +1,16 @@
 /** 客户端 TTS：浏览器直接发声、插件返回音频，共用一个可取消的播放队列（后一次替换前一次）。 */
 import {
   TTS_AUTO_PROVIDER_ID, TTS_BROWSER_PROVIDER_ID, TTS_NONE_PROVIDER_ID,
+  ttsTimeoutSecFromPref,
   type TtsProviderInfo, type TtsSynthesizeInput, type TtsSynthesizeResult
 } from '@fizz/contracts'
+
+/** 客户端比服务端晚 5 秒收手，优先把服务端带请求 ID 的超时错误透出来 */
+function synthesisTimeoutMs(): number {
+  let raw: string | null = null
+  try { raw = localStorage.getItem('fizz.agent.ttsTimeout') } catch { /* 存储不可用 */ }
+  return ttsTimeoutSecFromPref(raw) * 1000 + 5000
+}
 
 export type TtsPlaybackState = 'idle' | 'preparing' | 'speaking' | 'ended' | 'error'
 export interface BrowserTtsSettings {
@@ -115,7 +123,7 @@ export async function synthesizeTtsAudio(options: TtsPrepareOptions): Promise<Tt
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, 180000)
+  }, synthesisTimeoutMs())
   try {
     const result = await options.synthesize({ ...options.pluginOptions, text, providerId: id }, controller.signal)
     if (controller.signal.aborted) throw abortError()
@@ -235,7 +243,7 @@ export class TtsPlaybackController {
           }
           synth.speak(utterance)
         } else {
-          const synthesisTimer = setTimeout(() => finish(new Error('语音合成超时')), 180000)
+          const synthesisTimer = setTimeout(() => finish(new Error('语音合成超时')), synthesisTimeoutMs())
           cleanup = () => clearTimeout(synthesisTimer)
           void options.synthesize({ ...options.pluginOptions, text, providerId: id }, abort.signal)
             .then(result => {

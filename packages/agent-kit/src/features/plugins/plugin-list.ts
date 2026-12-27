@@ -22,6 +22,16 @@ export interface PluginListEntry {
   target: PluginSurfaceView
   /** 排序用：插件里最小的那个 `order`（没写 = Infinity，保持原序） */
   rank: number
+  /** 安装时间（毫秒）；新装的排在前面，缺省时退回按 `rank` 排 */
+  installedAt?: number
+}
+
+/** 新安装的排前面；同一时间（或服务端没给时间）再按面的 `order` 升序 */
+function byInstallTimeThenRank(a: PluginListEntry, b: PluginListEntry): number {
+  const aTime = a.installedAt ?? 0
+  const bTime = b.installedAt ?? 0
+  if (aTime !== bTime) return bTime - aTime
+  return a.rank - b.rank
 }
 
 /**
@@ -78,6 +88,7 @@ export function pluginListOf(
       ? localizePluginText(i18n, language, 'description', rawDescription) || undefined
       : undefined
     const version = list.find((s) => s.pluginVersion)?.pluginVersion
+    const installedAt = list.find((s) => s.pluginInstalledAt !== undefined)?.pluginInstalledAt
     entries.push({
       pluginId,
       name: localizePluginText(i18n, language, 'name', target.pluginName || pluginId),
@@ -88,12 +99,13 @@ export function pluginListOf(
         ...target,
         title: localizePluginText(i18n, language, `surface.${target.id}.title`, target.title)
       },
-      rank
+      rank,
+      ...(installedAt !== undefined ? { installedAt } : {})
     })
   }
 
-  // 稳定排序：没写 order 的（rank = Infinity）保持服务端给的顺序
-  return entries.sort((a, b) => a.rank - b.rank)
+  // 新安装的排前面；同一时间 / 缺安装时间时按 rank 升序，稳定排序保持服务端给的顺序
+  return entries.sort(byInstallTimeThenRank)
 }
 
 /**
@@ -141,6 +153,7 @@ export function mobilePluginListOf(
       ? localizePluginText(i18n, language, 'description', rawDescription) || undefined
       : undefined
     const version = list.find((s) => s.pluginVersion)?.pluginVersion
+    const installedAt = list.find((s) => s.pluginInstalledAt !== undefined)?.pluginInstalledAt
     entries.push({
       pluginId,
       name: localizePluginText(i18n, language, 'name', target.pluginName || pluginId),
@@ -151,9 +164,10 @@ export function mobilePluginListOf(
         ...target,
         title: localizePluginText(i18n, language, `surface.${target.id}.title`, target.title)
       },
-      rank: target.order ?? Number.POSITIVE_INFINITY
+      rank: target.order ?? Number.POSITIVE_INFINITY,
+      ...(installedAt !== undefined ? { installedAt } : {})
     })
   }
 
-  return entries.sort((a, b) => a.rank - b.rank)
+  return entries.sort(byInstallTimeThenRank)
 }

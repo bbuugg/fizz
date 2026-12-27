@@ -3032,6 +3032,8 @@ export interface PluginSurfaceView {
   pluginI18n?: Record<string, Record<string, string>>;
   /** **插件**的版本（清单 `version` 原文，semver）—— 列表行标一下，便于排查「装的是哪版」 */
   pluginVersion?: string;
+  /** **插件**的安装时间（毫秒时间戳）—— 插件侧栏按它把新安装的排在前面 */
+  pluginInstalledAt?: number;
   /** 排序（小在前） */
   order: number;
   /**

@@ -62,6 +62,21 @@ describe('pluginListOf', () => {
     expect(entries.map((entry) => entry.pluginId)).toEqual(['a', 'b'])
     expect(entries[0]?.icon).toBe('data:image/svg+xml,a')
   })
+
+  it('新安装的插件排在已安装插件前面（安装时间优先于面 order），同时间再按 rank 排', () => {
+    const list = [
+      surface({ pluginId: 'old', kind: 'view', id: 'main', order: 0, pluginInstalledAt: 1000 }),
+      surface({ pluginId: 'new', kind: 'view', id: 'main', order: 50, pluginInstalledAt: 3000 }),
+      surface({ pluginId: 'legacy', kind: 'view', id: 'main', order: 1 })
+    ]
+    expect(pluginListOf(list).map((entry) => entry.pluginId)).toEqual(['new', 'old', 'legacy'])
+    expect(mobilePluginListOf(list).map((entry) => entry.pluginId)).toEqual(['new', 'old', 'legacy'])
+    const sameTime = pluginListOf([
+      surface({ pluginId: 'b', kind: 'view', id: 'main', order: 5, pluginInstalledAt: 2000 }),
+      surface({ pluginId: 'a', kind: 'view', id: 'main', order: 1, pluginInstalledAt: 2000 })
+    ])
+    expect(sameTime.map((entry) => entry.pluginId)).toEqual(['a', 'b'])
+  })
 })
 
 describe('mobilePluginListOf（手机无活动栏，入口须收编 client.activity 面）', () => {

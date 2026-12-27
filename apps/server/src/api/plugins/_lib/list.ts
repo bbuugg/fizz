@@ -10,7 +10,7 @@
  * **编译期**收集的（只收 `api` 下那些 `route.ts`），这个目录里的文件不会变成路由，
  * 纯属共享代码。
  */
-import { inspectPluginUi, pluginBreaker, pluginsSafeMode } from '@fizz/plugin/loader'
+import { inspectPluginUi, pluginBreaker, pluginsSafeMode, sortPluginCandidates } from '@fizz/plugin/loader'
 
 import {
   discoverServerPlugins,
@@ -36,7 +36,8 @@ export function writableRoot(): { dir: string; source: string } | null {
 export async function listGlobal() {
   const settings = domain.getGlobalPluginSettings()
   const roots = serverPluginRoots()
-  const plugins = await discoverServerPlugins()
+  // 新安装的插件排在前面（安装时间倒序），已安装插件列表按这份顺序渲染
+  const plugins = sortPluginCandidates(await discoverServerPlugins())
   return respond(plugins, settings, roots)
 }
 
