@@ -128,6 +128,8 @@ async function mountRuntime(
   const plugin = await loadPluginDescriptor(withConfig)
 
   const ctx = createAppContext(`plugin-runtime:${descriptor.name}`)
+  // 供底层 net.Server.prototype.listen 观察器按 ALS 归属插件来源（监听服务状态栏面板用）
+  ctx.set('pluginListenOrigin', { pluginId: descriptor.id, pluginName: descriptor.name })
   const tools = new ToolsService(ctx)
   ctx.set('tools', tools)
   const prompt = new PromptService(ctx)

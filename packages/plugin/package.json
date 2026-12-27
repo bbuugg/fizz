@@ -21,6 +21,10 @@
     "./deps": {
       "types": "./src/deps.ts",
       "default": "./src/deps.ts"
+    },
+    "./listen-registry": {
+      "types": "./src/listen-registry.ts",
+      "default": "./src/listen-registry.ts"
     }
   },
   "files": [

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { jsonSchema } from 'ai'
 import { withContext } from './scope'
 import { ProcessWire, releaseWireResult } from './process-wire'
+import { clearChildListenOwner, handleChildListenEvent } from './listen-registry'
 import type { SpeechSession } from './services/speech'
 import { pluginBreaker, pluginsSafeMode, withDeadline } from './resilience'
 import type { Context } from './context'
@@ -16,6 +17,7 @@ const children = new Set<{ stop: () => void; pluginId: string }>()
 const START_TIMEOUT_MS = 15_000
 const HEARTBEAT_TIMEOUT_MS = 10_000
 const CALL_TIMEOUT_MS = 180_000
+let listenOwnerSeq = 0
 const SERVICES = ['tools', 'prompt', 'models', 'rpc', 'speech', 'tts', 'storage', 'stream', 'workspace', 'locale', 'i18n', 'hooks', 'ws', 'sessions', 'trace']
 
 export function resolvePluginRunner(): string {
@@ -48,11 +50,13 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
       let heartbeat: ReturnType<typeof setInterval> | undefined
       let lastHeartbeat = 0
       let wire: ProcessWire
+      const listenOwnerToken = `child-run-${process.pid}-${++listenOwnerSeq}`
       // 子进程经 hostBridge 建立的宿主侧订阅：进程退出 / 崩溃 / 被停用时必须就地回收，不能残留成孤儿订阅。
       const bridgeCleanups = new Set<() => void>()
       const stop = (): void => {
         if (stopped) return
         stopped = true
+        clearChildListenOwner(listenOwnerToken)
         for (const cleanup of [...bridgeCleanups]) {
           try { cleanup() } catch { /* 清理失败不阻塞进程回收 */ }
         }
@@ -114,6 +118,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
           else if (event.kind === 'speech-refresh' && ctx.has('speech')) ctx.speech.refresh()
           else if (event.kind === 'tts-refresh' && ctx.has('tts')) ctx.tts.refresh()
           else if (event.kind === 'models-refresh' && ctx.has('models')) ctx.models.refresh()
+          else if (event.kind === 'listen-socket') handleChildListenEvent(listenOwnerToken, descriptor.id, descriptor.name, event.data)
         }
         const available = SERVICES.filter(name => ctx.has(name))
         const hostBridge: Record<string, unknown> = {}

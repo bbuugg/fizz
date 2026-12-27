@@ -63,6 +63,7 @@ import { AppUpdateBadge } from "@fizz/agent-kit/shell/layout/AppUpdateBadge";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import { SystemMonitorBadge } from "@fizz/agent-kit/shared/components/SystemMonitorBadge";
 import { BackgroundTasksBadge } from "@fizz/agent-kit/shared/components/BackgroundTasksBadge";
+import { PluginServicesBadge } from "@fizz/agent-kit/shared/components/PluginServicesBadge";
 import { TransferBadge } from "@fizz/agent-kit/shared/components/TransferBadge";
 import { TunnelBadge } from "@fizz/agent-kit/features/tunnels/TunnelBadge";
 import { TerminalSessionsBadge } from "@fizz/agent-kit/features/terminal/TerminalSessionsBadge";
@@ -756,6 +757,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <TerminalSessionsBadge />
                   {/* 耗时活儿「转到后台」之后唯一的常驻可见处（无任务时自己隐掉） */}
                   <BackgroundTasksBadge app={app} />
+                  {/* 插件底层监听中的 TCP 服务清单（真实端口观测，点开看地址 / 去设置） */}
+                  <PluginServicesBadge api={app.api} />
                   {/* SFTP 上传 / 下载：原来是右下角一张常驻浮层，改成同款徽标（无传输时自己隐掉） */}
                   <TransferBadge />
                   <AppUpdateBadge onOpenSettings={openSettings} />

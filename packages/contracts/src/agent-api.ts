@@ -2969,6 +2969,29 @@ export interface UploadResult {
 // 界面上只有一种位置：**主视图区的标签页**。插件不占图标栏、也没有自己的侧栏 ——
 // 图标栏里一颗「插件」打开插件列表，点插件就在标签条里开它的标签页。
 
+export interface PluginListeningServiceInfo {
+  /** 唯一记录 key */
+  key: string;
+  /** 监听进程归属的插件 id */
+  pluginId: string;
+  /** 插件显示名 */
+  pluginName: string;
+  /** 插件运行模式：host = 宿主同进程，process = 隔离子进程 */
+  runtime: "host" | "process";
+  /** 服务类型：HTTP 服务或裸 TCP 监听 */
+  kind: "http" | "tcp";
+  /** 实际绑定地址 */
+  host: string;
+  /** 实际监听端口（含随机端口分配后的真实端口） */
+  port: number;
+  /** 监听开始时间（ms 时间戳） */
+  startedAt: number;
+}
+
+export interface PluginListeningServicesResponse {
+  services: PluginListeningServiceInfo[];
+}
+
 /** 插件声明的一个界面（浏览器侧的形态；只有数据，bundle 负责怎么画） */
 export interface PluginSurfaceView {
   /** 全局唯一的 key：`插件id:面id`。插件 id 是绝对路径，所以跨目录也不会撞 */

@@ -889,4 +889,6 @@ export const AGENT: Record<string, string> = {
     'Plugins shipped in the plugins directory are listed here. They are only installed on this machine and enabled once you select them.',
   '正在加载插件库…': 'Loading plugin library…',
   '插件库中没有可安装的插件': 'No plugins available in the library',
+  '插件监听服务': 'Plugin listening services',
+  '复制连接地址': 'Copy connection address',
 }

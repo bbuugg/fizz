@@ -19,6 +19,7 @@ import { loginSessions } from './server/auth-totp'
 import { resolveClientIp, setClientIp } from './lib/rate-limit'
 import { errorDetail } from './server/lib/http'
 import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type RouteModule } from './next-route'
+import { installHostListenObserver } from '@fizz/plugin/listen-registry'
 
 const NAME = 'fizz-server'
 const VERSION = '0.0.51'
@@ -87,6 +88,8 @@ async function responseErrorText(res: Response): Promise<string> {
 
 export function createApp(options: CreateAppOptions = {}): Hono {
   const { auth = true, staticWeb = true } = options
+  // 幂等安装插件底层 TCP listen 观察器（状态栏「插件监听服务」列表的数据源，插件无需配合）
+  installHostListenObserver()
   const app = new Hono()
 
   /**

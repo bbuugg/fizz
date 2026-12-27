@@ -20,6 +20,7 @@
  */
 import { Service } from '../service'
 import type { Dispose } from '../types'
+import { runWithPluginListenOrigin, type PluginListenOrigin } from '../listen-hook'
 
 /** 方法名：与插件 id 同级的安全字符集（会出现在 URL 之外的 JSON 里） */
 const METHOD_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -108,6 +109,8 @@ export class RpcService extends Service {
           : `插件没有注册任何 RPC 方法（请求的是「${key}」）`
       )
     }
+    const origin = this.ctx.get<PluginListenOrigin>('pluginListenOrigin')
+    if (origin?.pluginId) return await runWithPluginListenOrigin(origin, () => handler(payload, call))
     return await handler(payload, call)
   }
 }

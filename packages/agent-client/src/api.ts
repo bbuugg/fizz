@@ -252,6 +252,11 @@ import type {
 } from "@fizz/contracts/workspace-config";
 
 /** `GET/POST /api/plugins` 的响应：磁盘上扫到的插件 + 启停设置 + 扫过的根目录 + 插件声明的 UI */
+export type {
+  PluginListeningServiceInfo,
+  PluginListeningServicesResponse,
+} from "@fizz/contracts/agent-api";
+
 export interface PluginsResponse {
   plugins: PluginDescriptor[];
   settings: PluginSettings;
@@ -2243,6 +2248,11 @@ export function createApi(
     /** 读插件清单（已安装）+ 全局启停偏好 — 设置 →「插件」用 */
     listGlobalPlugins: () =>
       request<PluginsResponse>("/api/plugins"),
+    /** 当前插件底层监听中的 TCP 服务列表（状态栏「插件监听服务」面板用，socket 真值观测） */
+    listPluginListeningServices: () =>
+      request<import("@fizz/contracts/agent-api").PluginListeningServicesResponse>(
+        "/api/plugins/listening-services",
+      ),
     /** 全量保存全局插件偏好（`disabled` / `hiddenActivities` 都是完整清单） */
     saveGlobalPlugins: (settings: PluginSettings) =>
       request<PluginsResponse>("/api/plugins", {

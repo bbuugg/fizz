@@ -21,6 +21,7 @@
  */
 import { Logger } from './logger'
 import { withDeadline } from './resilience'
+import { runWithPluginListenOrigin, type PluginListenOrigin } from './listen-hook'
 import { bindEffect, withContext } from './scope'
 import { PromptService } from './services/prompt'
 import { ToolsService } from './services/tools'
@@ -101,17 +102,23 @@ function normalizePlugin(plugin: Plugin): PluginObject {
 
 function applyPlugin(ctx: Context, plugin: PluginObject, config: unknown): void {
   // withContext：让插件 apply 期间登记的工具 / 提示词 / 监听器都记到本 fiber 头上
-  const result = withContext(ctx, () => plugin.apply(ctx, config))
-  if (typeof result === 'function') ctx._pushEffect(result)
-  else if (result && typeof result.then === 'function') {
-    ctx.ready = Promise.resolve(result).then(async dispose => {
-      if (typeof dispose !== 'function') return
-      if (ctx.disposed) await dispose()
-      else ctx._pushEffect(dispose)
-    }).catch(async error => { await ctx.dispose(); throw error })
-    // 延迟注入可能没有等待方，仍须消费拒绝；显式 await ready 保留原始错误。
-    void ctx.ready.catch(error => ctx.logger.warn('插件异步挂载失败：', error))
+  const runApply = (): void => {
+    const result = withContext(ctx, () => plugin.apply(ctx, config))
+    if (typeof result === 'function') ctx._pushEffect(result)
+    else if (result && typeof result.then === 'function') {
+      ctx.ready = Promise.resolve(result).then(async dispose => {
+        if (typeof dispose !== 'function') return
+        if (ctx.disposed) await dispose()
+        else ctx._pushEffect(dispose)
+      }).catch(async error => { await ctx.dispose(); throw error })
+      // 延迟注入可能没有等待方，仍须消费拒绝；显式 await ready 保留原始错误。
+      void ctx.ready.catch(error => ctx.logger.warn('插件异步挂载失败：', error))
+    }
   }
+  // 宿主长驻运行时传入 pluginListenOrigin 时，包一层 ALS 让插件异步回调里的 net.listen 也能归属到该插件
+  const origin = ctx.get<PluginListenOrigin>('pluginListenOrigin')
+  if (origin?.pluginId) runWithPluginListenOrigin(origin, runApply)
+  else runApply()
 }
 
 export class Context {

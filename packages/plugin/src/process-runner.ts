@@ -17,6 +17,7 @@ import { SessionsService } from './services/sessions'
 import { TraceService } from './services/trace'
 import { setPluginLogSink } from './logger'
 import { ProcessWire } from './process-wire'
+import { startChildListenReporter } from './listen-hook'
 import { asSchema } from 'ai'
 import type { SpeechHostContext } from './services/speech'
 
@@ -25,6 +26,8 @@ const send = (message: any): void => {
   process.send?.(message, error => { if (error) process.exit(1) })
 }
 const wire = new ProcessWire(send, () => process.exit(1))
+// 底层观测本进程插件开启的所有 TCP 监听并上报宿主（插件无需配合，随 runner 一起打包）
+startChildListenReporter(data => wire.event({ kind: 'listen-socket', data }))
 process.on('message', message => { void wire.receive(message as any).catch(() => process.exit(1)) })
 process.on('disconnect', () => process.exit(0))
 // 只在隔离进程里退出；绝不在宿主安装「吞掉异常后继续运行」的全局处理器。
