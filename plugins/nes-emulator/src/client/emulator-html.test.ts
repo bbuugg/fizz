@@ -9,9 +9,9 @@ vi.mock('virtual:nes-emulator-assets', () => ({
     coreBase64: '', report: '{}'
   }
 }))
-import { getEmulatorHtml } from './emulator-html'
+import { acceptsEmulatorOrigin, getEmulatorHtml } from './emulator-html'
 
-function bootstrapHarness() {
+function bootstrapHarness(hostOrigin = 'https://fizz.test', extra: Record<string, unknown> = {}) {
   const scripts = [...getEmulatorHtml().matchAll(/<script>([\s\S]*?)<\/script>/g)]
   const listeners = new Map<string, (event: any) => void>()
   const emulatorEvents = new Map<string, () => void>()
@@ -26,13 +26,14 @@ function bootstrapHarness() {
     // about:srcdoc 的 URL origin 是 null，窗口的安全源继承宿主。
     parent, location: { origin: 'null' },
     window: {
-      origin: 'https://fizz.test',
+      origin: hostOrigin,
       EmulatorJS: FakeEmulator,
       addEventListener: (name: string, cb: (event: any) => void) => listeners.set(name, cb),
       removeEventListener: (name: string) => listeners.delete(name)
     },
     URL: { createObjectURL: () => 'blob:test' }, Blob, atob,
-    setInterval: vi.fn(() => 1), clearInterval: vi.fn()
+    setInterval: vi.fn(() => 1), clearInterval: vi.fn(),
+    ...extra
   })
   new Script(scripts.at(-1)![1]).runInContext(context)
   const boot = (source = parent, origin = 'https://fizz.test') => listeners.get('message')!({
@@ -65,6 +66,30 @@ describe('emulator iframe', () => {
     }))
     expect(listeners.has('message')).toBe(false)
   })
+  it('桌面端 file:// 宿主接受 null / file:// 事件来源启动', () => {
+    for (const hostOrigin of ['file://', 'null']) {
+      const { parent, construct, boot } = bootstrapHarness(hostOrigin)
+      boot(parent, 'https://evil.test')
+      expect(construct).not.toHaveBeenCalled()
+      boot(parent, 'null')
+      expect(construct).toHaveBeenCalledOnce()
+    }
+    const fileHost = bootstrapHarness('file://')
+    fileHost.boot(fileHost.parent, 'file://')
+    expect(fileHost.construct).toHaveBeenCalledOnce()
+    expect(acceptsEmulatorOrigin('null', 'file://')).toBe(true)
+    expect(acceptsEmulatorOrigin('file://', 'null')).toBe(false)
+    expect(acceptsEmulatorOrigin('null', 'https://fizz.test')).toBe(false)
+  })
+  it('gamepad 被权限策略拒绝时 getGamepads 兜底为空，不阻断模拟器构造', () => {
+    const denied = new Error('Access to the feature "gamepad" is disallowed by permissions policy.')
+    denied.name = 'SecurityError'
+    const navigator = { getGamepads: vi.fn(() => { throw denied }) }
+    const { boot, construct } = bootstrapHarness('https://fizz.test', { navigator })
+    expect(navigator.getGamepads()).toEqual([])
+    boot()
+    expect(construct).toHaveBeenCalledOnce()
+  })
   it('运行中常亮权限被拒绝只报告警告，真实运行错误仍然报告失败', () => {
     const { boot, emulatorEvents, listeners, parent } = bootstrapHarness()
     boot()
@@ -76,6 +101,10 @@ describe('emulator iframe', () => {
     })
     expect(preventDefault).toHaveBeenCalledOnce()
     expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'warning' }), '*')
+    const fs = new Error("Failed to execute 'requestFullscreen' on 'Element': Disallowed by permissions policy.")
+    fs.name = 'NotAllowedError'
+    listeners.get('unhandledrejection')!({ reason: fs, preventDefault })
+    expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'warning', message: fs.message }), '*')
     listeners.get('unhandledrejection')!({ reason: new Error('WASM failed'), preventDefault })
     expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', message: 'WASM failed' }), '*')
   })

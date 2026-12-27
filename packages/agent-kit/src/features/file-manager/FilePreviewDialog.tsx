@@ -199,7 +199,7 @@ export function FilePreviewDialog({
               <p className="text-center text-sm text-destructive">{error}</p>
             </div>
           ) : kind === 'pdf' && mediaUrl && !pluginPreview ? (
-            <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} className="h-full w-full" />
+            <iframe src={mediaUrl} title={entry?.name ?? 'PDF'} allow="fullscreen *" allowFullScreen className="h-full w-full" />
           ) : archive ? (
             <div className="h-full w-full overflow-auto p-2">
               <div className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">

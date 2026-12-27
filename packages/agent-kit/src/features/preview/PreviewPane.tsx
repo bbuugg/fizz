@@ -294,6 +294,10 @@ function PreviewFrame({ url, useWebview, reloadSeq }: { url: string; useWebview:
           src={src}
           title={t("容器预览")}
           onLoad={markDone}
+          // 预览页多半是跨源地址（桌面端走 webview，这里只剩 web / 手机），
+          // allow 里的 'self' 匹配不上跨源，用 * 才能把这些能力委派进去。
+          allow="autoplay *; fullscreen *; gamepad *"
+          allowFullScreen
           // `block`：iframe 默认是行内元素，底边会留一条基线空隙 → 外层比它高几像素，
           // 面板右/下缘冒出本不该存在的滚动条。`size-full` 负责铺满。
           className="block size-full border-0 bg-background"
