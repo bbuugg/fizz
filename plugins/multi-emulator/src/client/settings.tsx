@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PluginClientRenderContext as Context } from '@fizz/plugin-sdk/client'
-import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
 import {
   Select,
@@ -29,6 +28,7 @@ import {
   type DefaultControlMap
 } from '../controls'
 import type { MessageKey } from './messages'
+import { startKeyCapture } from './key-capture'
 
 type Translate = (key: MessageKey) => string
 type SettingsItem = { id: string; value?: unknown }
@@ -37,6 +37,7 @@ const NONE = '__none__'
 export function ControlsSettingsView({ ctx }: { ctx: Context }) {
   const tr = ctx.i18n.t as Translate
   const bridge = ctx.pluginSettings
+  const notify = ctx.notify
   const [bindings, setBindings] = useState<DefaultControlMap | null>(null)
   const [capturing, setCapturing] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
@@ -85,26 +86,22 @@ export function ControlsSettingsView({ ctx }: { ctx: Context }) {
 
   useEffect(() => {
     if (capturing === null || !bindings) return
-    const onKey = (event: KeyboardEvent) => {
-      event.preventDefault()
-      event.stopPropagation()
-      if (event.key === 'Escape') {
+    return startKeyCapture({
+      target: window,
+      notify,
+      message: tr('按下要绑定的按键，按 Esc 取消'),
+      onCancel: () => setCapturing(null),
+      onBind: (code) => {
+        const next: DefaultControlMap = {
+          ...bindings,
+          [String(capturing)]: { ...bindings[String(capturing)]!, key: code }
+        }
+        setBindings(next)
+        persist(next)
         setCapturing(null)
-        return
       }
-      const code = event.keyCode
-      if (!code) return
-      const next: DefaultControlMap = {
-        ...bindings,
-        [String(capturing)]: { ...bindings[String(capturing)]!, key: code }
-      }
-      setBindings(next)
-      persist(next)
-      setCapturing(null)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [capturing, bindings, persist])
+    })
+  }, [capturing, bindings, persist, notify, tr])
 
   const updateBinding = (id: number, patch: Partial<ControlBinding>) => {
     if (!bindings) return
@@ -199,12 +196,6 @@ export function ControlsSettingsView({ ctx }: { ctx: Context }) {
 
   return (
     <SettingsPage>
-      {capturing !== null && (
-        <Alert>
-          <AlertDescription>{tr('按下要绑定的按键，按 Esc 取消')}</AlertDescription>
-        </Alert>
-      )}
-
       <SettingsGroup
         title={tr('游戏按键')}
         description={tr('新游戏在没有单游戏配置时使用这套全局默认键盘 / 手柄映射；在模拟器内修改过的按键会优先保存为该游戏自己的配置。')}

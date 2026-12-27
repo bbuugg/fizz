@@ -17,6 +17,8 @@ import {
   Download,
   ExternalLink,
   Gamepad2,
+  FolderInput,
+  FolderPlus,
   Loader2,
   Monitor,
   Plus,
@@ -27,6 +29,9 @@ import {
 } from 'lucide-react'
 import { openExternal, triggerBlobDownload } from '@fizz/plugin-sdk/utils'
 import type { SavedRom, StoredRom } from '../library'
+import { emptyOrganization, groupOptions, moveRomToGroup, type RomGroup, type RomOrganization } from '../groups'
+import { buildLibraryTree } from './library-tree'
+import { LibraryGroupDialog, LibraryGroupTree, type GroupEditor } from './library-groups'
 import { ALL_ROM_EXTENSIONS, DEFAULT_SYSTEM, SYSTEMS, getSystem, type SystemId } from '../systems'
 import { validateRomFile } from './rom'
 import { saveRom } from './upload-rom'
@@ -48,10 +53,14 @@ function SystemGlyph({ system }: { system: SystemId }) {
   return <Icon className="size-4 shrink-0" aria-hidden="true" />
 }
 
-/** 活动栏侧栏：已添加的游戏列表、搜索、按平台导入 ROM 与获取 ROM 入口。 */
+/** 活动栏侧栏：可分组游戏库、搜索、按平台导入 ROM 与获取 ROM 入口。 */
 export function LibrarySidebar({ ctx }: { ctx: Context }) {
   const tr = ctx.i18n.t as Translate
   const [entries, setEntries] = useState<SavedRom[]>([])
+  const [organization, setOrganization] = useState<RomOrganization>(emptyOrganization)
+  const [groupEditor, setGroupEditor] = useState<GroupEditor | null>(null)
+  const [groupBusy, setGroupBusy] = useState(false)
+  const groupPending = useRef(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
@@ -64,13 +73,18 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   async function refresh() {
-    if (listBusy.current) return
+    if (listBusy.current || groupPending.current || busyId) return
     listBusy.current = true
     setLoading(true)
     setError('')
     try {
-      const items = await ctx.rpc<SavedRom[]>('rom.list')
-      if (alive.current) setEntries(items)
+      const [items, groups] = await Promise.all([
+        ctx.rpc<SavedRom[]>('rom.list'), ctx.rpc<RomOrganization>('rom.groups')
+      ])
+      if (alive.current) {
+        setEntries(items)
+        setOrganization(groups)
+      }
     } catch {
       if (alive.current) setError(tr('游戏库加载失败，请重试'))
     } finally {
@@ -141,7 +155,7 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
   }
 
   async function removeEntry(entry: SavedRom) {
-    if (busyId) return
+    if (busyId || groupPending.current || listBusy.current) return
     let confirmed = true
     if (ctx.confirm) {
       try {
@@ -162,6 +176,7 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
       await ctx.rpc('rom.remove', { id })
       if (alive.current) {
         setEntries((current) => current.filter((item) => item.id !== id))
+        setOrganization(current => moveRomToGroup(current, id, null))
         ctx.notify.success(tr('已删除「{name}」', { name: entry.name }))
       }
     } catch {
@@ -172,7 +187,7 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
   }
 
   async function downloadEntry(entry: SavedRom) {
-    if (busyId) return
+    if (busyId || groupPending.current || listBusy.current) return
     const id = entry.id
     setBusyId(id)
     try {
@@ -197,13 +212,70 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
     }
   }
 
+  async function organize(method: string, payload: unknown): Promise<boolean> {
+    if (groupPending.current || listBusy.current || busyId || importing) return false
+    groupPending.current = true
+    setGroupBusy(true)
+    try {
+      const next = await ctx.rpc<RomOrganization>(method, payload)
+      if (alive.current) setOrganization(next)
+      return true
+    } catch {
+      if (alive.current) ctx.notify.error(tr('游戏库操作失败，请刷新后重试'))
+      return false
+    } finally {
+      groupPending.current = false
+      if (alive.current) setGroupBusy(false)
+    }
+  }
+
+  async function deleteGroup(group: RomGroup) {
+    if (!ctx.confirm) return
+    const confirmed = await ctx.confirm({
+      title: tr('删除分组'),
+      description: tr('删除「{name}」分组？游戏和子分组将移到上一级，不会删除 ROM。', { name: group.name }),
+      confirmLabel: tr('确认删除'),
+      destructive: true
+    }).catch(() => false)
+    if (confirmed && alive.current) await organize('rom.group.remove', { id: group.id })
+  }
+
   const needle = query.trim().toLowerCase()
-  const visible = entries.filter(
-    (entry) =>
-      !needle ||
-      entry.name.toLowerCase().includes(needle) ||
-      tr(getSystem(entry.system).labelKey).toLowerCase().includes(needle)
-  )
+  const tree = buildLibraryTree(entries, organization, query, entry => `${entry.name} ${tr(getSystem(entry.system).labelKey)}`)
+  const treeEmpty = tree.groups.length === 0 && tree.entries.length === 0
+  const actionsDisabled = Boolean(busyId) || groupBusy || loading || importing
+
+  function renderEntry(entry: SavedRom) {
+    const busy = busyId === entry.id
+    return (
+      <div title={entry.name} className="group relative flex min-w-0 items-center overflow-hidden rounded-md text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground">
+        <button type="button" disabled={busy} onClick={() => openGame(entry)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <SystemGlyph system={entry.system} />
+          {/* 仅浮层显示时给文字让位；游戏列表只显示名称，不再显示平台和大小。 */}
+          <span data-name-text className={`h-5 min-w-0 flex-1 truncate text-[0.84375rem] leading-5 transition-[padding] motion-reduce:transition-none${busy ? ' pe-6' : ' group-hover:pe-24 group-focus-within:pe-24 [@media(hover:none)]:pe-28'}`}>{entry.name}</span>
+        </button>
+        <div className={`absolute right-0 top-0 flex h-full items-center gap-0.5 rounded-r-md bg-gradient-to-l from-sidebar from-70% to-transparent pl-4 pr-1.5 transition-opacity motion-reduce:transition-none${busy ? '' : ' pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'}`}>
+          {busy ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" title={tr('移入分组')} aria-label={`${tr('移入分组')} ${entry.name}`} disabled={actionsDisabled} className={ROW_ACTION}>
+                  <FolderInput className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-72 overflow-y-auto">
+                <DropdownMenuLabel>{tr('移入分组')}</DropdownMenuLabel>
+                <DropdownMenuItem disabled={!organization.groupByRom[entry.id]} onSelect={() => void organize('rom.move', { id: entry.id, groupId: null })}>{tr('未分组')}</DropdownMenuItem>
+                {groupOptions(organization.groups).map(group => <DropdownMenuItem key={group.id} disabled={organization.groupByRom[entry.id] === group.id} onSelect={() => void organize('rom.move', { id: entry.id, groupId: group.id })}>{`${'　'.repeat(group.depth)}${group.name}`}</DropdownMenuItem>)}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <button type="button" title={tr('下载 ROM')} aria-label={`${tr('下载 ROM')} ${entry.name}`} disabled={actionsDisabled} onClick={() => void downloadEntry(entry)} className={ROW_ACTION}><Download className="size-3.5" /></button>
+            <button type="button" title={tr('删除')} aria-label={`${tr('删除')} ${entry.name}`} disabled={actionsDisabled} onClick={() => void removeEntry(entry)} className={`${ROW_ACTION} hover:text-destructive`}><Trash2 className="size-3.5" /></button>
+          </>}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col px-2 pb-2">
@@ -222,7 +294,7 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
           type="button"
           title={tr('刷新')}
           aria-label={tr('刷新')}
-          disabled={loading || importing}
+          disabled={loading || importing || groupBusy || Boolean(busyId)}
           onClick={() => void refresh()}
           className={HEADER_ICON}
         >
@@ -236,9 +308,9 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              title={tr('导入 ROM')}
-              aria-label={tr('导入 ROM')}
-              disabled={importing}
+              title={tr('添加')}
+              aria-label={tr('添加')}
+              disabled={actionsDisabled}
               className={HEADER_ICON}
             >
               {importing ? (
@@ -249,6 +321,10 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuItem onSelect={() => setGroupEditor({ name: '' })}>
+              <FolderPlus className="size-4" />{tr('新建分组')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuLabel>{tr('选择平台')}</DropdownMenuLabel>
             {SYSTEMS.map((def) => (
               <DropdownMenuItem key={def.id} onSelect={() => pickRom(def.id)}>
@@ -302,74 +378,30 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
             <Loader2 className="size-3.5 animate-spin" />
             {tr('正在处理…')}
           </div>
-        ) : visible.length === 0 ? (
-          <p className="px-2 py-6 text-center text-xs leading-5 text-muted-foreground">
-            {needle ? tr('没有匹配的游戏') : tr('还没有保存的游戏，点击 + 导入 ROM。')}
-          </p>
         ) : (
-          <div className="flex flex-col gap-0.5">
-            {visible.map((entry) => {
-              const busy = busyId === entry.id
-              return (
-                <div
-                  key={entry.id}
-                  role="button"
-                  tabIndex={0}
-                  title={entry.name}
-                  onClick={() => {
-                    if (!busy) openGame(entry)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      if (!busy) openGame(entry)
-                    }
-                  }}
-                  className="group flex min-w-0 cursor-pointer items-center gap-2 overflow-hidden rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <SystemGlyph system={entry.system} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div data-name-text className="h-5 truncate text-[0.84375rem] leading-5">{entry.name}</div>
-                    <div className="truncate text-[0.6875rem] leading-4">
-                      {tr(getSystem(entry.system).labelKey)} · {(entry.size / 1024 / 1024).toFixed(2)} MiB
-                    </div>
-                  </div>
-                  {busy ? (
-                    <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-                  ) : (
-                    <div
-                      className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
-                      onClick={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => event.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        title={tr('下载 ROM')}
-                        aria-label={`${tr('下载 ROM')} ${entry.name}`}
-                        disabled={Boolean(busyId)}
-                        onClick={() => void downloadEntry(entry)}
-                        className={ROW_ACTION}
-                      >
-                        <Download className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={tr('删除')}
-                        aria-label={`${tr('删除')} ${entry.name}`}
-                        disabled={Boolean(busyId)}
-                        onClick={() => void removeEntry(entry)}
-                        className={`${ROW_ACTION} hover:text-destructive`}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+          <>
+            {treeEmpty && <p className="px-2 py-6 text-center text-xs leading-5 text-muted-foreground">
+              {needle ? tr('没有匹配的游戏') : tr('还没有保存的游戏，点击 + 导入 ROM。')}
+            </p>}
+            <LibraryGroupTree
+              tree={tree}
+              searching={Boolean(needle)}
+              organization={organization}
+              disabled={actionsDisabled}
+              tr={tr}
+              renderEntry={renderEntry}
+              onNew={parentId => setGroupEditor({ name: '', parentId })}
+              onEdit={group => setGroupEditor({ ...group })}
+              onDelete={group => void deleteGroup(group)}
+              onMove={(id, groupId) => void organize('rom.move', { id, groupId })}
+            />
+          </>
         )}
       </div>
+      <LibraryGroupDialog editor={groupEditor} groups={organization.groups} busy={groupBusy} tr={tr}
+        onChange={setGroupEditor} onClose={() => setGroupEditor(null)}
+        onSave={() => { if (groupEditor) void organize('rom.group.save', groupEditor).then(ok => { if (ok && alive.current) setGroupEditor(null) }) }}
+      />
     </div>
   )
 }

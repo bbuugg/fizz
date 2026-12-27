@@ -1,10 +1,11 @@
 /** ROM 库只使用宿主分配的插件存储；文件名使用内容摘要，不信任上传路径。 */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readdir, unlink } from 'node:fs/promises'
 import type { Context } from '@fizz/plugin-sdk/server'
 import { MAX_LIBRARY_BYTES, MAX_ROM_BYTES, type SavedRom, type StoredRom } from '../library'
 import { DEFAULT_SYSTEM, isSystemId, resolveRomSystem, type SystemId } from '../systems'
 import { validateRomFile } from '../client/rom'
+import { deleteRomGroup, emptyOrganization, moveRomToGroup, saveRomGroup, type RomOrganization } from '../groups'
 
 type Storage = Pick<Context['storage'], 'ensure' | 'resolve' | 'readJson' | 'writeJson'>
 const metadata = ({ id, name, size, savedAt, system }: StoredRom): SavedRom => ({ id, name, size, savedAt, system })
@@ -44,7 +45,21 @@ export function createRomLibrary(storage: Storage) {
     }
     return result.sort((a, b) => b.savedAt.localeCompare(a.savedAt))
   }
+  const readOrganization = () => storage.readJson<RomOrganization>('groups.json', emptyOrganization())
+  async function writeOrganization(state: RomOrganization) {
+    await storage.writeJson('groups.json', state)
+    return state
+  }
   return {
+    organization: () => serial(readOrganization),
+    saveGroup: (payload: unknown) => serial(async () => writeOrganization(saveRomGroup(await readOrganization(), payload, randomUUID()))),
+    removeGroup: (id: unknown) => serial(async () => writeOrganization(deleteRomGroup(await readOrganization(), id))),
+    move: (payload: unknown) => serial(async () => {
+      const input = payload as { id?: unknown; groupId?: unknown } | null
+      const path = romPath(input?.id)
+      if (!await storage.readJson<StoredRom | null>(path.replace('.json', '.meta.json'), null)) throw new Error('ROM 不存在，请刷新游戏库')
+      return writeOrganization(moveRomToGroup(await readOrganization(), input!.id as string, input?.groupId))
+    }),
     list: () => serial(list),
     save: (payload: unknown) => serial(async () => {
       const input = payload as { name?: unknown; base64?: unknown; system?: unknown } | null
@@ -84,6 +99,10 @@ export function createRomLibrary(storage: Storage) {
         await unlink(storage.resolve(file)).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error
         })
+      }
+      const state = await readOrganization()
+      if (Object.hasOwn(state.groupByRom, id as string)) {
+        await writeOrganization(moveRomToGroup(state, id as string, null))
       }
       return { ok: true }
     })

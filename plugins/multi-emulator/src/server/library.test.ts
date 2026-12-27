@@ -1,4 +1,4 @@
-/** 防止 ROM 库退回浏览器临时存储、路径穿越、并发写入丢失、平台丢失和无界上传。 */
+/** 防止 ROM 库退回浏览器临时存储、路径穿越、并发写入丢失、分组丢失或误删游戏、平台丢失和无界上传。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRomLibrary } from './library'
 import { createRomUploads } from './rom-uploads'
@@ -106,6 +106,50 @@ describe('server ROM library', () => {
     expect(await library.list()).toEqual([c])
     await expect(library.load(a.id)).rejects.toThrow('ROM 不存在')
     expect(state.files.size).toBe(2)
+  })
+  it('persists group changes across instances and serializes concurrent edits', async () => {
+    const storage = mockStorage()
+    const library = createRomLibrary(storage)
+    const saved = await library.save(upload())
+    expect(await library.organization()).toEqual({ groups: [], groupByRom: {} })
+    const [first, second] = await Promise.all([
+      library.saveGroup({ name: '收藏' }), library.saveGroup({ name: '动作' })
+    ])
+    expect(first.groups).toHaveLength(1)
+    expect(second.groups).toHaveLength(2)
+    const parent = second.groups[0]
+    const nested = await library.saveGroup({ name: '子分组', parentId: parent.id })
+    const child = nested.groups[2]
+    await library.move({ id: saved.id, groupId: child.id })
+    const otherDevice = createRomLibrary(storage)
+    expect((await otherDevice.organization()).groupByRom[saved.id]).toBe(child.id)
+    await otherDevice.removeGroup(child.id)
+    expect((await otherDevice.organization()).groupByRom[saved.id]).toBe(parent.id)
+    expect((await otherDevice.load(saved.id)).base64).toBe(upload().base64)
+    await otherDevice.remove(saved.id)
+    expect((await otherDevice.organization()).groupByRom).toEqual({})
+  })
+  it('keeps persisted group assignments when a write fails and permits a later retry', async () => {
+    const storage = mockStorage()
+    const library = createRomLibrary(storage)
+    const saved = await library.save(upload())
+    const initial = await library.saveGroup({ name: '收藏' })
+    storage.writeJson.mockRejectedValueOnce(new Error('disk full'))
+    await expect(library.move({ id: saved.id, groupId: initial.groups[0].id })).rejects.toThrow('disk full')
+    expect(await library.organization()).toEqual(initial)
+    const retry = await library.move({ id: saved.id, groupId: initial.groups[0].id })
+    expect(retry.groupByRom[saved.id]).toBe(initial.groups[0].id)
+    expect((await library.load(saved.id)).base64).toBe(upload().base64)
+  })
+  it('rejects stale game or group moves without changing organization', async () => {
+    const library = createRomLibrary(mockStorage())
+    const saved = await library.save(upload())
+    const state = await library.saveGroup({ name: '收藏' })
+    await expect(library.move({ id: saved.id, groupId: 'missing' })).rejects.toThrow()
+    await expect(library.move({ id: 'a'.repeat(64), groupId: state.groups[0].id })).rejects.toThrow('ROM 不存在')
+    await expect(library.move({ id: '../escape' })).rejects.toThrow('无效')
+    await expect(library.saveGroup({ id: state.groups[0].id, name: '收藏', parentId: state.groups[0].id })).rejects.toThrow()
+    expect(await library.organization()).toEqual(state)
   })
   it('rejects invalid payloads and path traversal without writing anything', async () => {
     const library = createRomLibrary(mockStorage())
