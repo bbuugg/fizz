@@ -61,6 +61,7 @@ export function SettingsShell({
   form,
   className,
   initialTab,
+  initialSubpage,
   tab,
   onTabChange,
   extraGroups,
@@ -77,6 +78,8 @@ export function SettingsShell({
     className?: string
     /** 打开时落在哪一项；在当前宿主上不存在时会自动退回第一项（`resolveInitialTab`） */
     initialTab?: SettingsTabId
+    /** 打开时直进的设置子页（挂载时作为子页栈初值，只在 `SettingsTabContent` 传入） */
+    initialSubpage?: { id: string; title: string; params?: Record<string, string> }
     /** 宿主扩展入口（手机版的「数据 / 退出」）；只有两级形态接收 */
     extraGroups?: SettingsExtraGroup[]
     /** 两级形态要不要播横滑转场（手机版宽屏时关掉）；只有两级形态接收 */
@@ -90,6 +93,7 @@ export function SettingsShell({
         platform={platform}
         className={className}
         initialTab={initialTab}
+        initialSubpage={initialSubpage}
         tab={tab}
         onTabChange={onTabChange}
         extraGroups={extraGroups}
@@ -110,6 +114,7 @@ export function SettingsShell({
       platform={platform}
       className={className}
       initialTab={initialTab}
+      initialSubpage={initialSubpage}
       tab={tab}
       onTabChange={onTabChange}
       {...common}

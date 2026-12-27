@@ -84,6 +84,7 @@ export function MobileSettingsPanel({
   extraGroups,
   className,
   initialTab,
+  initialSubpage,
   tab: tabProp,
   onTabChange,
   animate = true,
@@ -101,6 +102,8 @@ export function MobileSettingsPanel({
     className?: string
     /** 打开时落在哪一项（模型选择下拉的设置入口用）；不给 = 从菜单起步 */
     initialTab?: SettingsTabId
+    /** 打开时直进的子页（插件详情等），只在挂载时作为子页栈初值 */
+    initialSubpage?: { id: string; title: string; params?: Record<string, string> }
     /**
      * 菜单 ↔ 二级页是否播横滑转场（默认播）。
      * `false` 时两块原地切换（并排铺开），给**屏幕够宽**的宿主（平板横屏 / 桌面浏览器里
@@ -129,7 +132,16 @@ export function MobileSettingsPanel({
     subpage: string
     params?: Record<string, string>
     title: string
-  }>>([])
+  }>>(() =>
+    initialSubpage
+      ? [{
+          tab,
+          subpage: initialSubpage.id,
+          ...(initialSubpage.params ? { params: initialSubpage.params } : {}),
+          title: initialSubpage.title
+        }]
+      : []
+  )
   const [stackTab, setStackTab] = useState(tab)
   const selectTab = useCallback((next: string): void => {
     setStack([])
@@ -170,7 +182,7 @@ export function MobileSettingsPanel({
    * 跳，否则打开就是「标题写着某一项、返回却无处可回」。
    */
   const [menuOpen, setMenuOpen] = useState(
-    () => !(initialTab && hasSettingsTab(groups, initialTab))
+    () => !(initialSubpage || (initialTab && hasSettingsTab(groups, initialTab)))
   )
 
   /** 当前选中项的文案：宿主那条标题栏拿它当标题（省一个页面标题） */

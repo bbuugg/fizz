@@ -21,6 +21,18 @@ import {
   type PeerInfo
 } from '../shared/protocol'
 
+/** 最大同时房间总数规范化：0 表示不限制；缺省回退由调用方传入 */
+export function clampMaxRooms(raw: unknown, fallback = 0): number {
+  const n =
+    typeof raw === 'number' && Number.isFinite(raw)
+      ? raw
+      : typeof raw === 'string' && raw.trim() && Number.isFinite(Number(raw))
+        ? Number(raw)
+        : NaN
+  if (!Number.isFinite(n)) return fallback
+  return Math.max(0, Math.min(100000, Math.floor(n)))
+}
+
 export interface HubConnection {
   query?: Record<string, string>
   send(data: string): void
@@ -45,10 +57,14 @@ export class MeetingHub {
   private readonly rooms = new Map<string, RoomState>()
   private readonly iceServers: IceServerConfig[]
   private readonly maxRoomSize: number
+  private readonly maxRooms: number
 
-  constructor(options: { iceServers?: IceServerConfig[]; maxRoomSize?: unknown } = {}) {
+  constructor(
+    options: { iceServers?: IceServerConfig[]; maxRoomSize?: unknown; maxRooms?: unknown } = {}
+  ) {
     this.iceServers = options.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }]
     this.maxRoomSize = clampRoomSize(options.maxRoomSize)
+    this.maxRooms = clampMaxRooms(options.maxRooms, 0)
   }
 
   /** 返回活跃的会议室列表（大厅展示用） */
@@ -72,6 +88,13 @@ export class MeetingHub {
 
     let room = this.rooms.get(roomId)
     if (!room) {
+      if (this.maxRooms > 0 && this.rooms.size >= this.maxRooms) {
+        conn.send(
+          JSON.stringify({ type: 'error', message: '同时进行的房间数已达服务器上限，请稍后再试' })
+        )
+        conn.close(1008, 'max rooms reached')
+        return () => undefined
+      }
       room = { id: roomId, startedAt: Date.now(), clients: new Map() }
       this.rooms.set(roomId, room)
     }

@@ -169,6 +169,11 @@ export interface ToolTab {
   /** 设置面板：分组请求的序号（每次 `openSettingsTab(tab)` 都 +1，见上） */
   settingsRequestSeq?: number
   /**
+   * 设置面板内要直进的子页（如插件详情的 `'plugin'` + `{ pluginId }`）—— 一次性指令，
+   * 只在挂载时作为子页栈初值消费，不入盘持久化（`panel-persistence` 白名单不收它）。
+   */
+  settingsSubpage?: { id: string; title: string; params?: Record<string, string> }
+  /**
    * 文件管理面板：**这次要在哪个目录打开**（不传 = 保持当前目录 / 首次进主目录）。
    *
    * 与 `settingsTab` 同一类「一次性指令」：标签已开着时 `openTab` 只激活、不 emit，
@@ -493,11 +498,34 @@ export function openSettingsTab(tab?: string): string {
     title: '设置 · 模型 / 智能体 / 工具与技能 / 外观 / 快捷键',
     // 不带分组时**不覆盖**：普通入口（菜单 / 快捷键）该停在用户上次看的那一页
     settingsTab: tab ?? prev?.settingsTab,
+    // 显式切到别的分组时清掉上一次的插件子页指令，免得旧 pluginId 串到新分组
+    settingsSubpage: tab ? undefined : prev?.settingsSubpage,
     // 带分组时才 +1 —— 这是「请切到这一页」的信号，同一页连点两次也得再触发
     settingsRequestSeq: tab ? (prev?.settingsRequestSeq ?? 0) + 1 : prev?.settingsRequestSeq
   })
   // 已开着时 `openTab` 只激活、不 emit（状态引用没变），面板只能靠版本号知道
   // 表被就地改了 —— 与下面「版本订阅」同一套机制
+  if (prev) bumpToolTabsVersion()
+  openTab(key)
+  return key
+}
+
+/**
+ * 直接打开「设置 → 插件 → 某个插件的设置详情页」（插件标签快捷菜单的「设置」入口）。
+ * 设置标签已开着时原地切过去：带分组 + 子页并重挂一次外壳（靠 `settingsRequestSeq` +1）。
+ */
+export function openPluginSettingsTab(pluginId: string, title: string): string {
+  const key = settingsTabKey()
+  const prev = tabs.get(key)
+  tabs.set(key, {
+    key,
+    kind: 'settings',
+    label: '设置',
+    title: '设置 · 模型 / 智能体 / 工具与技能 / 外观 / 快捷键',
+    settingsTab: 'plugins',
+    settingsSubpage: { id: 'plugin', title, params: { pluginId } },
+    settingsRequestSeq: (prev?.settingsRequestSeq ?? 0) + 1
+  })
   if (prev) bumpToolTabsVersion()
   openTab(key)
   return key

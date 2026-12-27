@@ -580,19 +580,22 @@ export function PluginClientSurface({
       (item) => item.pluginId === pluginId && item.kind === kind && item.id === id
     )
     const iconSrc = surface?.icon || surface?.pluginIcon
+    const pluginName = surface?.pluginName?.trim()
     return (
-      // 与手机版首屏 splash 同款：图标严格居中，三个点绝对定位在下方依次亮起
-      <div className={cn('relative flex h-full items-center justify-center', className)}>
+      // 首屏加载占位：图标在上，插件名紧跟图标下方，三个点在最下方依次亮起
+      <div className={cn('flex h-full flex-col items-center justify-center gap-3 px-6 text-center', className)}>
         {iconSrc ? (
-          <img src={iconSrc} alt="" aria-hidden className="size-12 object-contain" />
+          <img src={iconSrc} alt="" aria-hidden className="size-12 shrink-0 object-contain" />
         ) : (
-          <Puzzle className="size-12 text-muted-foreground" />
+          <Puzzle className="size-12 shrink-0 text-muted-foreground" />
         )}
+        {pluginName ? (
+          <div className="max-w-full truncate text-sm font-medium text-foreground">{pluginName}</div>
+        ) : null}
         <div
           role="status"
           aria-label={tr('加载中…')}
-          className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1 text-muted-foreground"
-          style={{ top: 'calc(50% + 38px)' }}
+          className="flex items-center gap-1 text-muted-foreground"
         >
           <span className="size-1 animate-pulse rounded-full bg-current" />
           <span

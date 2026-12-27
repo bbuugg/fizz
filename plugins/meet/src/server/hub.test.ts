@@ -135,4 +135,36 @@ describe('MeetingHub 信令房间', () => {
     expect(hub.listRooms()).toEqual([])
     disposeB()
   })
+
+  it('maxRooms 限制同时存在的房间总数：超限拒绝新房但允许加入已有房，清空后可再建；0 不限', () => {
+    const hub = new MeetingHub({ maxRooms: 2 })
+    const a1 = fakeConn({ room: 'room-a', name: 'A' })
+    hub.handleConnection(a1)
+    hub.handleConnection(fakeConn({ room: 'room-b', name: 'B' }))
+    const c1 = fakeConn({ room: 'room-c', name: 'C' })
+    hub.handleConnection(c1)
+    expect(c1.closedWith).toContain(1008)
+    expect(types(c1, 'error')[0]!.message).toContain('上限')
+    expect(hub.listRooms().map((r) => r.id).sort()).toEqual(['room-a', 'room-b'])
+
+    // 加入已有房间不受房间总数上限影响
+    const extraA = fakeConn({ room: 'room-a', name: 'A2' })
+    hub.handleConnection(extraA)
+    expect(types(extraA, 'welcome')).toHaveLength(1)
+
+    // room-a 还有人退出但房间未清空时仍不能新建；全部退出回收房间后可再建
+    a1.emitClose()
+    const c2 = fakeConn({ room: 'room-c', name: 'C2' })
+    hub.handleConnection(c2)
+    expect(c2.closedWith).toContain(1008)
+    extraA.emitClose()
+    expect(hub.listRooms().find((r) => r.id === 'room-a')).toBeUndefined()
+    const c3 = fakeConn({ room: 'room-c', name: 'C3' })
+    hub.handleConnection(c3)
+    expect(types(c3, 'welcome')).toHaveLength(1)
+
+    const unlimited = new MeetingHub({ maxRooms: 0 })
+    for (let i = 0; i < 5; i++) unlimited.handleConnection(fakeConn({ room: `u${i}`, name: 'U' }))
+    expect(unlimited.listRooms()).toHaveLength(5)
+  })
 })

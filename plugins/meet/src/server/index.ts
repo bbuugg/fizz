@@ -19,6 +19,17 @@
 import { MeetingHub } from './hub'
 import { startEmbeddedSignalingServer, type EmbeddedSignalingHandle } from './embedded'
 import {
+  buildEmbeddedIceServers,
+  embeddedMaxRooms,
+  embeddedRoomListEnabled,
+  embeddedRoomSizeLimit
+} from './embedded-config'
+import {
+  collectLocalAddresses,
+  resolveClientSignalingToken,
+  resolveEmbeddedListenToken
+} from './listen-auth'
+import {
   buildIceServers,
   clampRoomSize,
   normalizeSignalingToken,
@@ -53,6 +64,12 @@ export default {
     const embeddedEnabled = toEnabled(config?.signalingListenEnabled)
     const embeddedHost = normalizeListenHost(config?.signalingListenHost)
     const embeddedPort = normalizeListenPort(config?.signalingListenPort)
+    const listenToken = resolveEmbeddedListenToken(config?.signalingListenToken, signalingToken)
+    const localAddresses = collectLocalAddresses([embeddedHost])
+    const listenIceServers = buildEmbeddedIceServers(config)
+    const listenMaxRoomSize = embeddedRoomSizeLimit(config)
+    const listenMaxRooms = embeddedMaxRooms(config)
+    const listenRoomListEnabled = embeddedRoomListEnabled(config)
     let embedded: EmbeddedSignalingHandle | null = null
     let embeddedError: string | null = null
     let disposed = false
@@ -61,9 +78,11 @@ export default {
       void startEmbeddedSignalingServer({
         host: embeddedHost,
         port: embeddedPort,
-        token: signalingToken,
-        iceServers,
-        maxRoomSize
+        token: listenToken,
+        iceServers: listenIceServers,
+        maxRoomSize: listenMaxRoomSize,
+        maxRooms: listenMaxRooms,
+        roomListEnabled: listenRoomListEnabled
       })
         .then((server) => {
           if (disposed) {
@@ -91,7 +110,15 @@ export default {
       c.rpc.handle('config', () => ({
         signalingUrl: signalingUrl ?? '',
         signalingInvalid: Boolean(rawSignalingUrl) && !signalingUrl,
-        signalingToken: signalingUrl ? signalingToken : '',
+        // 连本机内嵌端口时自动带内嵌 Token；连外部服务器只带外部 Token，绝不外泄内嵌密码
+        signalingToken: resolveClientSignalingToken({
+          signalingUrl: signalingUrl ?? '',
+          embeddedPort: embedded?.port ?? embeddedPort,
+          listenHost: embeddedHost,
+          localAddresses,
+          externalToken: signalingToken,
+          listenToken
+        }),
         iceServers,
         maxRoomSize,
         embeddedServer: {
@@ -99,7 +126,11 @@ export default {
           running: embedded !== null,
           host: embedded?.host ?? embeddedHost,
           port: embedded?.port ?? embeddedPort,
-          error: embeddedError
+          error: embeddedError,
+          tokenConfigured: Boolean(listenToken),
+          maxRoomSize: listenMaxRoomSize,
+          maxRooms: listenMaxRooms,
+          roomListEnabled: listenRoomListEnabled
         }
       }))
     })

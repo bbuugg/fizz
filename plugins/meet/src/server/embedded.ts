@@ -25,6 +25,10 @@ export interface EmbeddedSignalingOptions {
   token: string
   iceServers: IceServerConfig[]
   maxRoomSize: number
+  /** 最大同时房间总数（0 = 不限） */
+  maxRooms?: number
+  /** 是否允许无 room 参数连接通过 list-rooms 查询房间列表（默认 true） */
+  roomListEnabled?: boolean
 }
 
 export interface EmbeddedSignalingHandle {
@@ -61,7 +65,11 @@ function rawToText(data: unknown): string {
 export async function startEmbeddedSignalingServer(
   options: EmbeddedSignalingOptions
 ): Promise<EmbeddedSignalingHandle> {
-  const hub = new MeetingHub({ iceServers: options.iceServers, maxRoomSize: options.maxRoomSize })
+  const hub = new MeetingHub({
+    iceServers: options.iceServers,
+    maxRoomSize: options.maxRoomSize,
+    maxRooms: options.maxRooms
+  })
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_SIGNAL_FRAME_BYTES })
 
   const sendJson = (ws: TrackedSocket, payload: Record<string, unknown>): void => {
@@ -92,6 +100,10 @@ export async function startEmbeddedSignalingServer(
         return
       }
       if (msg.type === LIST_ROOMS_REQUEST) {
+        if (options.roomListEnabled === false) {
+          sendJson(ws, { type: 'error', message: '房间列表已关闭，请直接输入房间号加入' })
+          return
+        }
         sendJson(ws, {
           type: LIST_ROOMS_RESPONSE,
           rooms: hub.listRooms(),

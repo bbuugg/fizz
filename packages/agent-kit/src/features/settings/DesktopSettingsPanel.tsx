@@ -34,6 +34,7 @@ export function DesktopSettingsPanel({
   platform,
   className,
   initialTab,
+  initialSubpage,
   tab: tabProp,
   onTabChange,
   ...common
@@ -45,6 +46,8 @@ export function DesktopSettingsPanel({
     className?: string
     /** 打开时落在哪个分组（模型选择下拉的设置入口用）；只在挂载时生效一次 */
     initialTab?: SettingsTabId
+    /** 打开时直进的子页（插件详情等），只在挂载时作为子页栈初值 */
+    initialSubpage?: { id: string; title: string; params?: Record<string, string> }
   }) {
    const tr = useT()
   const groups = buildSettingsGroups(common.app, platform)
@@ -59,7 +62,16 @@ export function DesktopSettingsPanel({
     subpage: string
     params?: Record<string, string>
     title: string
-  }>>([])
+  }>>(() =>
+    initialSubpage
+      ? [{
+          tab,
+          subpage: initialSubpage.id,
+          ...(initialSubpage.params ? { params: initialSubpage.params } : {}),
+          title: initialSubpage.title
+        }]
+      : []
+  )
   const [stackTab, setStackTab] = useState(tab)
   const selectTab = useCallback((next: string): void => {
     setStack([])

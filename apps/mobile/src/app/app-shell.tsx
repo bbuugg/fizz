@@ -57,6 +57,7 @@ import {
 } from "@fizz/agent-kit/shared/lib/panel-store";
 import { isPluginTabKey } from "@fizz/agent-kit/shared/lib/panel-tabs";
 import { popPluginView } from "@fizz/agent-kit/shared/lib/plugin-view-stack";
+import { registerPluginSettingsOpener } from "@fizz/agent-kit/features/plugins/plugin-settings-opener";
 import { askTabCloseGuards } from "@fizz/agent-kit/shared/lib/tab-close";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
 import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
@@ -289,6 +290,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     settingsPagesRef.current = next;
     setSettingsPages(next);
   }, []);
+
+  // 插件标签快捷菜单「设置」直达该插件的设置详情页（返回时回到原插件标签，不切底部页签）
+  useEffect(() => {
+    return registerPluginSettingsOpener(({ pluginId, title }) => {
+      pushSettingsPage("plugins", title, { subpage: "plugin", params: { pluginId } });
+    });
+  }, [pushSettingsPage]);
 
   /** 弹出栈顶设置项页面；滑出动画播完后再从数组里移除。 */
   const popSettingsPage = useCallback((): void => {

@@ -17,9 +17,19 @@
  * ⚠️ 内容**常挂载**（非活动标签由内容层 `hidden` 藏而不卸，见 `PanelView` 的说明），
  * 所以别在这里做「切换标签就重来一遍」的事 —— 插件面里的状态留在内存里更好。
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Settings } from 'lucide-react'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getToolTab, setToolTabTitle } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import {
+  useRegisterPanelActions,
+  type PanelActionItem
+} from '@fizz/agent-kit/shell/layout/panel-view/panel-actions'
+import {
+  fetchPluginSettingsEntryMeta,
+  openPluginSettingsPage,
+  type PluginSettingsEntryMeta
+} from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
 import {
   askPluginViewCloseGuards,
@@ -29,10 +39,14 @@ import {
 } from '@fizz/agent-kit/shared/lib/plugin-view-stack'
 import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
 import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
+import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
+
+const NO_PANEL_ACTIONS: PanelActionItem[] = []
 
 export function PluginTabContent({ tabKey }: { tabKey: string }) {
   const t = useT()
+  const language = useLanguage()
   const { app } = useAppContext()
   const tool = getToolTab(tabKey)
   /*
@@ -55,6 +69,45 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
   }
   const stack = usePluginViewStackState(tabKey)
   const top = stack.active[stack.active.length - 1]
+
+  // 插件有设置项时，在面板快捷菜单（web 标签条右端 / 手机顶栏右侧动作抽屉）里加「设置」直达入口
+  const pluginId = tool?.pluginId ?? null
+  const api = app.api
+  const [metaState, setMetaState] = useState<{
+    id: string
+    meta: PluginSettingsEntryMeta | null
+  } | null>(null)
+  useEffect(() => {
+    if (!pluginId) return
+    let alive = true
+    void fetchPluginSettingsEntryMeta(api, pluginId).then((meta) => {
+      if (alive) setMetaState({ id: pluginId, meta })
+    })
+    return () => {
+      alive = false
+    }
+  }, [api, pluginId])
+
+  const meta = metaState && metaState.id === pluginId ? metaState.meta : null
+  const hasSettings = Boolean(pluginId && meta?.hasSettings)
+  const settingsTitle = meta
+    ? localizePluginText(meta.i18n, language, 'name', meta.name) || meta.name
+    : (tool?.label ?? '')
+  const panelActions = useMemo<PanelActionItem[]>(
+    () =>
+      hasSettings && pluginId
+        ? [
+            {
+              id: 'plugin-settings',
+              label: t('设置'),
+              icon: <Settings />,
+              onSelect: () => openPluginSettingsPage(pluginId, settingsTitle)
+            }
+          ]
+        : NO_PANEL_ACTIONS,
+    [hasSettings, pluginId, settingsTitle, t]
+  )
+  useRegisterPanelActions(pluginId ? tabKey : null, panelActions)
 
   // 栈内多页共用一个标签 key，关闭 / 刷新守卫由这里统一向当前活动栈各页询问。
   useEffect(() => {

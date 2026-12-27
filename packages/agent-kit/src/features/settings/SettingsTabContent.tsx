@@ -129,6 +129,7 @@ export function SettingsTabContent() {
         // 父级没确定高度的话右栏内容会把整个标签撑出可视区
         className={form === 'two-level' ? 'h-auto' : 'h-full'}
         initialTab={initialTab}
+        initialSubpage={request?.settingsSubpage}
         tab={selection.tab}
         onTabChange={(next) => setSelection({ seq: requestSeq, tab: next })}
         app={app}
