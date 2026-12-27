@@ -45,33 +45,59 @@ export function openPluginSettingsPage(pluginId: string, title: string): void {
 export function resetPluginSettingsOpenerForTest(): void {
   currentOpener = defaultOpener
   cacheByApi = new WeakMap()
+  metaCacheVersion = 0
+  metaListeners.clear()
 }
 
 type MetaCache = Map<string, PluginSettingsEntryMeta>
 let cacheByApi = new WeakMap<object, Promise<MetaCache>>()
+let metaCacheVersion = 0
+const metaListeners = new Set<() => void>()
+
+/** 插件清单变化后清掉元数据缓存，并通知已挂载的插件标签重新读取 */
+export function invalidatePluginSettingsEntryMetaCache(api?: AgentApi): void {
+  if (api) cacheByApi.delete(api)
+  else cacheByApi = new WeakMap()
+  metaCacheVersion += 1
+  for (const listener of metaListeners) listener()
+}
+
+export function subscribePluginSettingsEntryMeta(listener: () => void): () => void {
+  metaListeners.add(listener)
+  return () => {
+    metaListeners.delete(listener)
+  }
+}
+
+export function getPluginSettingsEntryMetaVersion(): number {
+  return metaCacheVersion
+}
 
 function fetchPluginSettingsMeta(api: AgentApi): Promise<MetaCache> {
-  let pending = cacheByApi.get(api)
-  if (!pending) {
-    pending = api
-      .listGlobalPlugins()
-      .then((data) => {
-        const map: MetaCache = new Map()
-        for (const plugin of data.plugins ?? []) {
-          const settings = data.ui?.[plugin.id]?.settings ?? plugin.manifest?.settings ?? []
-          map.set(plugin.id, {
-            pluginId: plugin.id,
-            hasSettings: Array.isArray(settings) && settings.length > 0,
-            name: plugin.name,
-            ...(plugin.manifest?.i18n ? { i18n: plugin.manifest.i18n } : {})
-          })
-        }
-        return map
-      })
-      .catch(() => new Map<string, PluginSettingsEntryMeta>())
-    cacheByApi.set(api, pending)
-  }
-  return pending
+  const cached = cacheByApi.get(api)
+  if (cached) return cached
+  const request = api
+    .listGlobalPlugins()
+    .then((data) => {
+      const map: MetaCache = new Map()
+      for (const plugin of data.plugins ?? []) {
+        const settings = data.ui?.[plugin.id]?.settings ?? plugin.manifest?.settings ?? []
+        map.set(plugin.id, {
+          pluginId: plugin.id,
+          hasSettings: Array.isArray(settings) && settings.length > 0,
+          name: plugin.name,
+          ...(plugin.manifest?.i18n ? { i18n: plugin.manifest.i18n } : {})
+        })
+      }
+      return map
+    })
+    .catch(() => {
+      // 瞬时失败不写缓存，下次调用还能重试
+      if (cacheByApi.get(api) === request) cacheByApi.delete(api)
+      return new Map<string, PluginSettingsEntryMeta>()
+    })
+  cacheByApi.set(api, request)
+  return request
 }
 
 /** 读取一个插件的设置项摘要（缓存按 api 实例共享） */

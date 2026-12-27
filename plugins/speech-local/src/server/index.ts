@@ -208,6 +208,8 @@ export default {
       const storageDir = storage.dir
       const stateFile = storage.resolve('local-speech.json')
       const controllers = new Map<string, AbortController>()
+      /** 同一模型的下载任务链：取消后立即重下时等旧任务清理完再开始，避免文件系统竞态 */
+      const downloadTasks = new Map<string, Promise<void>>()
       const downloadProgress = new Map<string, Progress>()
       let speechDispose: (() => void) | undefined
       let child: ChildProcess | undefined
@@ -231,6 +233,15 @@ export default {
           selectedId: hasSelected ? validModel(raw.selectedId)?.id : legacySelectedId,
           downloadSource: hasSource ? validDownloadSource(raw.downloadSource) : legacyDownloadSource
         }
+      }
+      // 状态文件是整份读改写：下载完成回写与设置 / 选模型 / 删模型并发时串行执行，避免互相覆盖。
+      let stateWrite: Promise<void> = Promise.resolve()
+      const updateState = (mutate: (state: ModelState) => ModelState): Promise<void> => {
+        const run = stateWrite.then(async () => {
+          await storage.writeJson('local-speech.json', mutate(readState()))
+        })
+        stateWrite = run.catch(() => undefined)
+        return run
       }
       const effectiveSource = (state = readState()): string =>
         validDownloadSource(state.downloadSource) ?? DEFAULT_DOWNLOAD_SOURCE
@@ -410,7 +421,7 @@ export default {
       c.rpc.handle('settings.save', async (payload: any) => {
         const source = validDownloadSource(payload?.downloadSource)
         if (!source) throw new Error(tr('未知的模型下载源'))
-        await storage.writeJson('local-speech.json', { ...readState(), downloadSource: source })
+        await updateState((state) => ({ ...state, downloadSource: source }))
         return { ok: true }
       })
       c.rpc.handle('models.download', async (payload: any) => {
@@ -419,12 +430,21 @@ export default {
         if (controllers.has(model.id)) return { started: true }
         const controller = new AbortController()
         controllers.set(model.id, controller)
-        void downloadModel(model, effectiveSource(), modelTarget(storageDir, model), controller.signal, (progress) => {
-          downloadProgress.set(model.id, progress)
-          emit('model-progress', progress)
-        }, tr)
+        const isCurrent = (): boolean => controllers.get(model.id) === controller
+        const previous = downloadTasks.get(model.id)
+        let task: Promise<void>
+        task = (previous ?? Promise.resolve())
+          .catch(() => undefined)
+          .then(() => downloadModel(model, effectiveSource(), modelTarget(storageDir, model), controller.signal, (progress) => {
+            if (!isCurrent()) return
+            downloadProgress.set(model.id, progress)
+            emit('model-progress', progress)
+          }, tr))
           .then(async () => {
-            await storage.writeJson('local-speech.json', { ...readState(), selectedId: model.id })
+            // 已被取消或被新下载取代：旧任务不再回写状态 / 进度
+            if (!isCurrent() || controller.signal.aborted) return
+            await updateState((state) => ({ ...state, selectedId: model.id }))
+            if (!isCurrent() || controller.signal.aborted) return
             // 模型文件是插件自己管理的状态，不进宿主指纹：主动让宿主重建 provider 清单，
             // 否则设置页 / 输入框会一直认为「未配置」。
             speech.refresh()
@@ -434,6 +454,7 @@ export default {
             emit('model-progress', complete)
           })
           .catch((error) => {
+            if (!isCurrent()) return
             downloadProgress.delete(model.id)
             if (controller.signal.aborted) {
               emit('models-changed', { modelId: model.id })
@@ -441,19 +462,31 @@ export default {
               emit('model-error', { modelId: model.id, message: error instanceof Error ? error.message : String(error) })
             }
           })
-          .finally(() => controllers.delete(model.id))
+          .finally(() => {
+            // 旧任务收尾时不能误删取消后重新发起的新 controller / 新任务
+            if (controllers.get(model.id) === controller) controllers.delete(model.id)
+            if (downloadTasks.get(model.id) === task) downloadTasks.delete(model.id)
+          })
+        downloadTasks.set(model.id, task)
+        void task
         return { started: true }
       })
       c.rpc.handle('models.cancel', (payload: any) => {
         const id = String(payload?.modelId ?? '')
-        controllers.get(id)?.abort()
+        const controller = controllers.get(id)
         downloadProgress.delete(id)
+        if (controller) {
+          // 立即移出活动表：取消后马上重新下载不会被误判为「已在下载」
+          controllers.delete(id)
+          controller.abort()
+          emit('models-changed', { modelId: id })
+        }
         return { ok: true }
       })
       c.rpc.handle('models.select', async (payload: any) => {
         const model = validModel(payload?.modelId)
         if (!model || !installed(model)) throw new Error(tr('模型尚未下载完成'))
-        await storage.writeJson('local-speech.json', { ...readState(), selectedId: model.id })
+        await updateState((state) => ({ ...state, selectedId: model.id }))
         speech.refresh()
         emit('models-changed', { modelId: model.id })
         return { ok: true }
@@ -466,8 +499,7 @@ export default {
         if (workerPath === target || workerModelId === model.id) stopWorker()
         if (model.engine === 'sherpa-onnx') await rm(target, { recursive: true, force: true })
         else await unlink(target).catch(() => undefined)
-        const saved = readState()
-        if (saved.selectedId === model.id) await storage.writeJson('local-speech.json', { ...saved, selectedId: '' })
+        await updateState((state) => (state.selectedId === model.id ? { ...state, selectedId: '' } : state))
         speech.refresh()
         emit('models-changed', { modelId: model.id })
         return { ok: true }

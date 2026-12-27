@@ -1,14 +1,29 @@
 /** 防回归：本地识别只经 speech provider 契约注册，模型与下载源只在插件页面管理且默认不随包安装。 */
-import { readFileSync } from 'node:fs'
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MODELS } from './catalog'
 import plugin, { __internals } from './index'
 
-function createContext(config?: Record<string, unknown>) {
+vi.mock('node:fs/promises', () => ({
+  mkdir: vi.fn(async () => undefined),
+  open: vi.fn(async () => ({ write: vi.fn(async () => undefined), close: vi.fn(async () => undefined) })),
+  rename: vi.fn(async () => undefined),
+  rm: vi.fn(async () => undefined),
+  unlink: vi.fn(async () => undefined)
+}))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+function createContext(config?: Record<string, unknown>, stateDir?: string) {
   const registrations: any[] = []
   const methods = new Map<string, (...args: any[]) => any>()
   const writes: Array<{ file: string; value: unknown }> = []
   const requestedDeps: string[][] = []
+  const dir = stateDir ?? '/tmp/opencode/speech-local-test'
   const context = {
     inject: (deps: string[], install: (services: any) => unknown) => {
       requestedDeps.push(deps)
@@ -19,9 +34,15 @@ function createContext(config?: Record<string, unknown>) {
             ? { handle: (name: string, handler: (...args: any[]) => any) => methods.set(name, handler) }
             : dep === 'storage'
               ? {
-                  dir: '/tmp/opencode/speech-local-test',
-                  resolve: (file: string) => `/tmp/opencode/speech-local-test/${file}`,
-                  writeJson: vi.fn(async (file: string, value: unknown) => { writes.push({ file, value }) })
+                  dir,
+                  resolve: (file: string) => join(dir, file),
+                  writeJson: vi.fn(async (file: string, value: unknown) => {
+                    writes.push({ file, value })
+                    if (stateDir) {
+                      await new Promise((resolve) => setTimeout(resolve, 5))
+                      writeFileSync(join(stateDir, file), JSON.stringify(value))
+                    }
+                  })
                 }
               : { emit: vi.fn() }]))
       )
@@ -68,6 +89,39 @@ describe('speech-local plugin contract', () => {
     const listed = await methods.get('models.list')!({}, {})
     expect(listed.selectedId).toBe('whisper-medium-q8')
     expect(listed.downloadSource).toBe('huggingface')
+  })
+
+  it('取消下载后立即重新下载会真正启动新任务', async () => {
+    const { methods } = createContext()
+    const fetchMock = vi.fn((_url: string, init?: { signal?: AbortSignal }) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    const modelId = 'whisper-medium-q8'
+    expect(await methods.get('models.download')!({ modelId }, {})).toEqual({ started: true })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await methods.get('models.cancel')!({ modelId }, {})
+    expect(await methods.get('models.download')!({ modelId }, {})).toEqual({ started: true })
+    // 旧任务清理完成后新任务真正发起下载
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+  })
+
+  it('并发修改设置与删除模型不会互相覆盖状态', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fizz-speech-local-'))
+    const modelId = 'whisper-medium-q8'
+    writeFileSync(join(dir, 'local-speech.json'), JSON.stringify({ selectedId: modelId, downloadSource: 'huggingface' }))
+    try {
+      const { methods } = createContext(undefined, dir)
+      await Promise.all([
+        methods.get('settings.save')!({ downloadSource: 'hf-mirror' }, {}),
+        methods.get('models.remove')!({ modelId }, {})
+      ])
+      const saved = JSON.parse(readFileSync(join(dir, 'local-speech.json'), 'utf8'))
+      expect(saved.downloadSource).toBe('hf-mirror')
+      expect(saved.selectedId || '').toBe('')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('pins every model by immutable revision, exact size, digest, and license', () => {

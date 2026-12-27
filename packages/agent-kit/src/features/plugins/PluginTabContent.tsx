@@ -17,7 +17,7 @@
  * ⚠️ 内容**常挂载**（非活动标签由内容层 `hidden` 藏而不卸，见 `PanelView` 的说明），
  * 所以别在这里做「切换标签就重来一遍」的事 —— 插件面里的状态留在内存里更好。
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { RefreshCw, Settings } from 'lucide-react'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { getToolTab, setToolTabTitle } from '@fizz/agent-kit/shared/lib/tool-tabs'
@@ -27,7 +27,9 @@ import {
 } from '@fizz/agent-kit/shell/layout/panel-view/panel-actions'
 import {
   fetchPluginSettingsEntryMeta,
+  getPluginSettingsEntryMetaVersion,
   openPluginSettingsPage,
+  subscribePluginSettingsEntryMeta,
   type PluginSettingsEntryMeta
 } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
@@ -81,6 +83,11 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
     id: string
     meta: PluginSettingsEntryMeta | null
   } | null>(null)
+  const metaVersion = useSyncExternalStore(
+    subscribePluginSettingsEntryMeta,
+    getPluginSettingsEntryMetaVersion,
+    getPluginSettingsEntryMetaVersion
+  )
   useEffect(() => {
     if (!pluginId) return
     let alive = true
@@ -90,7 +97,7 @@ export function PluginTabContent({ tabKey }: { tabKey: string }) {
     return () => {
       alive = false
     }
-  }, [api, pluginId])
+  }, [api, pluginId, metaVersion])
 
   const meta = metaState && metaState.id === pluginId ? metaState.meta : null
   const hasSettings = Boolean(pluginId && meta?.hasSettings)

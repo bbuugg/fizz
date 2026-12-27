@@ -193,6 +193,8 @@ export class MeshMeetingClient {
   private audioTrack: MediaStreamTrack | null = null
   private screenAudioTrack: MediaStreamTrack | null = null
   private audioMix: AudioMixState | null = null
+  /** 本次共享已提示过「系统声音混音失败」：同一场共享只提示一次 */
+  private systemAudioFallbackNotified = false
   private cameraTrack: MediaStreamTrack | null = null
   private screenTrack: MediaStreamTrack | null = null
   private localAudio = false
@@ -357,6 +359,7 @@ export class MeshMeetingClient {
       next.onended = () => this.handleTrackEnded(next, 'audio')
       this.syncAudioMixSources()
       this.applyAudioSenderToAllPeers()
+      this.warnIfSystemAudioDropped()
       old.stop()
       await this.refreshDevices()
       this.emit()
@@ -413,7 +416,9 @@ export class MeshMeetingClient {
   /** 当前应发给对端的音轨：有共享系统声音时是 WebAudio 混音轨（麦克风 AEC 处理后 + 系统声音） */
   private audioOutTrack(): MediaStreamTrack | null {
     if (this.screenAudioTrack) {
-      if (this.audioMix?.track) return this.audioMix.track
+      // 只有系统声音源确实接进混音图才用混音轨，否则系统声音会被静默丢掉
+      if (this.audioMix?.track && this.audioMix.screenSource) return this.audioMix.track
+      // 没有麦克风时直接把系统声音轨发出去
       if (!this.audioTrack) return this.screenAudioTrack
     }
     return this.audioTrack
@@ -424,13 +429,23 @@ export class MeshMeetingClient {
     for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'audio', track)
   }
 
+  /** 同时有麦克风和系统声音、但混音不可用时只能发一路：提示用户系统声音未能共享 */
+  private warnIfSystemAudioDropped(): void {
+    if (this.systemAudioFallbackNotified) return
+    if (!this.screenAudioTrack || !this.audioTrack) return
+    if (this.audioMix?.track && this.audioMix.screenSource) return
+    this.systemAudioFallbackNotified = true
+    this.onNotice?.('info', '系统声音混音失败，本次共享仅发送麦克风声音，系统声音未能共享')
+  }
+
   /** 初始化混音图（只有拿到共享系统声音轨后才建） */
   private buildAudioMix(): void {
     if (this.audioMix || typeof AudioContext === 'undefined' || typeof MediaStream === 'undefined') {
       return
     }
+    let ctx: AudioContext | null = null
     try {
-      const ctx = new AudioContext()
+      ctx = new AudioContext()
       const dest = ctx.createMediaStreamDestination()
       const track = dest.stream.getAudioTracks()[0]
       if (!track) {
@@ -446,6 +461,7 @@ export class MeshMeetingClient {
       this.audioMix = { ctx, dest, micGain, screenGain, micSource: null, screenSource: null, track }
     } catch (err) {
       console.warn('[meet] 初始化系统声音混音失败：', err)
+      if (ctx) void ctx.close().catch(() => undefined)
     }
   }
 
@@ -471,16 +487,18 @@ export class MeshMeetingClient {
     mix.screenSource = null
     try {
       if (this.audioTrack) {
-        mix.micSource = mix.ctx.createMediaStreamSource(new MediaStream([this.audioTrack]))
-        mix.micSource.connect(mix.micGain)
+        const source = mix.ctx.createMediaStreamSource(new MediaStream([this.audioTrack]))
+        source.connect(mix.micGain)
+        mix.micSource = source
       }
     } catch (err) {
       console.warn('[meet] 接入麦克风混音失败：', err)
     }
     try {
       if (this.screenAudioTrack) {
-        mix.screenSource = mix.ctx.createMediaStreamSource(new MediaStream([this.screenAudioTrack]))
-        mix.screenSource.connect(mix.screenGain)
+        const source = mix.ctx.createMediaStreamSource(new MediaStream([this.screenAudioTrack]))
+        source.connect(mix.screenGain)
+        mix.screenSource = source
       }
     } catch (err) {
       console.warn('[meet] 接入系统声音混音失败：', err)
@@ -494,11 +512,28 @@ export class MeshMeetingClient {
     const mix = this.audioMix
     if (!mix) return
     this.audioMix = null
+    // 逐步清理：某一步 disconnect 抛错不能拦住后面的音轨释放
     try {
       mix.micSource?.disconnect()
+    } catch {
+      // 已清理
+    }
+    try {
       mix.screenSource?.disconnect()
+    } catch {
+      // 已清理
+    }
+    try {
       mix.micGain.disconnect()
+    } catch {
+      // 已清理
+    }
+    try {
       mix.screenGain.disconnect()
+    } catch {
+      // 已清理
+    }
+    try {
       mix.track.stop()
     } catch {
       // 已清理
@@ -508,6 +543,7 @@ export class MeshMeetingClient {
 
   /** 结束系统声音轨道并释放混音图，把发送音轨切回麦克风 */
   private stopScreenAudio(): void {
+    this.systemAudioFallbackNotified = false
     const track = this.screenAudioTrack
     if (!track) return
     this.screenAudioTrack = null
@@ -582,6 +618,7 @@ export class MeshMeetingClient {
       if (this.audioTrack) this.audioTrack.enabled = this.localAudio
       this.syncAudioMixSources()
       this.applyAudioSenderToAllPeers()
+      this.warnIfSystemAudioDropped()
       this.syncLocalPreview()
       this.broadcastMediaState()
       this.emit()
@@ -673,6 +710,7 @@ export class MeshMeetingClient {
         }
         if (screenAudio) {
           this.screenAudioTrack = screenAudio
+          this.systemAudioFallbackNotified = false
           screenAudio.onended = () => {
             if (!this.closed && this.screenAudioTrack === screenAudio) this.stopScreenAudio()
           }
@@ -681,6 +719,7 @@ export class MeshMeetingClient {
         }
         for (const peer of this.peers.values()) this.replaceSenderTrack(peer, 'video', this.screenTrack)
         this.applyAudioSenderToAllPeers()
+        this.warnIfSystemAudioDropped()
         this.syncLocalPreview()
         this.broadcastMediaState()
         this.emit()

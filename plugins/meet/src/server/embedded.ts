@@ -44,6 +44,15 @@ interface TrackedSocket extends WebSocket {
 const WS_OPEN = 1
 const HEARTBEAT_MS = 30_000
 
+/** 从升级请求 URL 提取房间连接参数（房间号 / 昵称 / 密码，与外部信令服务器保持一致） */
+export function buildRoomConnectionQuery(url: URL): Record<string, string> {
+  return {
+    room: url.searchParams.get('room') ?? '',
+    name: url.searchParams.get('name') ?? '',
+    password: url.searchParams.get('password') ?? ''
+  }
+}
+
 function rejectUpgrade(socket: Duplex, status: number, text: string): void {
   try {
     socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
@@ -140,7 +149,7 @@ export async function startEmbeddedSignalingServer(
       return
     }
     const conn: HubConnection = {
-      query: { room: roomParam, name: url.searchParams.get('name') ?? '' },
+      query: buildRoomConnectionQuery(url),
       send(data) {
         if (ws.readyState === WS_OPEN) ws.send(data)
       },

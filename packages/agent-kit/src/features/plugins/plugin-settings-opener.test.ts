@@ -11,6 +11,7 @@ vi.mock('@fizz/agent-kit/shared/lib/tool-tabs', () => ({
 
 import {
   fetchPluginSettingsEntryMeta,
+  invalidatePluginSettingsEntryMetaCache,
   openPluginSettingsPage,
   registerPluginSettingsOpener,
   resetPluginSettingsOpenerForTest
@@ -58,5 +59,34 @@ describe('plugin-settings-opener', () => {
     expect(missing).toBeNull()
     expect(listGlobalPlugins).toHaveBeenCalledTimes(1)
     expect(await fetchPluginSettingsEntryMeta(null, 'none')).toBeNull()
+  })
+
+  it('首次读取失败不写入缓存，下次调用会重新拉取', async () => {
+    const listGlobalPlugins = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('plugin runtime not ready'))
+      .mockResolvedValueOnce({
+        plugins: [{ id: 'meet', name: 'Meet', manifest: { settings: [{ id: 'a' }] } }],
+        ui: {}
+      })
+    const api = { listGlobalPlugins } as unknown as Parameters<typeof fetchPluginSettingsEntryMeta>[0]
+
+    expect(await fetchPluginSettingsEntryMeta(api, 'meet')).toBeNull()
+    const meta = await fetchPluginSettingsEntryMeta(api, 'meet')
+    expect(meta?.hasSettings).toBe(true)
+    expect(listGlobalPlugins).toHaveBeenCalledTimes(2)
+  })
+
+  it('显式失效后重新拉取插件清单', async () => {
+    const listGlobalPlugins = vi.fn(async () => ({
+      plugins: [{ id: 'meet', name: 'Meet', manifest: { settings: [{ id: 'a' }] } }],
+      ui: {}
+    }))
+    const api = { listGlobalPlugins } as unknown as Parameters<typeof fetchPluginSettingsEntryMeta>[0]
+
+    await fetchPluginSettingsEntryMeta(api, 'meet')
+    invalidatePluginSettingsEntryMetaCache()
+    await fetchPluginSettingsEntryMeta(api, 'meet')
+    expect(listGlobalPlugins).toHaveBeenCalledTimes(2)
   })
 })

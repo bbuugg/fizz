@@ -39,14 +39,35 @@ interface PendingPick {
   canShareSystemAudio: boolean
 }
 
+/** 仍在 `getSources()` 阶段、尚未写入 `pending` 的请求 */
+interface OpeningPick {
+  requestId: number
+  respond: DisplayCallback
+}
+
 interface PickerOptions {
   getParentWindow?: () => BrowserWindow | null
 }
 
 const THUMBNAIL_SIZE = { width: 320, height: 180 }
 let pending: PendingPick | null = null
+let opening: OpeningPick | null = null
 let requestSeq = 0
 let ipcRegistered = false
+
+/** 同一个请求的 callback 只回调一次，避免被取代与异步失败各调一遍 */
+function onceCallback(callback: DisplayCallback): DisplayCallback {
+  let called = false
+  return (streams) => {
+    if (called) return
+    called = true
+    try {
+      callback(streams)
+    } catch {
+      // 请求方 frame 已销毁
+    }
+  }
+}
 
 function sourceKind(source: DesktopCapturerSource): 'screen' | 'window' {
   return source.id.startsWith('window:') ? 'window' : 'screen'
@@ -123,24 +144,43 @@ async function openPicker(
   canShareSystemAudio: boolean,
   opts: PickerOptions
 ): Promise<void> {
-  // 同一时刻只保留一个选择器：旧请求按取消处理
-  if (pending) finishPick(null)
-  const sources = await desktopCapturer.getSources({
-    types: ['screen', 'window'],
-    thumbnailSize: THUMBNAIL_SIZE,
-    fetchWindowIcons: false
-  })
-  if (!sources.length || target.isDestroyed()) {
-    callback(null)
-    return
-  }
   const requestId = ++requestSeq
-  pending = { requestId, callback, sources, target, canShareSystemAudio }
-  target.send(DISPLAY_PICKER_IPC.request, {
-    requestId,
-    sources: sources.map(toSourceInfo),
-    canShareSystemAudio
-  })
+  const respond = onceCallback(callback)
+  // 同一时刻只保留一个选择器：已打开的和仍在抓来源的旧请求都按取消处理
+  if (pending) finishPick(null)
+  if (opening) {
+    const previous = opening
+    opening = null
+    previous.respond(null)
+  }
+  const current: OpeningPick = { requestId, respond }
+  opening = current
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: THUMBNAIL_SIZE,
+      fetchWindowIcons: false
+    })
+    // 已被更新的请求取代（取消已回调）：不能再写 pending 或发请求
+    if (opening !== current) return
+    opening = null
+    if (!sources.length || target.isDestroyed()) {
+      respond(null)
+      return
+    }
+    pending = { requestId, callback: respond, sources, target, canShareSystemAudio }
+    target.send(DISPLAY_PICKER_IPC.request, {
+      requestId,
+      sources: sources.map(toSourceInfo),
+      canShareSystemAudio
+    })
+  } catch (err) {
+    if (opening === current) opening = null
+    // 只清理属于本请求的 pending；并发失败不得取消新打开的选择器
+    if (pending?.requestId === requestId) finishPick(null)
+    else respond(null)
+    console.warn('[display-picker] 打开屏幕/窗口选择器失败：', err)
+  }
 }
 
 /** 给默认 session 装上 getDisplayMedia 处理器（app ready 后调用一次） */
@@ -168,10 +208,6 @@ export function installDisplayMediaPicker(opts: PickerOptions): void {
     }
     // Electron 系统音频 loopback 目前仅 Windows 支持
     const canShareSystemAudio = request.audioRequested && process.platform === 'win32'
-    void openPicker(respond, target, canShareSystemAudio, opts).catch((err) => {
-      console.warn('[display-picker] 打开屏幕/窗口选择器失败：', err)
-      if (pending) finishPick(null)
-      respond(null)
-    })
+    void openPicker(respond, target, canShareSystemAudio, opts)
   })
 }

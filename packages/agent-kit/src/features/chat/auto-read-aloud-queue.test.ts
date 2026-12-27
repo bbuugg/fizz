@@ -142,16 +142,40 @@ describe('AutoReadAloudQueue 预取播放', () => {
     expect(h.prepareCalls).toEqual(['k1', 'k2'])
   })
 
-  it('预取段数为 0 时不预取，全部走普通合成播放', async () => {
+  it('预取段数为 0 时不预取后续段，当前段仍走可保存 prepared 的准备路径', async () => {
     const h = createHarness({ prefetchCount: 0 })
     h.queue.enqueue('第一段', 'k1')
     h.queue.enqueue('第二段', 'k2')
     await tick()
-    expect(h.prepareCalls).toEqual([])
-    expect(h.speakDirectCalls).toEqual(['k1'])
-    h.finishDirect('k1')
+    // 只准备当前段，不预取后面的 k2
+    expect(h.prepareCalls).toEqual(['k1'])
+    expect(h.speakDirectCalls).toEqual([])
+    h.resolvePrepare('k1')
     await tick()
-    expect(h.speakDirectCalls).toEqual(['k1', 'k2'])
+    expect(h.playPreparedCalls).toEqual(['k1'])
+    h.finishPlayPrepared('k1')
+    await tick()
+    expect(h.prepareCalls).toEqual(['k1', 'k2'])
+    expect(h.playPreparedCalls).toEqual(['k1'])
+    h.resolvePrepare('k2')
+    await tick()
+    expect(h.playPreparedCalls).toEqual(['k1', 'k2'])
+  })
+
+  it('预取段数为 0 时暂停恢复复用已准备的当前段，不重新合成', async () => {
+    const h = createHarness({ prefetchCount: 0 })
+    h.queue.enqueue('第一段', 'k1')
+    await tick()
+    h.resolvePrepare('k1')
+    await tick()
+    expect(h.playPreparedCalls).toEqual(['k1'])
+    h.setPauseCheckpoint({ seconds: 2 })
+    h.queue.pause()
+    h.queue.resume()
+    await tick()
+    expect(h.prepareCalls).toEqual(['k1'])
+    expect(h.playPreparedCalls).toEqual(['k1', 'k1'])
+    expect(h.playPreparedResumes).toEqual([undefined, { seconds: 2 }])
   })
 
   it('设置调小预取段数只取消后续超出窗口的预取，不动正在播的当前段', async () => {
@@ -229,7 +253,7 @@ describe('AutoReadAloudQueue 预取播放', () => {
   })
 
   it('onActiveChange 跟踪当前朗读段，播完与 stop 都会清空', async () => {
-    const h = createHarness({ prefetchCount: 0 })
+    const h = createHarness({ prefetchCount: 0, providerId: 'browser', prefetchable: false })
     h.queue.enqueue('第一段', 'k1')
     h.queue.enqueue('第二段', 'k2')
     await tick()
@@ -247,7 +271,7 @@ describe('AutoReadAloudQueue 预取播放', () => {
   })
 
   it('stop 后立即入队的新段仍能重新开始朗读', async () => {
-    const h = createHarness({ prefetchCount: 0 })
+    const h = createHarness({ prefetchCount: 0, providerId: 'browser', prefetchable: false })
     h.queue.enqueue('第一段', 'k1')
     await tick()
     expect(h.speakDirectCalls).toEqual(['k1'])
@@ -315,7 +339,7 @@ describe('AutoReadAloudQueue 预取播放', () => {
   })
 
   it('用户停止会清空断点，再次入队从新开始', async () => {
-    const h = createHarness({ prefetchCount: 0 })
+    const h = createHarness({ prefetchCount: 0, providerId: 'browser', prefetchable: false })
     h.queue.enqueue('第一段', 'k1')
     await tick()
     h.setPauseCheckpoint({ seconds: 5 })

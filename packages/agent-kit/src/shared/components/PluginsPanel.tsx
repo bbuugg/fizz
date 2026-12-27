@@ -95,6 +95,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openFilesTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { refreshPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
+import { invalidatePluginSettingsEntryMetaCache } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import {
   refreshSpeechProviders,
   useSpeechProviders
@@ -1601,6 +1602,7 @@ export function PluginsPanel({
    */
   const refreshSurfaces = (): void => {
     refreshPluginSurfaces(app)
+    invalidatePluginSettingsEntryMetaCache()
     // 插件的增删 / 启停同样会改变语音服务清单（注册 / 注销 provider），一并强制对账
     void refreshSpeechProviders(true)
     void refreshTtsProviders(true)

@@ -235,23 +235,37 @@ export class AutoReadAloudQueue<TPrepared> {
           if (cachedPrepared !== undefined) {
             this.currentPrepared = cachedPrepared
             await this.deps.playPrepared(cachedPrepared, signal, resume)
-          } else if (slot && !slot.controller.signal.aborted) {
-            try {
-              const prepared = await slot.promise
+          } else {
+            const failId = this.failId(item.key, providerId)
+            let prepared: TPrepared | undefined
+            if (slot && !slot.controller.signal.aborted) {
+              try {
+                prepared = await slot.promise
+              } catch {
+                if (!this.isActive(gen, signal)) return
+                if (slot.controller.signal.aborted) {
+                  this.currentItem = null
+                  this.currentPrepared = null
+                  continue
+                }
+              }
+            } else if (this.deps.isPrefetchable(providerId) && !this.failed.has(failId)) {
+              // 预取窗口为 0 / 预取被取消时，当前段仍走可保存 prepared 的准备路径，
+              // 暂停恢复时复用已合成分段，不必重新合成。
+              try {
+                prepared = await this.deps.prepare(item, providerId, signal)
+              } catch {
+                if (!this.isActive(gen, signal)) return
+                this.failed.add(failId)
+              }
+            }
+            if (prepared !== undefined) {
               if (!this.isActive(gen, signal)) return
               this.currentPrepared = prepared
               await this.deps.playPrepared(prepared, signal, resume)
-            } catch (error) {
-              if (!this.isActive(gen, signal)) return
-              if (slot.controller.signal.aborted) {
-                this.currentItem = null
-                this.currentPrepared = null
-                continue
-              }
+            } else {
               await this.deps.speakDirect(item, providerId, signal, resume)
             }
-          } else {
-            await this.deps.speakDirect(item, providerId, signal, resume)
           }
         } catch {
           // 自动朗读不弹错误 toast，单段失败不阻塞后面的段。

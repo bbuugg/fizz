@@ -239,6 +239,49 @@ it('共享系统声音与麦克风经 WebAudio 混成一路发送，停止共享
   expect(close).toHaveBeenCalled()
 })
 
+it('系统声音接入混音失败时不发送无声混音轨，退回麦克风并提示', async () => {
+  const video = { kind: 'video', readyState: 'live', stop: vi.fn(), onended: null }
+  const screenAudio = { kind: 'audio', readyState: 'live', stop: vi.fn(), onended: null }
+  const mixTrack = { kind: 'audio', stop: vi.fn() }
+  const mic = { kind: 'audio', enabled: true }
+  const capture = vi.fn(async () => ({
+    getVideoTracks: () => [video],
+    getAudioTracks: () => [screenAudio],
+    getTracks: () => [video, screenAudio]
+  }))
+  let sourceCalls = 0
+  vi.stubGlobal('window', { fizzDisplayPicker: {} })
+  vi.stubGlobal('navigator', {
+    userAgent: 'Windows',
+    mediaDevices: { getUserMedia: vi.fn(), getDisplayMedia: capture }
+  })
+  vi.stubGlobal('MediaStream', class {
+    tracks = new Set<MediaStreamTrack>()
+    getTracks() { return [...this.tracks] }
+    addTrack(track: MediaStreamTrack) { this.tracks.add(track) }
+    removeTrack(track: MediaStreamTrack) { this.tracks.delete(track) }
+  })
+  vi.stubGlobal('AudioContext', class {
+    createMediaStreamDestination() { return { stream: { getAudioTracks: () => [mixTrack] } } }
+    createGain() { return { gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() } }
+    createMediaStreamSource() {
+      sourceCalls += 1
+      // 麦克风源正常，系统声音源接入失败
+      if (sourceCalls > 1) throw new Error('screen audio source failed')
+      return { connect: vi.fn(), disconnect: vi.fn() }
+    }
+    async resume() {}
+    async close() {}
+  })
+  const notices: Array<{ kind: string; text: string }> = []
+  const client = makeClient((kind, text) => notices.push({ kind, text }))
+  Object.assign(client, { audioTrack: mic, localAudio: true })
+  await client.toggleScreen()
+  expect((client as unknown as { audioOutTrack(): unknown }).audioOutTrack()).toBe(mic)
+  expect(notices.some((item) => item.kind === 'info' && item.text.includes('系统声音'))).toBe(true)
+  await client.toggleScreen(false)
+})
+
 it('麦克风采集约束开启回声消除 / 降噪 / 自动增益', async () => {
   const audio = { kind: 'audio', readyState: 'live', enabled: true, stop: vi.fn(), onended: null }
   const getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [audio] }))
@@ -254,6 +297,36 @@ it('麦克风采集约束开启回声消除 / 降噪 / 自动增益', async () =
   expect(getUserMedia.mock.calls[0]?.[0]).toMatchObject({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
   })
+})
+
+it('系统声音混音不可用且同时有麦克风时退回麦克风并提示系统声音未能共享', async () => {
+  const video = { kind: 'video', readyState: 'live', stop: vi.fn(), onended: null }
+  const screenAudio = { kind: 'audio', readyState: 'live', stop: vi.fn(), onended: null }
+  const mic = { kind: 'audio', enabled: true }
+  const capture = vi.fn(async () => ({
+    getVideoTracks: () => [video],
+    getAudioTracks: () => [screenAudio],
+    getTracks: () => [video, screenAudio]
+  }))
+  vi.stubGlobal('window', { fizzDisplayPicker: {} })
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    mediaDevices: { getUserMedia: vi.fn(), getDisplayMedia: capture }
+  })
+  vi.stubGlobal('MediaStream', class {
+    tracks = new Set<MediaStreamTrack>()
+    getTracks() { return [...this.tracks] }
+    addTrack(track: MediaStreamTrack) { this.tracks.add(track) }
+    removeTrack(track: MediaStreamTrack) { this.tracks.delete(track) }
+  })
+  vi.stubGlobal('AudioContext', undefined)
+  const notices: Array<{ kind: string; text: string }> = []
+  const client = makeClient((kind, text) => notices.push({ kind, text }))
+  Object.assign(client, { audioTrack: mic, localAudio: true })
+  await client.toggleScreen()
+  expect((client as unknown as { audioOutTrack(): unknown }).audioOutTrack()).toBe(mic)
+  expect(notices.some((item) => item.kind === 'info' && item.text.includes('系统声音'))).toBe(true)
+  await client.toggleScreen(false)
 })
 
 it('Windows 桌面壳共享屏幕时请求系统声音并在停止共享后释放音轨', async () => {

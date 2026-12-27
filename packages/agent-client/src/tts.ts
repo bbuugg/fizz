@@ -267,11 +267,13 @@ export interface TtsPrepareOptions {
   providers: readonly TtsProviderInfo[]
   synthesize: (input: TtsSynthesizeInput, signal: AbortSignal) => Promise<TtsSynthesizeResult>
   pluginOptions?: Omit<TtsSynthesizeInput, 'text' | 'providerId'>
+  /** 首段合成的起始分段下标（断点续播时直接从目标段开始，不必先合成第 0 段） */
+  startChunkIndex?: number
   signal?: AbortSignal
 }
 
 /**
- * 分段后的朗读素材：第一段已合成（可以立即开播），后续段按需合成并缓存。
+ * 分段后的朗读素材：首段已合成（可以立即开播），后续段按需合成并缓存。
  *
  * 这样长文本不必等整段合成完才出声：播放第一段的同时预取下一段，暂停恢复时已合成的分段直接复用。
  */
@@ -279,8 +281,10 @@ export interface TtsPreparedSpeech {
   providerId: string
   /** 切分后的文本分段，与音频分段一一对应 */
   segments: string[]
-  /** 第一段已合成的音频 */
+  /** 已合成的首段音频 */
   first: TtsPreparedAudio
+  /** `first` 对应的分段下标（缺省为 0；断点续播时可能是起始段） */
+  firstChunkIndex?: number
   /** 按需合成第 index 段（带缓存与并发去重） */
   chunkAt: (index: number, signal: AbortSignal) => Promise<TtsPreparedAudio>
 }
@@ -352,11 +356,17 @@ export async function synthesizeTtsAudio(options: TtsPrepareOptions): Promise<Tt
     return promise
   }
 
-  const first = await synthesizeIndex(0, options.signal ?? new AbortController().signal)
+  const requestedStart =
+    typeof options.startChunkIndex === 'number' && Number.isFinite(options.startChunkIndex)
+      ? Math.floor(options.startChunkIndex)
+      : 0
+  const firstChunkIndex = Math.min(Math.max(0, requestedStart), segments.length - 1)
+  const first = await synthesizeIndex(firstChunkIndex, options.signal ?? new AbortController().signal)
   return {
     providerId: id,
     segments,
     first,
+    firstChunkIndex,
     chunkAt: (index, signal) => synthesizeIndex(index, signal)
   }
 }
@@ -526,7 +536,10 @@ export class TtsPlaybackController {
               // 预取下一段：成功会进缓存，失败留给真正需要时再重试
               void speech.chunkAt(index + 1, internal.signal).catch(() => {})
             }
-            const chunk = index === 0 ? speech.first : await speech.chunkAt(index, internal.signal)
+            const chunk =
+              index === (speech.firstChunkIndex ?? 0)
+                ? speech.first
+                : await speech.chunkAt(index, internal.signal)
             if (finished) return
             await playChunk(chunk, index, index === startIndex ? options?.resume?.seconds : undefined)
           }
@@ -560,6 +573,9 @@ export class TtsPlaybackController {
           providers: options.providers,
           synthesize: options.synthesize,
           ...(options.pluginOptions ? { pluginOptions: options.pluginOptions } : {}),
+          ...(typeof options.resume?.chunkIndex === 'number'
+            ? { startChunkIndex: options.resume.chunkIndex }
+            : {}),
           signal
         }),
         {

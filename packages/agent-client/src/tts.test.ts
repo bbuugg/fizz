@@ -328,6 +328,70 @@ describe('TTS long text segmentation', () => {
     expect(playback.getState()).toBe('ended')
   })
 
+  it('断点续播直接从目标分段开始合成，不先合成第 0 段', async () => {
+    const calls: string[] = []
+    const smallProvider: TtsProviderInfo = {
+      ...provider,
+      id: 'small',
+      capabilities: { ...provider.capabilities, maxTextChars: 7 }
+    }
+    const prepared = await synthesizeTtsAudio({
+      text: '一二三四五六。七八九十十一。',
+      providerId: 'small',
+      providers: [smallProvider],
+      startChunkIndex: 1,
+      synthesize: async (input) => {
+        calls.push(input.text)
+        return {
+          providerId: 'small', providerName: 'Small', format: 'mp3',
+          audioBase64: base64Utf8(input.text), mime: 'audio/mpeg'
+        }
+      }
+    })
+    expect(calls).toEqual(['七八九十十一。'])
+    expect(prepared.firstChunkIndex).toBe(1)
+    expect(new TextDecoder().decode(prepared.first.bytes)).toBe('七八九十十一。')
+
+    // 通过 speak 续播同样不会为第 0 段发合成请求
+    const audios: Array<{ onended: (() => void) | null }> = []
+    vi.stubGlobal('Audio', class {
+      currentTime = 0
+      readyState = 4
+      onplaying: (() => void) | null = null
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      constructor(_src: string) { audios.push(this) }
+      play = vi.fn(async () => {})
+      pause = vi.fn()
+      removeAttribute = vi.fn()
+      load = vi.fn()
+      addEventListener = vi.fn()
+      removeEventListener = vi.fn()
+    })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:resume')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const speakCalls: string[] = []
+    const playback = new TtsPlaybackController()
+    const done = playback.speak({
+      text: '一二三四五六。七八九十十一。',
+      providerId: 'small',
+      providers: [smallProvider],
+      resume: { chunkIndex: 1, seconds: 0 },
+      synthesize: async (input) => {
+        speakCalls.push(input.text)
+        return {
+          providerId: 'small', providerName: 'Small', format: 'mp3',
+          audioBase64: base64Utf8(input.text), mime: 'audio/mpeg'
+        }
+      }
+    })
+    await vi.waitFor(() => expect(audios).toHaveLength(1))
+    expect(speakCalls).toEqual(['七八九十十一。'])
+    audios[0]!.onended?.()
+    await done
+    expect(playback.getState()).toBe('ended')
+  })
+
   it('pauses and resumes at the chunk boundary', async () => {
     const audios: Array<{
       currentTime: number
