@@ -81,6 +81,22 @@ describe('state ws broadcast', () => {
     expect(reconnected.frames()[0]?.snapshots?.conversations).toEqual(f.conversations)
   })
 
+  it('应用层心跳：收到 ping 回 pong', async () => {
+    const { handleStateUpgrade } = await import('./state-ws')
+    const client = new Client()
+    handleStateUpgrade(
+      { client } as unknown as IncomingMessage,
+      {} as Duplex,
+      Buffer.alloc(0),
+      new URL('http://localhost/api/state'),
+      false,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    client.send.mockClear()
+    client.emit('message', JSON.stringify({ type: 'ping' }))
+    expect(client.frames()).toMatchObject([{ type: 'pong' }])
+  })
+
   it('flush 未结束时不重入，期间标脏在下一批补发', async () => {
     await import('./state-ws')
     let release!: (value: { available: boolean }) => void

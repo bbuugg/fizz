@@ -312,6 +312,21 @@ function onConnect(ws: WebSocket): void {
   clients.add(ws)
   initializing.add(ws)
   void sendInit(ws)
+  // 应用层心跳：客户端定时发 ping，任何回帧都算连接存活（桌面 IPC 桥靠它发现半死连接）
+  ws.on('message', (raw: unknown) => {
+    let text = ''
+    if (typeof raw === 'string') text = raw
+    else if (Buffer.isBuffer(raw)) text = raw.toString('utf8')
+    else if (Array.isArray(raw)) text = Buffer.concat(raw).toString('utf8')
+    else return
+    let msg: { type?: unknown } | null = null
+    try {
+      msg = JSON.parse(text) as { type?: unknown }
+    } catch {
+      return
+    }
+    if (msg?.type === 'ping') send(ws, { type: 'pong', at: Date.now() })
+  })
   ws.on('close', () => {
     clients.delete(ws)
     initializing.delete(ws)
