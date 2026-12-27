@@ -74,8 +74,12 @@ async function handle(message) {
       const speakers = Math.max(1, Number(tts.numSpeakers) || 1)
       const sid = Math.max(0, Math.min(speakers - 1, Math.round(Number(message.sid) || 0)))
       const speed = Math.max(0.5, Math.min(2, Number(message.speed) || 1))
+      // Electron ≥21 的 V8 memory cage 禁止 external buffer（N-API 外部 ArrayBuffer），
+      // 而 sherpa-onnx-node 默认用它返回 samples，会抛「External buffers are not allowed」。
+      // 关掉后由 addon 把采样拷进普通 ArrayBuffer，代价只是一次拷贝。
       const audio = tts.generate({
         text,
+        enableExternalBuffer: false,
         generationConfig: new sherpa.GenerationConfig({ sid, speed, silenceScale: 0.2 })
       })
       return {

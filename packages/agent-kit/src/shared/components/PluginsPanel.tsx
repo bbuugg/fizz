@@ -138,12 +138,97 @@ function messageOf(err: unknown): string {
 const MAX_PLUGIN_PACKAGE_BYTES = 20 * 1024 * 1024
 const MAX_PLUGIN_FILES = 400
 
+/** 待二次确认弹窗里展示的插件卡片信息（插件库 / 本地目录 / 压缩包共用同一套字段） */
+type InstallPreview = Pick<
+  PluginCatalogItem,
+  'name' | 'description' | 'version' | 'icon' | 'i18n'
+> & { id?: string }
+
+/** 与服务端 loader 的图标类型表一致：icon 是插件目录内相对路径时，前端预览也转 data URI */
+const ICON_MIME_BY_EXT: Record<string, string> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon'
+}
+
+/**
+ * 从本地挑选的插件文件里读 `plugin.json`，生成与插件库一致的二次确认卡片信息。
+ *
+ * 服务端体检（完整 manifest 校验）仍要等确认后才做；这里只是尽量还原图标 / 名称 / 描述 / 版本，
+ * 读不到或格式不对就退回文件名，不影响正常安装。
+ */
+async function parseManifestPreview(
+  getBytes: (path: string) => Promise<Uint8Array | undefined> | Uint8Array | undefined,
+  fallbackName: string
+): Promise<InstallPreview> {
+  const raw = await getBytes('plugin.json')
+  if (!raw) return { name: fallbackName }
+  let record: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(raw))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { name: fallbackName }
+    record = parsed as Record<string, unknown>
+  } catch {
+    return { name: fallbackName }
+  }
+  const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+  const name = text(record.name) || fallbackName
+  const id = text(record.id)
+  const description = text(record.description)
+  const version = text(record.version)
+  const i18n =
+    record.i18n && typeof record.i18n === 'object' && !Array.isArray(record.i18n)
+      ? (record.i18n as PluginMessages)
+      : undefined
+  let icon: string | undefined
+  const iconRaw = text(record.icon)
+  if (iconRaw) {
+    if (iconRaw.startsWith('data:image/')) {
+      if (iconRaw.length <= 64_000) icon = iconRaw
+    } else if (!iconRaw.startsWith('data:') && !/^[a-z][a-z0-9+.-]*:/i.test(iconRaw)) {
+      const rel = iconRaw.replace(/\\/g, '/').replace(/^\.\//, '')
+      if (
+        rel &&
+        !rel.startsWith('/') &&
+        !rel.split('/').some((part) => !part || part === '.' || part === '..')
+      ) {
+        const mime = ICON_MIME_BY_EXT[`.${rel.split('.').pop()?.toLowerCase() ?? ''}`]
+        const bytes = mime ? await getBytes(rel) : undefined
+        if (mime && bytes && bytes.byteLength <= 48 * 1024) {
+          const uri =
+            mime === 'image/svg+xml'
+              ? `data:image/svg+xml,${encodeURIComponent(new TextDecoder().decode(bytes))}`
+              : `data:${mime};base64,${bytesToBase64(bytes)}`
+          if (uri.length <= 64_000) icon = uri
+        }
+      }
+    }
+  }
+  return {
+    ...(id ? { id } : {}),
+    name,
+    ...(description ? { description } : {}),
+    ...(version ? { version } : {}),
+    ...(icon ? { icon } : {}),
+    ...(i18n ? { i18n } : {})
+  }
+}
+
 /** 待二次确认的安装来源：选择 / 填完后先落到这里，确认后才真正启动安装任务 */
 type PendingInstall =
   | { kind: 'catalog'; item: PluginCatalogItem }
   | { kind: 'git'; url: string }
-  | { kind: 'directory'; rootName: string; entries: Array<{ file: File; path: string }> }
-  | { kind: 'zip'; archive: File }
+  | {
+      kind: 'directory'
+      rootName: string
+      entries: Array<{ file: File; path: string }>
+      preview: InstallPreview
+    }
+  | { kind: 'zip'; archive: File; preview: InstallPreview }
 
 /** 从目录选择的文件清单里筛出可安装文件（跳过隐藏文件与 node_modules） */
 function prepareDirectoryEntries(
@@ -1852,7 +1937,7 @@ export function PluginsPanel({
   const installDirectory = async (
     pending: Extract<PendingInstall, { kind: 'directory' }>
   ): Promise<void> => {
-    await submitInstall(pending.rootName, async () =>
+    await submitInstall(pluginNameOf(pending.preview.i18n, pending.preview.name), async () =>
       Promise.all(
         pending.entries.map(async ({ file, path }) => ({
           path,
@@ -1863,86 +1948,109 @@ export function PluginsPanel({
   }
 
   /**
-   * **安装压缩包**：前端用 fflate 解压成与服务端相同的 `files[]` 清单，再走同一条安装接口。
+   * 用 fflate 解压插件包并整理成「相对插件根目录的路径 → 字节」。
    *
    * 兼容「zip 里直接是 plugin.json」和「zip 里套了一层插件目录」两种结构；隐藏文件、
    * `node_modules`、`__MACOSX` 一律跳过。解压前按 entry 的原始大小拦截，防 zip bomb。
+   * 二次确认弹窗的预览与真正安装共用这一份逻辑，避免两边剥离外层目录的规则不一致。
    */
-  const installZip = async (archive: File): Promise<void> => {
+  const unzipPluginArchive = async (archive: File): Promise<Map<string, Uint8Array>> => {
+    const maxMb = Math.round(MAX_PLUGIN_PACKAGE_BYTES / 1024 / 1024)
+    let total = 0
+    let count = 0
+    let unzipped: Record<string, Uint8Array>
+    try {
+      unzipped = unzipSync(new Uint8Array(await archive.arrayBuffer()), {
+        filter(file) {
+          const name = file.name.replace(/\\/g, '/')
+          if (!name || name.endsWith('/')) return false
+          const segments = name.split('/')
+          if (
+            segments.some(
+              (part) =>
+                !part ||
+                part === '__MACOSX' ||
+                part.startsWith('.') ||
+                part === 'node_modules'
+            )
+          ) {
+            return false
+          }
+          count += 1
+          total += file.originalSize
+          if (count > MAX_PLUGIN_FILES) {
+            throw new Error(tr('文件太多：上限 {count} 个', { count: MAX_PLUGIN_FILES }))
+          }
+          if (total > MAX_PLUGIN_PACKAGE_BYTES) {
+            throw new Error(tr('插件包解压后太大：超过 {size}MB 上限', { size: maxMb }))
+          }
+          return true
+        }
+      })
+    } catch (err) {
+      throw new Error(tr('压缩包无法解压：{error}', { error: messageOf(err) }))
+    }
+
+    // 统一路径分隔符并挡掉越界 / 点号段（服务端还会再校验一遍）
+    const files = new Map<string, Uint8Array>()
+    for (const [rawName, bytes] of Object.entries(unzipped)) {
+      const name = rawName.replace(/\\/g, '/').replace(/^\.\//, '')
+      if (!name || name.startsWith('/')) continue
+      const segments = name.split('/')
+      if (segments.some((part) => !part || part === '.' || part === '..')) continue
+      files.set(name, bytes)
+    }
+    if (!files.size) throw new Error(tr('压缩包里没有可安装的文件'))
+
+    // 去掉外层目录（zip 时选了文件夹）：逐层剥到 plugin.json 所在的那一层
+    let prefix = ''
+    while (!files.has(`${prefix}plugin.json`)) {
+      const firsts = new Set(
+        [...files.keys()].map((name) => name.slice(prefix.length).split('/')[0] ?? '')
+      )
+      if (firsts.size !== 1) break
+      const only = [...firsts][0]
+      if (!only) break
+      prefix += `${only}/`
+    }
+    if (!files.has(`${prefix}plugin.json`)) {
+      throw new Error(tr('压缩包根目录缺少 plugin.json'))
+    }
+    const stripped = new Map<string, Uint8Array>()
+    for (const [name, bytes] of files) {
+      if (name.startsWith(prefix) && name.length > prefix.length) {
+        stripped.set(name.slice(prefix.length), bytes)
+      }
+    }
+    return stripped
+  }
+
+  /** 压缩包的二次确认预览：读不到清单就退回压缩包文件名 */
+  const previewZip = async (archive: File, fallbackName: string): Promise<InstallPreview> => {
+    try {
+      const files = await unzipPluginArchive(archive)
+      return await parseManifestPreview((path) => files.get(path), fallbackName)
+    } catch {
+      return { name: fallbackName }
+    }
+  }
+
+  /**
+   * **安装压缩包**：前端用 fflate 解压成与服务端相同的 `files[]` 清单，再走同一条安装接口。
+   */
+  const installZip = async (archive: File, displayName: string): Promise<void> => {
     if (!api || !ready) return
     const maxMb = Math.round(MAX_PLUGIN_PACKAGE_BYTES / 1024 / 1024)
     if (archive.size > MAX_PLUGIN_PACKAGE_BYTES) {
       toast.error(tr('插件包太大：超过 {size}MB 上限', { size: maxMb }))
       return
     }
-    const zipName = archive.name.replace(/\.zip$/i, '') || tr('插件')
-    await submitInstall(zipName, async () => {
-      let total = 0
-      let count = 0
-      let unzipped: Record<string, Uint8Array>
-      try {
-        unzipped = unzipSync(new Uint8Array(await archive.arrayBuffer()), {
-          filter(file) {
-            const name = file.name.replace(/\\/g, '/')
-            if (!name || name.endsWith('/')) return false
-            const segments = name.split('/')
-            if (
-              segments.some(
-                (part) =>
-                  !part ||
-                  part === '__MACOSX' ||
-                  part.startsWith('.') ||
-                  part === 'node_modules'
-              )
-            ) {
-              return false
-            }
-            count += 1
-            total += file.originalSize
-            if (count > MAX_PLUGIN_FILES) {
-              throw new Error(tr('文件太多：上限 {count} 个', { count: MAX_PLUGIN_FILES }))
-            }
-            if (total > MAX_PLUGIN_PACKAGE_BYTES) {
-              throw new Error(tr('插件包解压后太大：超过 {size}MB 上限', { size: maxMb }))
-            }
-            return true
-          }
-        })
-      } catch (err) {
-        throw new Error(tr('压缩包无法解压：{error}', { error: messageOf(err) }))
-      }
-
-      // 统一路径分隔符并挡掉越界 / 点号段（服务端还会再校验一遍）
-      const files = new Map<string, Uint8Array>()
-      for (const [rawName, bytes] of Object.entries(unzipped)) {
-        const name = rawName.replace(/\\/g, '/').replace(/^\.\//, '')
-        if (!name || name.startsWith('/')) continue
-        const segments = name.split('/')
-        if (segments.some((part) => !part || part === '.' || part === '..')) continue
-        files.set(name, bytes)
-      }
-      if (!files.size) throw new Error(tr('压缩包里没有可安装的文件'))
-
-      // 去掉外层目录（zip 时选了文件夹）：逐层剥到 plugin.json 所在的那一层
-      let prefix = ''
-      while (!files.has(`${prefix}plugin.json`)) {
-        const firsts = new Set(
-          [...files.keys()].map((name) => name.slice(prefix.length).split('/')[0] ?? '')
-        )
-        if (firsts.size !== 1) break
-        const only = [...firsts][0]
-        if (!only) break
-        prefix += `${only}/`
-      }
-      if (!files.has(`${prefix}plugin.json`)) {
-        throw new Error(tr('压缩包根目录缺少 plugin.json'))
-      }
-      return [...files.entries()]
-        .filter(([name]) => name.startsWith(prefix) && name.length > prefix.length)
-        .map(([name, bytes]) => ({
-          path: name.slice(prefix.length),
-          content: bytesToBase64(bytes)
-        }))
+    await submitInstall(displayName, async () => {
+      const files = await unzipPluginArchive(archive)
+      return [...files.entries()].map(([path, bytes]) => ({
+        path,
+        content: bytesToBase64(bytes)
+      }))
     })
   }
 
@@ -2128,12 +2236,30 @@ export function PluginsPanel({
       void installDirectory(pending)
     } else {
       setPendingInstall(null)
-      void installZip(pending.archive)
+      void installZip(pending.archive, pluginNameOf(pending.preview.i18n, pending.preview.name))
     }
   }
 
   if (pendingInstall) lastPendingInstallRef.current = pendingInstall
   const installItem = pendingInstall ?? lastPendingInstallRef.current
+  /**
+   * 二次确认里的插件卡片：插件库与本地文件（目录 / 压缩包）走同一套字段与样式。
+   * 本地文件在读不到 `plugin.json` 时退回文件名，仍会展示占位图标，不再只显示一行文件名。
+   */
+  const installPreview: InstallPreview | null =
+    installItem?.kind === 'catalog'
+      ? installItem.item
+      : installItem?.kind === 'directory' || installItem?.kind === 'zip'
+        ? installItem.preview
+        : null
+  const installPreviewName = installPreview
+    ? pluginNameOf(installPreview.i18n, installPreview.name)
+    : ''
+  const installPreviewDesc = installPreview
+    ? pluginDescOf(installPreview.i18n, installPreview.description) || installPreview.id || ''
+    : ''
+  const installPreviewFileCount =
+    installItem?.kind === 'directory' ? installItem.entries.length : 0
   // `<Dialog>` 根必须常驻、只切 `open`：关闭时立刻卸载根会让退场动画整段消失。
   const installConfirmDialog = installItem ? (
     <Dialog
@@ -2147,24 +2273,17 @@ export function PluginsPanel({
           <DialogTitle>
             {installItem.kind === 'git'
               ? tr('从 Git 仓库安装插件？')
-              : tr('安装插件「{name}」？', {
-                  name:
-                    installItem.kind === 'catalog'
-                      ? pluginNameOf(installItem.item.i18n, installItem.item.name)
-                      : installItem.kind === 'directory'
-                        ? installItem.rootName
-                        : installItem.archive.name
-                })}
+              : tr('安装插件「{name}」？', { name: installPreviewName })}
           </DialogTitle>
           <DialogDescription>
             {tr('插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。')}
           </DialogDescription>
         </DialogHeader>
-        {installItem.kind === 'catalog' ? (
+        {installPreview ? (
           <div className="flex items-start gap-2.5 rounded-md border border-border/60 px-3 py-2.5">
-            {installItem.item.icon ? (
+            {installPreview.icon ? (
               <img
-                src={installItem.item.icon}
+                src={installPreview.icon}
                 alt=""
                 aria-hidden
                 className="size-8 shrink-0 rounded-md object-contain"
@@ -2178,29 +2297,27 @@ export function PluginsPanel({
               <div className="flex min-w-0 items-center gap-1.5">
                 <span
                   className="min-w-0 truncate text-sm font-medium text-foreground"
-                  title={pluginNameOf(installItem.item.i18n, installItem.item.name)}
+                  title={installPreviewName}
                 >
-                  {pluginNameOf(installItem.item.i18n, installItem.item.name)}
+                  {installPreviewName}
                 </span>
-                {installItem.item.version && (
+                {installPreview.version && (
                   <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                    v{installItem.item.version}
+                    v{installPreview.version}
                   </span>
                 )}
               </div>
-              <p className="line-clamp-2 text-xs text-muted-foreground">
-                {pluginDescOf(installItem.item.i18n, installItem.item.description) ||
-                  installItem.item.id}
-              </p>
+              {(installPreviewDesc || installPreviewFileCount > 0) && (
+                <p className="line-clamp-2 text-xs text-muted-foreground">
+                  {installPreviewDesc ||
+                    tr('共 {count} 个文件', { count: installPreviewFileCount })}
+                </p>
+              )}
             </div>
           </div>
         ) : installItem.kind === 'git' ? (
           <p className="break-all rounded-md border border-border/60 bg-muted/40 px-2.5 py-2 font-mono text-xs text-muted-foreground">
             {installItem.url}
-          </p>
-        ) : installItem.kind === 'directory' ? (
-          <p className="text-xs text-muted-foreground">
-            {tr('共 {count} 个文件', { count: installItem.entries.length })}
           </p>
         ) : null}
         <DialogFooter>
@@ -2528,11 +2645,22 @@ export function PluginsPanel({
             toast.error(tr('这个目录里没有可安装的文件'))
             return
           }
-          setPendingInstall({
-            kind: 'directory',
-            rootName: prepared.rootName || tr('插件'),
-            entries: prepared.entries
-          })
+          const rootName = prepared.rootName || tr('插件')
+          const entries = prepared.entries
+          setPendingInstall({ kind: 'directory', rootName, entries, preview: { name: rootName } })
+          // 读完 plugin.json / 图标后补全卡片；期间用户已关掉弹窗或换了目录就丢弃这次结果
+          void parseManifestPreview(async (path) => {
+            const entry = entries.find((item) => item.path === path)
+            return entry ? new Uint8Array(await entry.file.arrayBuffer()) : undefined
+          }, rootName)
+            .catch(() => ({ name: rootName }))
+            .then((preview) => {
+              setPendingInstall((current) =>
+                current?.kind === 'directory' && current.entries === entries
+                  ? { ...current, preview }
+                  : current
+              )
+            })
         }}
       />
       <input
@@ -2549,7 +2677,15 @@ export function PluginsPanel({
             toast.error(tr('插件包太大：超过 {size}MB 上限', { size: maxMb }))
             return
           }
-          setPendingInstall({ kind: 'zip', archive })
+          const zipName = archive.name.replace(/\.zip$/i, '') || tr('插件')
+          setPendingInstall({ kind: 'zip', archive, preview: { name: zipName } })
+          void previewZip(archive, zipName).then((preview) => {
+            setPendingInstall((current) =>
+              current?.kind === 'zip' && current.archive === archive
+                ? { ...current, preview }
+                : current
+            )
+          })
         }}
       />
 
