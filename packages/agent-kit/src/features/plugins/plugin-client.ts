@@ -259,6 +259,10 @@ export interface PluginClientRenderContext {
    */
   fetchWorkspaceFileUrl: (path: string, workspaceId?: string) => Promise<string>
   notify: {
+    /** 显示持续等待提示；调用方必须在完成、取消或卸载时 dismiss 返回的 id。 */
+    loading: (message: string) => string | number
+    /** 仅关闭指定提示，避免干扰宿主或其他插件的通知。 */
+    dismiss: (id: string | number) => void
     success: (message: string) => void
     error: (message: string) => void
     info: (message: string) => void

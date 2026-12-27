@@ -8,7 +8,8 @@ import type { ActivePluginTask } from '@fizz/contracts'
 import { domain } from './state'
 import { getBackgroundTask, startBackgroundTask } from './background-tasks'
 
-interface ActivePluginTaskEntry extends ActivePluginTask {
+interface ActivePluginTaskEntry extends Omit<ActivePluginTask, 'conversationId'> {
+  conversationId?: string
   cancel: () => Promise<unknown>
 }
 
@@ -22,12 +23,12 @@ export function createPluginTasksService(descriptor: Pick<PluginDescriptor, 'id'
       if (active.has(input.id) || getBackgroundTask(input.id)?.view().status === 'running') {
         throw new Error('任务仍在运行 / Task is still running')
       }
-      const conversation = domain.getConversation(input.conversationId)
-      if (!conversation) throw new Error('会话不存在 / Conversation not found')
-      if ([...active.values()].some(entry => entry.conversationId === input.conversationId)) {
+      const conversation = input.conversationId === undefined ? undefined : domain.getConversation(input.conversationId)
+      if (input.conversationId !== undefined && !conversation) throw new Error('会话不存在 / Conversation not found')
+      if (input.conversationId !== undefined && [...active.values()].some(entry => entry.conversationId === input.conversationId)) {
         throw new Error('当前会话已有运行中的插件任务')
       }
-      const workspace = domain.getWorkspace(conversation.workspaceId)
+      const workspace = conversation ? domain.getWorkspace(conversation.workspaceId) : undefined
       const callContext = {
         language: domain.getLanguage() === 'en' ? ('en' as const) : ('zh' as const),
         ...(workspace
@@ -43,7 +44,7 @@ export function createPluginTasksService(descriptor: Pick<PluginDescriptor, 'id'
       const startedAt = Date.now()
       const handle = startBackgroundTask({
         id: input.id,
-        sessionId: input.conversationId,
+        ...(input.conversationId === undefined ? {} : { sessionId: input.conversationId }),
         kind: input.kind || 'plugin-task',
         title: input.title,
         run: async (signal, log) => {
@@ -95,7 +96,7 @@ export function listActivePluginTasks(conversationId: string): ActivePluginTask[
   if (!domain.getConversation(conversationId)) throw new Error('会话不存在')
   return [...active.values()]
     .filter((entry) => entry.conversationId === conversationId)
-    .map(({ cancel: _cancel, ...view }) => view)
+    .map(({ cancel: _cancel, ...view }) => ({ ...view, conversationId }))
 }
 
 /** 宿主兜底停止：插件停用/卸载后仍能取消会话里正在跑的插件后台任务 */

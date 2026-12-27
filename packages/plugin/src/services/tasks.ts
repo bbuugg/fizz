@@ -10,7 +10,8 @@ export interface PluginTaskRuntime {
 export interface PluginTaskStart {
   /** 任务 id（由插件生成，同一时刻全局唯一） */
   id: string
-  conversationId: string
+  /** 缺省为全局任务（如设置页下载），不占用任何会话的任务槽位。 */
+  conversationId?: string
   /** 后台任务种类（用于宿主后台任务面板展示） */
   kind: string
   title: string

@@ -49,6 +49,18 @@ describe('plugin task host', () => {
     expect(f.cancel).toHaveBeenCalledTimes(2)
   })
 
+  it('registers a global plugin download without attaching it to a conversation', async () => {
+    const service = createPluginTasksService({ id: 'frp' })
+    await service.start({ id: 'download-frp-1234', kind: 'plugin-download', title: 'FRP', run: async () => {} })
+    expect(f.started).toHaveLength(1)
+    expect(f.started[0]?.input).not.toHaveProperty('sessionId')
+    expect(listActivePluginTasks('c').some(task => task.id === 'download-frp-1234')).toBe(false)
+    await cancelPluginTasks('frp')
+    expect(f.cancel).toHaveBeenCalledOnce()
+    await f.started[0]!.input.run({ signal: new AbortController().signal, log: () => {} })
+    expect(service.isRunning('download-frp-1234')).toBe(false)
+  })
+
   it('rejects missing conversation and invalid id', async () => {
     const service = createPluginTasksService({ id: 'goal' })
     await expect(service.start({ id: 'bad', conversationId: 'c', kind: 'goal', title: 'x', run: async () => {} }))

@@ -374,6 +374,8 @@ export function PluginClientSurface({
 
   const notify = useMemo(
     () => ({
+      loading: (message: string) => toast.loading(message, { duration: Infinity }),
+      dismiss: (id: string | number) => { toast.dismiss(id) },
       success: (message: string) => toast.success(message),
       error: (message: string) => toast.error(message),
       info: (message: string) => toast.info(message),
