@@ -145,6 +145,11 @@ describe('tts-local plugin contract', () => {
     expect(__internals.resolveSynthesis(fanchen, { rate: -100 }, undefined, { rate: 0 })).toEqual({ sid: 0, speed: 0.5 })
   })
 
+  it('worker 显式关闭 external buffer（Electron ≥21 下否则 generate 抛 External buffers are not allowed）', () => {
+    const worker = readFileSync(new URL('./worker.mjs', import.meta.url), 'utf8')
+    expect(worker).toContain('enableExternalBuffer: false')
+  })
+
   it('declares rate setting and ships the built client bundle', () => {
     const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
     expect(manifest.dependencies['sherpa-onnx-node']).toBe('2.0.4')
