@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs><linearGradient id="monitor-screen" x2="1" y2="1"><stop stop-color="#0284C7"/><stop offset="1" stop-color="#1E40AF"/></linearGradient></defs>
+  <path d="M10 17h4l1 4H9z" fill="#64748B"/>
+  <path d="M7 21h10" stroke="#94A3B8" stroke-width="2" stroke-linecap="round"/>
+  <rect x="1" y="2" width="22" height="16" rx="3" fill="url(#monitor-screen)"/>
+  <path d="M4 11h4l2-5 3.5 8 2-5 1 2H20" stroke="#99F6E4" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,31 @@
+{
+  "id": "system-monitor",
+  "name": "系统监控",
+  "description": "在状态栏左侧查看服务器 CPU 和内存占用，点击查看资源趋势、磁盘、网络和管理进程。",
+  "version": "1.0.1",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "eager": true,
+  "icon": "icon.svg",
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      { "kind": "view", "id": "monitor", "title": "系统监控", "placement": "statusBar", "statusBarSide": "left" }
+    ]
+  },
+  "settings": [{
+    "id": "refreshIntervalMs", "title": "刷新间隔", "type": "select", "default": "3000",
+    "options": [
+      { "value": "1000", "label": "1 s" }, { "value": "2000", "label": "2 s" },
+      { "value": "3000", "label": "3 s" }, { "value": "5000", "label": "5 s" },
+      { "value": "10000", "label": "10 s" }
+    ]
+  }],
+  "i18n": { "en": {
+    "name": "System monitor",
+    "description": "Check server CPU and memory on the left of the status bar. Click to view resource history, disks and network activity, or manage processes.",
+    "surface.monitor.title": "System monitor",
+    "settings.refreshIntervalMs.title": "Refresh interval"
+  } }
+}
