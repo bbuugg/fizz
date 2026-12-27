@@ -717,6 +717,7 @@ export const CHAT: Record<string, string> = {
   '正在启动 ACP 会话并应用配置…': 'Starting ACP session and applying settings…',
   '正在检查或恢复 ACP 会话…': 'Checking or restoring ACP session…',
   '正在准备发送…': 'Preparing to send…',
+  '正在执行命令…': 'Running command…',
   '暂时无法发送': 'Cannot send right now',
   '斜线命令': 'Slash commands',
   '先选择项目和模型': 'Select a project and model first',

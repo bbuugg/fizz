@@ -277,7 +277,9 @@ export function useMainComposerProps(
      * 准备失败时不触发 onStarted，正文、附件与引用继续留在输入框里。
      */
     sending: sending || commandPending,
-    sendingHint: sendingHint ? t(sendingHint) : undefined,
+    sendingHint: sendingHint
+      ? t(sendingHint)
+      : commandPending ? t('正在执行命令…') : undefined,
     // 提示语不按工作区分支：界面统一说「想让我帮你做什么」，
     // 没选项目会在发送时被拦下并提示先选，不必在这里换一句文案。
     placeholder: t(

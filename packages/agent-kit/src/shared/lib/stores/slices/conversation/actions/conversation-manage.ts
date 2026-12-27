@@ -421,10 +421,16 @@ export function createConversationManageActions(
         createdAt: Date.now(),
         parts: [],
       };
+      /**
+       * 压缩也挂上 `request`（id 留空）：压缩期间发送钮显示停止，`stopConversation`
+       * 靠它 abort 这条流（否则只能干等摘要跑完，用户报的「压缩时停不下来」）。
+       */
+      const controller = new AbortController();
       writeSlice(conversationId, (s) => ({
         ...s,
         messages: [...s.messages, placeholder],
         streaming: true,
+        request: { id: "", controller, assistantId },
       }));
       let compactionError: string | null = null;
       try {
@@ -454,11 +460,15 @@ export function createConversationManageActions(
                 : m,
             ),
           }));
-        });
+        }, controller.signal);
       } catch (err) {
-        compactionError = errorMessage(err);
+        // 用户点了停止（abort 了这条流）：不是压缩失败，不弹错误提示
+        if (!controller.signal.aborted) compactionError = errorMessage(err);
       } finally {
-        writeSlice(conversationId, (s) => ({ ...s, streaming: false }));
+        // 停止后可能已经开了新一轮：只收自己那一份现场，别把新轮的 streaming 关掉
+        writeSlice(conversationId, (s) =>
+          s.request?.controller === controller ? { ...s, streaming: false, request: null } : s,
+        );
         await get().reloadConversation(conversationId);
       }
       // 流里的错误先挂在临时占位消息上，会随上面的权威历史刷新移除；刷新结束后再交给全局常驻 toast。

@@ -46,8 +46,41 @@ describe('插件命令使用已持久化的会话', () => {
     expect(app.ensurePersisted).toHaveBeenCalledOnce()
     expect(app.api.pluginRpc).toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ conversationId: 'session-a' }) }))
     expect(reveal).toHaveBeenCalledOnce()
-    expect(app.sendToConversation).toHaveBeenCalledWith('session-a', '继续')
+    expect(app.sendToConversation).toHaveBeenCalledWith('session-a', '继续', expect.any(Function))
     expect(app.send).not.toHaveBeenCalled()
+  })
+
+  it('发送类命令在首轮真正开跑时就返回，不等整轮跑完', async () => {
+    const { app, ctx } = fixture()
+    let finishRound: (ok: boolean) => void = () => {}
+    Object.assign(app, {
+      sendToConversation: vi.fn((_id: string, _text: string, onStarted?: () => void) => {
+        onStarted?.()
+        return new Promise<boolean>((resolve) => { finishRound = resolve })
+      })
+    })
+    await expect(runPluginCommand(ctx, '问题', command)).resolves.toBe(true)
+    finishRound(true)
+  })
+
+  it('发送被拦住时命令返回失败并提示', async () => {
+    const { app, ctx } = fixture()
+    Object.assign(app, { sendToConversation: vi.fn(async () => false) })
+    expect(await runPluginCommand(ctx, '问题', command)).toBe(false)
+    expect(app.setError).toHaveBeenCalledWith('命令发送被拦住（没有可用会话），稍后再试')
+  })
+
+  it('压缩命令立即交还，不等摘要流跑完', async () => {
+    const { ctx, app } = fixture()
+    let finishCompact: () => void = () => {}
+    const compactConversation = vi.fn(() => new Promise<void>((resolve) => { finishCompact = resolve }))
+    Object.assign(app, {
+      activeConversationId: 'session-a', compactConversation,
+      api: { pluginRpc: async () => ({ ok: true, data: { action: 'compactConversation' } }) }
+    })
+    await expect(runPluginCommand(ctx, '', { ...command, createConversation: false })).resolves.toBe(true)
+    expect(compactConversation).toHaveBeenCalledOnce()
+    finishCompact()
   })
 
   it('RPC 失败时仍绑定已创建会话，不删除用户数据', async () => {

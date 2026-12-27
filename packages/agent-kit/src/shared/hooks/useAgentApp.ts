@@ -367,7 +367,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     newConversation: s.newConversation,
     ensurePersisted: s.ensurePersisted,
     // 异步命令创建会话后不能再使用提交前捕获的空会话地址。
-    sendToConversation: (id: string, text: string) => s.send(text, undefined, undefined, id),
+    sendToConversation: (id: string, text: string, onStarted?: () => void) =>
+      s.send(text, undefined, onStarted, id),
     deleteConversation: s.deleteConversation,
     /**
      * 发送一轮。带上本视图的会话：分屏时两个标签同时可见，不能靠「谁是活跃会话」

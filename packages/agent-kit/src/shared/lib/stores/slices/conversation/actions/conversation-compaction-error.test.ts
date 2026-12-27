@@ -57,3 +57,54 @@ describe('手动压缩错误提示', () => {
     }
   })
 })
+
+describe('手动压缩可停止', () => {
+  it('压缩流拿到 AbortSignal；中止后不报错且清掉占位与 streaming', async () => {
+    let conversationSlice: {
+      messages: unknown[]
+      streaming: boolean
+      request?: { id: string; controller: AbortController; assistantId: string } | null
+    } = { messages: [], streaming: false, request: null }
+    let receivedSignal: AbortSignal | undefined
+    const state = {
+      runningConversations: {},
+      getApi: () => ({
+        streamCompact: vi.fn((
+          _conversationId: string,
+          _assistantMessageId: string | undefined,
+          _onFrame: (frame: ChatStreamFrame) => void,
+          signal?: AbortSignal
+        ) => {
+          receivedSignal = signal
+          return new Promise<void>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          })
+        })
+      }),
+      reloadConversation: vi.fn(async () => true),
+      setError: vi.fn()
+    }
+    const context = {
+      get: () => state,
+      set: vi.fn(),
+      resolveConvId: () => 'conv-1',
+      readSlice: () => conversationSlice,
+      writeSlice: (_id: string, update: (slice: typeof conversationSlice) => typeof conversationSlice) => {
+        conversationSlice = update(conversationSlice)
+      }
+    } as unknown as ConvInternals
+    const actions = createConversationManageActions(context)
+
+    const pending = actions.compactConversation('conv-1')
+    expect(conversationSlice.streaming).toBe(true)
+    expect(conversationSlice.request?.assistantId).toBeTruthy()
+    expect(receivedSignal).toBeInstanceOf(AbortSignal)
+    conversationSlice.request!.controller.abort()
+    await pending
+
+    expect(conversationSlice.streaming).toBe(false)
+    expect(conversationSlice.request).toBeNull()
+    expect(state.reloadConversation).toHaveBeenCalledWith('conv-1')
+    expect(state.setError).not.toHaveBeenCalled()
+  })
+})
