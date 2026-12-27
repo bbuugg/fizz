@@ -4,6 +4,7 @@ import * as icons from 'lucide-react'
 import { Search, Wrench } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
+import { Spinner } from '@fizz/ui/spinner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { categories, searchTools, titleOf, toolById, type Language, type Tool } from './catalog'
 import { pageLoaders } from './pages'
@@ -25,7 +26,7 @@ class ToolBoundary extends Component<{ children: (revision: number) => ReactNode
   state = { failed: false, revision: 0 }
   static getDerivedStateFromError() { return { failed: true } }
   render() {
-    return this.state.failed ? this.props.fallback(() => this.setState(state => ({ failed: false, revision: state.revision + 1 }))) : <div key={this.state.revision}>{this.props.children(this.state.revision)}</div>
+    return this.state.failed ? this.props.fallback(() => this.setState(state => ({ failed: false, revision: state.revision + 1 }))) : <div key={this.state.revision} className="h-full min-h-0">{this.props.children(this.state.revision)}</div>
   }
 }
 /** React.lazy 会缓存失败；显式重试时必须换实例，才会再次调用可重试的 chunk 加载器。 */
@@ -66,7 +67,7 @@ function Toolbox({ ctx, surfaceId }: { ctx: Context; surfaceId: string }) {
   const loadPage = tool && pageLoaders[tool.id]
   return <OpenToolContext.Provider value={open}><div className="fizz-toolbox h-full min-h-0 overflow-auto bg-background text-foreground">
     {surfaceId === 'main' ? <Library ctx={ctx} language={language} open={open} /> : loadPage ?
-      <ToolBoundary key={tool.id} fallback={retry => <div role="alert" className="space-y-3 p-6"><p>{ctx.i18n.t('failed')}</p><Button variant="outline" onClick={retry}>{ctx.i18n.t('retry')}</Button></div>}>{revision => <Suspense fallback={<p role="status" className="p-6 text-muted-foreground">{ctx.i18n.t('loading')}</p>}><ToolPage load={loadPage} revision={revision} /></Suspense>}</ToolBoundary>
+      <ToolBoundary key={tool.id} fallback={retry => <div role="alert" className="space-y-3 p-6"><p>{ctx.i18n.t('failed')}</p><Button variant="outline" onClick={retry}>{ctx.i18n.t('retry')}</Button></div>}>{revision => <Suspense fallback={<div className="flex h-full min-h-0 items-center justify-center"><Spinner aria-label={ctx.i18n.t('loading')} className="toolbox-loading-spinner size-6 text-muted-foreground" /></div>}><ToolPage load={loadPage} revision={revision} /></Suspense>}</ToolBoundary>
       : <div role="status" className="space-y-3 p-6"><p>{ctx.i18n.t('missing')}</p><Button variant="outline" onClick={() => ctx.openView({ surfaceId: 'main', label: ctx.i18n.t('title') })}>{ctx.i18n.t('browse')}</Button></div>}
   </div></OpenToolContext.Provider>
 }

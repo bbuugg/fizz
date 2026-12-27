@@ -1,4 +1,4 @@
-require("./rolldown-runtime-54aZLpaQ.js");const e=require("./SafeHtml-Dx3Zwyag.js"),t=require("./utils-BoUwLAWd.js");let n=require("@fizz/ui/button"),r=require("@fizz/ui/label");require("./utils-CVlqMCtV.js");let i=require("lucide-react");const a=require("./marked_esm-TEDIAcWv.js"),o=require("./jsx-runtime-B68C7JjI.js"),s=require("./MonacoEditor-D14FWQzd.js");var c=`# Markdown 转 PDF
+require("./rolldown-runtime-54aZLpaQ.js");const e=require("./SafeHtml-Dx3Zwyag.js"),t=require("./utils-BoUwLAWd.js");let n=require("@fizz/ui/button"),r=require("@fizz/ui/label");require("./utils-CVlqMCtV.js");let i=require("lucide-react");const a=require("./marked_esm-TEDIAcWv.js"),o=require("./jsx-runtime-B68C7JjI.js"),s=require("./MonacoEditor-DGNPTG-D.js");var c=`# Markdown 转 PDF
 
 本文档演示 **Markdown 转 PDF** 功能，导出的 PDF 可直接打印或分享。
 

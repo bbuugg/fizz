@@ -1,4 +1,4 @@
-require("./rolldown-runtime-54aZLpaQ.js");const e=require("./jsx-runtime-B68C7JjI.js"),t=require("./TextToolLayout-bHjnE6jv.js");let n=require("@fizz/ui/checkbox"),r=require("@fizz/ui/label");var i=[{value:`both`,label:`首尾空格`,desc:`去除文本首尾空白`},{value:`start`,label:`行首空格`,desc:`去除每行行首空白`},{value:`end`,label:`行尾空格`,desc:`去除每行行尾空白`},{value:`collapse`,label:`合并空格`,desc:`连续空格 / 制表符合并为一个空格`},{value:`blankLines`,label:`空行`,desc:`去除只含空白字符的空行`},{value:`all`,label:`所有空格`,desc:`去除所有空白字符`},{value:`newlines`,label:`换行符`,desc:`去除所有换行符`}],a=`   这是一个    带有多余空格     和换行符的文本示例。
+require("./rolldown-runtime-54aZLpaQ.js");const e=require("./jsx-runtime-B68C7JjI.js"),t=require("./TextToolLayout-CzcOvjgU.js");let n=require("@fizz/ui/checkbox"),r=require("@fizz/ui/label");var i=[{value:`both`,label:`首尾空格`,desc:`去除文本首尾空白`},{value:`start`,label:`行首空格`,desc:`去除每行行首空白`},{value:`end`,label:`行尾空格`,desc:`去除每行行尾空白`},{value:`collapse`,label:`合并空格`,desc:`连续空格 / 制表符合并为一个空格`},{value:`blankLines`,label:`空行`,desc:`去除只含空白字符的空行`},{value:`all`,label:`所有空格`,desc:`去除所有空白字符`},{value:`newlines`,label:`换行符`,desc:`去除所有换行符`}],a=`   这是一个    带有多余空格     和换行符的文本示例。
 
 这是   第二行     内容。
    还有第三行内容。   
