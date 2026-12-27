@@ -82,12 +82,48 @@ export interface TtsSpeakOptions {
   browserSettings?: BrowserTtsSettings
   /** 插件覆盖参数与浏览器参数分开，避免把 Hz 偏移当成浏览器音调倍率。 */
   pluginOptions?: Omit<TtsSynthesizeInput, 'text' | 'providerId'>
+  /** 暂停后恢复播放的断点 */
+  resume?: TtsPlaybackCheckpoint
   signal?: AbortSignal
 }
 export interface TtsPreparedAudio {
   bytes: Uint8Array<ArrayBuffer>
   mime: string
   providerId: string
+}
+
+/** 暂停时的播放断点：插件音频记秒数，浏览器语音记句下标。 */
+export interface TtsPlaybackCheckpoint {
+  /** 插件合成音频已播放到的秒数（恢复时从该位置继续） */
+  seconds?: number
+  /** 浏览器语音当前句下标（恢复时从该句重新朗读） */
+  sentenceIndex?: number
+}
+
+/** 把文本按句子边界切开，供浏览器语音按句记录断点。 */
+export function splitSpeechSentences(text: string): string[] {
+  const normalized = text.replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return []
+  const isBoundary = (ch: string, index: number): boolean => {
+    if (ch === '.') {
+      return !/\d/.test(normalized[index - 1] ?? '') && !/\d/.test(normalized[index + 1] ?? '')
+    }
+    return '。！？!?；;\n…'.includes(ch)
+  }
+  const sentences: string[] = []
+  let current = ''
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i]!
+    current += ch
+    if (isBoundary(ch, i) && !isBoundary(normalized[i + 1] ?? '', i + 1)) {
+      const trimmed = current.trim()
+      if (trimmed) sentences.push(trimmed)
+      current = ''
+    }
+  }
+  const rest = current.trim()
+  if (rest) sentences.push(rest)
+  return sentences
 }
 
 export interface TtsPrepareOptions {
@@ -134,6 +170,7 @@ const abortError = (): DOMException => new DOMException('朗读已停止', 'Abor
 
 export class TtsPlaybackController {
   private cancelCurrent?: () => void
+  private pauseHandler?: () => TtsPlaybackCheckpoint | null
   private listeners = new Set<() => void>()
   private state: TtsPlaybackState = 'idle'
   readonly getState = (): TtsPlaybackState => this.state
@@ -147,19 +184,31 @@ export class TtsPlaybackController {
   }
   stop(): void { this.cancelCurrent?.() }
 
+  /** 暂停当前播放并返回断点（无播放时返回 null）；调用方负责在恢复时把断点传回。 */
+  pause(): TtsPlaybackCheckpoint | null {
+    const checkpoint = this.pauseHandler?.() ?? null
+    this.cancelCurrent?.()
+    return checkpoint
+  }
+
   /** 播放预先合成好的音频，跳过网络合成等待；播放结束或取消时释放 Blob URL。 */
-  playPrepared(prepared: TtsPreparedAudio, options?: { signal?: AbortSignal }): Promise<void> {
+  playPrepared(
+    prepared: TtsPreparedAudio,
+    options?: { signal?: AbortSignal; resume?: TtsPlaybackCheckpoint }
+  ): Promise<void> {
     this.stop()
     if (options?.signal?.aborted) return Promise.reject(abortError())
     this.publish('preparing')
     return new Promise<void>((resolve, reject) => {
       let finished = false
       let cleanup = (): void => {}
+      let pauseHandler: (() => TtsPlaybackCheckpoint) | undefined
       const finish = (error?: unknown): void => {
         if (finished) return
         finished = true
         options?.signal?.removeEventListener('abort', cancel)
         if (this.cancelCurrent === cancel) this.cancelCurrent = undefined
+        if (pauseHandler && this.pauseHandler === pauseHandler) this.pauseHandler = undefined
         cleanup()
         const cancelled = error instanceof Error && error.name === 'AbortError'
         this.publish(error && !cancelled ? 'error' : cancelled ? 'idle' : 'ended')
@@ -172,16 +221,30 @@ export class TtsPlaybackController {
         const url = URL.createObjectURL(new Blob([prepared.bytes], { type: prepared.mime }))
         const audio = new Audio(url)
         const timer = setTimeout(() => finish(new Error('语音播放超时')), 600000)
+        let started = false
+        const begin = (): void => {
+          if (started || finished) return
+          started = true
+          const seconds = options?.resume?.seconds
+          if (typeof seconds === 'number' && seconds > 0) {
+            try { audio.currentTime = seconds } catch { /* 内核暂不允许 seek 时从头播放 */ }
+          }
+          void audio.play().catch((error: unknown) => finish(error))
+        }
         cleanup = () => {
           clearTimeout(timer)
+          audio.removeEventListener?.('loadedmetadata', begin)
           audio.onended = audio.onerror = audio.onplaying = null
           audio.pause(); audio.removeAttribute('src'); audio.load()
           URL.revokeObjectURL(url)
         }
+        pauseHandler = () => ({ seconds: audio.currentTime })
+        this.pauseHandler = pauseHandler
         audio.onplaying = () => this.publish('speaking')
         audio.onended = () => finish()
         audio.onerror = () => finish(new Error('音频播放失败'))
-        void audio.play().catch((error: unknown) => finish(error))
+        if (audio.readyState < 1) audio.addEventListener('loadedmetadata', begin, { once: true })
+        else begin()
       } catch (error) { finish(error) }
     })
   }
@@ -194,11 +257,13 @@ export class TtsPlaybackController {
       const abort = new AbortController()
       let finished = false
       let cleanup = (): void => {}
+      let pauseHandler: (() => TtsPlaybackCheckpoint) | undefined
       const finish = (error?: unknown): void => {
         if (finished) return
         finished = true
         options.signal?.removeEventListener('abort', cancel)
-        this.cancelCurrent = undefined
+        if (this.cancelCurrent === cancel) this.cancelCurrent = undefined
+        if (pauseHandler && this.pauseHandler === pauseHandler) this.pauseHandler = undefined
         cleanup()
         abort.abort()
         const cancelled = error instanceof Error && error.name === 'AbortError'
@@ -214,26 +279,62 @@ export class TtsPlaybackController {
         const id = resolveTtsProvider(options.providerId, options.providers, browserTtsSupported())
         if (id === TTS_BROWSER_PROVIDER_ID) {
           const synth = window.speechSynthesis
-          const utterance = new SpeechSynthesisUtterance(text)
           const settings = normalizeBrowserTtsSettings(options.browserSettings ?? readBrowserTtsSettings())
-          const voice = selectBrowserTtsVoice(synth.getVoices(), settings)
-          if (voice) utterance.voice = voice
-          utterance.lang = settings.language || voice?.lang || ''
-          utterance.rate = settings.rate
-          utterance.pitch = settings.pitch
-          utterance.volume = settings.volume
-          utterance.onend = () => finish()
-          utterance.onerror = event => finish(new Error(`浏览器语音播放失败：${event.error}`))
-          // 用户手势限制或平台故障可能导致没有任何事件，不让调用永久挂起。
-          const startTimer = setTimeout(() => finish(new Error('语音播放未能启动，请点击试听或检查设备音色')), 15000)
-          const hardTimer = setTimeout(() => finish(new Error('语音播放超时')), 600000)
-          utterance.onstart = () => { clearTimeout(startTimer); this.publish('speaking') }
-          cleanup = () => {
-            clearTimeout(startTimer); clearTimeout(hardTimer)
+          const sentences = splitSpeechSentences(text)
+          if (sentences.length === 0) throw new Error('朗读文本不能为空')
+          const startIndex = Math.min(
+            Math.max(0, Math.floor(options.resume?.sentenceIndex ?? 0)),
+            sentences.length - 1
+          )
+          let currentIndex = startIndex
+          let utterance: SpeechSynthesisUtterance | null = null
+          let startTimer: ReturnType<typeof setTimeout> | undefined
+          let hardTimer: ReturnType<typeof setTimeout> | undefined
+          const clearTimers = (): void => {
+            if (startTimer !== undefined) clearTimeout(startTimer)
+            if (hardTimer !== undefined) clearTimeout(hardTimer)
+            startTimer = hardTimer = undefined
+          }
+          const detachUtterance = (): void => {
+            if (!utterance) return
             utterance.onstart = utterance.onend = utterance.onerror = null
+            utterance = null
+          }
+          const speakSentence = (index: number): void => {
+            clearTimers()
+            detachUtterance()
+            currentIndex = index
+            const next = new SpeechSynthesisUtterance(sentences[index]!)
+            const voice = selectBrowserTtsVoice(synth.getVoices(), settings)
+            if (voice) next.voice = voice
+            next.lang = settings.language || voice?.lang || ''
+            next.rate = settings.rate
+            next.pitch = settings.pitch
+            next.volume = settings.volume
+            next.onend = () => {
+              if (finished) return
+              if (index + 1 < sentences.length) speakSentence(index + 1)
+              else finish()
+            }
+            next.onerror = event => finish(new Error(`浏览器语音播放失败：${event.error}`))
+            // 用户手势限制或平台故障可能导致没有任何事件，不让调用永久挂起。
+            startTimer = setTimeout(() => finish(new Error('语音播放未能启动，请点击试听或检查设备音色')), 15000)
+            hardTimer = setTimeout(() => finish(new Error('语音播放超时')), 600000)
+            next.onstart = () => {
+              if (startTimer !== undefined) { clearTimeout(startTimer); startTimer = undefined }
+              this.publish('speaking')
+            }
+            utterance = next
+            synth.speak(next)
+          }
+          cleanup = () => {
+            clearTimers()
+            detachUtterance()
             synth.cancel()
           }
-          synth.speak(utterance)
+          pauseHandler = () => ({ sentenceIndex: currentIndex })
+          this.pauseHandler = pauseHandler
+          speakSentence(startIndex)
         } else {
           const synthesisTimer = setTimeout(() => finish(new Error('语音合成超时')), 180000)
           cleanup = () => clearTimeout(synthesisTimer)
@@ -245,16 +346,30 @@ export class TtsPlaybackController {
               const url = URL.createObjectURL(new Blob([bytes], { type: result.mime }))
               const audio = new Audio(url)
               const timer = setTimeout(() => finish(new Error('语音播放超时')), 600000)
+              let started = false
+              const begin = (): void => {
+                if (started || finished) return
+                started = true
+                const seconds = options.resume?.seconds
+                if (typeof seconds === 'number' && seconds > 0) {
+                  try { audio.currentTime = seconds } catch { /* 内核暂不允许 seek 时从头播放 */ }
+                }
+                void audio.play().catch((error: unknown) => finish(error))
+              }
               cleanup = () => {
                 clearTimeout(timer)
+                audio.removeEventListener?.('loadedmetadata', begin)
                 audio.onended = audio.onerror = audio.onplaying = null
                 audio.pause(); audio.removeAttribute('src'); audio.load()
                 URL.revokeObjectURL(url)
               }
+              pauseHandler = () => ({ seconds: audio.currentTime })
+              this.pauseHandler = pauseHandler
               audio.onplaying = () => this.publish('speaking')
               audio.onended = () => finish()
               audio.onerror = () => finish(new Error('音频播放失败'))
-              return audio.play()
+              if (audio.readyState < 1) audio.addEventListener('loadedmetadata', begin, { once: true })
+              else begin()
             }).catch(error => finish(error))
         }
       } catch (error) { finish(error) }

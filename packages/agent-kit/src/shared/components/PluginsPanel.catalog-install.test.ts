@@ -49,4 +49,15 @@ describe('插件安装流程', () => {
     expect(source).toContain('{catalogOpen ? installTaskDialog : null}')
     expect(source).toContain('{catalogOpen ? null : installTaskDialog}')
   })
+
+  it('安装二次确认弹窗根节点常驻，关闭时只切 open 并保留退场内容', () => {
+    const start = source.indexOf('if (pendingInstall) lastPendingInstallRef.current = pendingInstall')
+    const end = source.indexOf('// 列表与详情两条分支都会触发卸载', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const confirmDialogSlice = source.slice(start, end)
+    expect(confirmDialogSlice).not.toMatch(/installConfirmDialog\s*=\s*pendingInstall\s*\?/)
+    expect(confirmDialogSlice).toContain('open={pendingInstall !== null}')
+    expect(confirmDialogSlice).toContain('pendingInstall ?? lastPendingInstallRef.current')
+  })
 })

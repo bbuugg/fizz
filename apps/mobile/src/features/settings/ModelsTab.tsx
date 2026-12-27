@@ -942,7 +942,6 @@ export function ModelsTab({
                     setModelError('')
                   }}
                   placeholder={tr('如 gpt-4o-mini、openrouter/anthropic/claude-3-haiku')}
-                  autoFocus
                 />
               </div>
 

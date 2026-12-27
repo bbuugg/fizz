@@ -1,6 +1,6 @@
 /** 防回归：消息朗读复用队列时，准备中可取消、后一次替换前一次，停止后迟到的音频不能播放。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TtsPlaybackController, synthesizeTtsAudio, type TtsSpeakOptions } from './tts'
+import { splitSpeechSentences, TtsPlaybackController, synthesizeTtsAudio, type TtsSpeakOptions } from './tts'
 
 import type { TtsProviderInfo, TtsSynthesizeResult } from '@fizz/contracts'
 
@@ -134,6 +134,90 @@ describe('TTS prefetch preparation and playback', () => {
     expect(playback.getState()).toBe('ended')
     expect(pause).toHaveBeenCalled()
     expect(revokeUrl).toHaveBeenCalledWith('blob:prefetched')
+  })
+})
+
+describe('TTS pause checkpoints', () => {
+  it('splits speech text on sentence boundaries and keeps punctuation', () => {
+    expect(splitSpeechSentences('第一句。第二句！第三句？')).toEqual(['第一句。', '第二句！', '第三句？'])
+    expect(splitSpeechSentences('Hello!!! Next line\nLast')).toEqual(['Hello!!!', 'Next line', 'Last'])
+    expect(splitSpeechSentences('Version 3.14 is out. Next.')).toEqual(['Version 3.14 is out.', 'Next.'])
+    expect(splitSpeechSentences('   ')).toEqual([])
+  })
+
+  it('pauses prepared audio at currentTime and resumes from that second', async () => {
+    const audios: Array<{ currentTime: number; onended: (() => void) | null }> = []
+    const play = vi.fn(async () => {})
+    vi.stubGlobal('Audio', class {
+      currentTime = 0
+      readyState = 4
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onplaying: (() => void) | null = null
+      constructor(_src: string) { audios.push(this) }
+      play = play
+      pause = vi.fn()
+      removeAttribute = vi.fn()
+      load = vi.fn()
+      addEventListener = vi.fn()
+      removeEventListener = vi.fn()
+    })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:paused')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const playback = new TtsPlaybackController()
+    const first = playback.playPrepared({ bytes: new Uint8Array([1]), mime: 'audio/mpeg', providerId: 'test' })
+      .catch(error => error)
+    audios[0]!.currentTime = 4.2
+    expect(playback.pause()).toEqual({ seconds: 4.2 })
+    expect((await first).name).toBe('AbortError')
+    expect(playback.getState()).toBe('idle')
+
+    const second = playback.playPrepared(
+      { bytes: new Uint8Array([1]), mime: 'audio/mpeg', providerId: 'test' },
+      { resume: { seconds: 4.2 } }
+    )
+    expect(audios[1]!.currentTime).toBe(4.2)
+    audios[1]!.onended?.()
+    await second
+    expect(play).toHaveBeenCalledTimes(2)
+  })
+
+  it('pauses browser speech at current sentence and resumes from that sentence', async () => {
+    const utterances: Array<{ text: string; onend: (() => void) | null; onstart: (() => void) | null; onerror: ((event: { error: string }) => void) | null }> = []
+    const synth = {
+      getVoices: () => [],
+      speak: vi.fn((utterance: { text: string }) => { utterances.push(utterance as typeof utterances[number]) }),
+      cancel: vi.fn()
+    }
+    vi.stubGlobal('window', { speechSynthesis: synth })
+    vi.stubGlobal('SpeechSynthesisUtterance', class {
+      text: string
+      voice: unknown = null
+      lang = ''
+      rate = 1
+      pitch = 1
+      volume = 1
+      onstart: (() => void) | null = null
+      onend: (() => void) | null = null
+      onerror: ((event: { error: string }) => void) | null = null
+      constructor(text: string) { this.text = text }
+    })
+    const playback = new TtsPlaybackController()
+    const base = { providerId: 'browser', providers: [], synthesize: vi.fn() }
+    const first = playback.speak({ ...base, text: '第一句。第二句！第三句？' }).catch(error => error)
+    expect(utterances.map(item => item.text)).toEqual(['第一句。'])
+    expect(playback.pause()).toEqual({ sentenceIndex: 0 })
+    expect((await first).name).toBe('AbortError')
+
+    const resumed = playback.speak({
+      ...base, text: '第一句。第二句！第三句？', resume: { sentenceIndex: 1 }
+    })
+    expect(utterances[1]?.text).toBe('第二句！')
+    utterances[1]!.onend?.()
+    expect(utterances[2]?.text).toBe('第三句？')
+    utterances[2]!.onend?.()
+    await resumed
+    expect(playback.getState()).toBe('ended')
   })
 })
 

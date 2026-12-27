@@ -93,6 +93,8 @@ type DialogProps = {
   open?: boolean
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
+  /** 开 / 关过渡完成后触发（退场动画结束后才卸载内容由调用方用它收尾） */
+  onOpenChangeComplete?: (open: boolean) => void
   modal?: boolean
   children?: React.ReactNode
 }

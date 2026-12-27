@@ -5,9 +5,11 @@
  * 3. 预取失败或切换 provider 时把段丢掉 / 用错音色。
  */
 import { describe, expect, it, vi } from 'vitest'
+import type { TtsPlaybackCheckpoint } from '@fizz/agent-client/tts'
 import { AutoReadAloudQueue, type AutoReadAloudQueueItem } from './auto-read-aloud-queue'
 
 const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
+const abortError = (): Error => Object.assign(new Error('朗读已停止'), { name: 'AbortError' })
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -36,7 +38,11 @@ function createHarness(options?: { prefetchCount?: number; providerId?: string; 
   const prepareCalls: string[] = []
   const playPreparedCalls: string[] = []
   const speakDirectCalls: string[] = []
+  const playPreparedResumes: Array<TtsPlaybackCheckpoint | undefined> = []
+  const speakDirectResumes: Array<TtsPlaybackCheckpoint | undefined> = []
   const stopPlayback = vi.fn()
+  const pausePlayback = vi.fn(() => pauseCheckpoint)
+  let pauseCheckpoint: TtsPlaybackCheckpoint | null = null
   const activeChanges: Array<string | null> = []
 
   const queue = new AutoReadAloudQueue<string>({
@@ -49,29 +55,36 @@ function createHarness(options?: { prefetchCount?: number; providerId?: string; 
       prepareHistory.push({ key: item.key, provider, d, signal })
       return d.promise
     },
-    playPrepared: (prepared) => {
+    playPrepared: (prepared, signal, resume) => {
       playPreparedCalls.push(prepared)
+      playPreparedResumes.push(resume)
       const d = deferred<void>()
       playDeferreds.set(prepared, d)
+      signal.addEventListener('abort', () => d.reject(abortError()), { once: true })
       return d.promise
     },
-    speakDirect: (item: AutoReadAloudQueueItem) => {
+    speakDirect: (item: AutoReadAloudQueueItem, _provider, signal, resume) => {
       speakDirectCalls.push(item.key)
+      speakDirectResumes.push(resume)
       const d = deferred<void>()
       directDeferreds.set(item.key, d)
+      signal.addEventListener('abort', () => d.reject(abortError()), { once: true })
       return d.promise
     },
     isPrefetchable: () => prefetchable,
     getProviderId: () => providerId,
     getPrefetchCount: () => prefetchCount,
+    pausePlayback,
     stopPlayback,
     onActiveChange: (key) => { activeChanges.push(key) }
   })
 
   return {
-    queue, stopPlayback, activeChanges, prepareCalls, playPreparedCalls, speakDirectCalls, prepareSignals, prepareProviders, prepareHistory,
+    queue, stopPlayback, pausePlayback, activeChanges, prepareCalls, playPreparedCalls, speakDirectCalls,
+    playPreparedResumes, speakDirectResumes, prepareSignals, prepareProviders, prepareHistory,
     setPrefetchCount(next: number) { prefetchCount = next; queue.syncSettings() },
     setProviderId(next: string) { providerId = next; queue.syncSettings() },
+    setPauseCheckpoint(next: TtsPlaybackCheckpoint | null) { pauseCheckpoint = next },
     resolvePrepare(key: string, value = key) { prepareDeferreds.get(key)?.resolve(value) },
     rejectPrepare(key: string, error: unknown = new Error('tts down')) { prepareDeferreds.get(key)?.reject(error) },
     finishPlayPrepared(value: string) { playDeferreds.get(value)?.resolve() },
@@ -254,5 +267,65 @@ describe('AutoReadAloudQueue 预取播放', () => {
     await tick()
     expect(h.prepareCalls).toEqual([])
     expect(h.speakDirectCalls).toEqual(['k1'])
+  })
+
+  it('暂停保留队列与已读记录，恢复时从断点继续当前段且不重播已完成段', async () => {
+    const h = createHarness({ prefetchCount: 1 })
+    h.queue.enqueue('第一段', 'k1')
+    h.queue.enqueue('第二段', 'k2')
+    await tick()
+    h.resolvePrepare('k1')
+    await tick()
+    expect(h.playPreparedCalls).toEqual(['k1'])
+
+    h.setPauseCheckpoint({ seconds: 3.5 })
+    h.queue.pause()
+    expect(h.pausePlayback).toHaveBeenCalledTimes(1)
+    expect(h.stopPlayback).not.toHaveBeenCalled()
+    expect(h.queue.getActiveKey()).toBeNull()
+    // 暂停期间到达的新段只入队，不播放也不预取
+    h.queue.enqueue('第三段', 'k3')
+    await tick()
+    expect(h.playPreparedCalls).toEqual(['k1'])
+    expect(h.prepareCalls).not.toContain('k3')
+
+    h.queue.resume()
+    await tick()
+    // 当前段 k1 带断点重播；已读记录保留，k1 不会再次入队
+    expect(h.playPreparedCalls).toEqual(['k1', 'k1'])
+    expect(h.playPreparedResumes).toEqual([undefined, { seconds: 3.5 }])
+    h.finishPlayPrepared('k1')
+    h.resolvePrepare('k2')
+    h.resolvePrepare('k3')
+    await tick()
+    expect(h.playPreparedCalls).toEqual(['k1', 'k1', 'k2'])
+  })
+
+  it('浏览器语音暂停后从当前句恢复', async () => {
+    const h = createHarness({ prefetchCount: 0, providerId: 'browser', prefetchable: false })
+    h.queue.enqueue('第一段', 'k1')
+    await tick()
+    expect(h.speakDirectCalls).toEqual(['k1'])
+    h.setPauseCheckpoint({ sentenceIndex: 2 })
+    h.queue.pause()
+    h.queue.resume()
+    await tick()
+    expect(h.speakDirectCalls).toEqual(['k1', 'k1'])
+    expect(h.speakDirectResumes).toEqual([undefined, { sentenceIndex: 2 }])
+  })
+
+  it('用户停止会清空断点，再次入队从新开始', async () => {
+    const h = createHarness({ prefetchCount: 0 })
+    h.queue.enqueue('第一段', 'k1')
+    await tick()
+    h.setPauseCheckpoint({ seconds: 5 })
+    h.queue.pause()
+    h.queue.stop()
+    expect(h.stopPlayback).toHaveBeenCalledTimes(1)
+    expect(h.queue.getActiveKey()).toBeNull()
+    h.queue.enqueue('第一段', 'k1')
+    await tick()
+    expect(h.speakDirectCalls).toEqual(['k1', 'k1'])
+    expect(h.speakDirectResumes).toEqual([undefined, undefined])
   })
 })
