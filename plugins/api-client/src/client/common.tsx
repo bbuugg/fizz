@@ -1,18 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
-import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  Cable,
-  Eye,
-  Globe,
-  PencilLine,
-  RefreshCw,
-  SlidersHorizontal,
-  Trash2,
-  type LucideIcon
-} from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { methodClass } from './client-utils'
 import type { ApiData, ApiGroup, ApiProtocol } from '../shared/types'
 
 declare const __FIZZ_HOST__: any
@@ -56,26 +45,16 @@ function useApiData(ctx: any, live: boolean) {
   return { data, loading, reload, setData }
 }
 
-/** 标签栏图标：按请求方法 / WebSocket 区分图标与配色（与请求行的方法色保持一致） */
-const TAB_METHOD_ICONS: Record<string, { Icon: LucideIcon; className: string }> = {
-  GET: { Icon: ArrowDownToLine, className: 'text-emerald-500' },
-  POST: { Icon: ArrowUpFromLine, className: 'text-blue-500' },
-  PUT: { Icon: RefreshCw, className: 'text-amber-500' },
-  PATCH: { Icon: PencilLine, className: 'text-violet-500' },
-  DELETE: { Icon: Trash2, className: 'text-destructive' },
-  HEAD: { Icon: Eye, className: 'text-muted-foreground' },
-  OPTIONS: { Icon: SlidersHorizontal, className: 'text-muted-foreground' }
-}
-
-/** 当前请求对应的标签图标：WS 固定用 Cable，其余按 HTTP 方法取图标 */
+/** 标签栏方法标识：与侧栏请求行左侧的方法文字同款（GET / POST / WS… + 方法色） */
 function requestTabIcon(method: string, protocol?: ApiProtocol): ReactNode {
-  const key = protocol === 'ws' ? 'WS' : String(method || 'GET').toUpperCase()
-  const entry =
-    key === 'WS'
-      ? { Icon: Cable, className: 'text-violet-500' }
-      : (TAB_METHOD_ICONS[key] ?? { Icon: Globe, className: 'text-muted-foreground' })
-  const Icon = entry.Icon
-  return <Icon className={cn('size-3.5 shrink-0', entry.className)} aria-hidden />
+  const label = protocol === 'ws' ? 'WS' : String(method || 'GET').toUpperCase()
+  return (
+    <span
+      className={cn('shrink-0 font-mono text-[10px] font-semibold leading-none', methodClass(label))}
+    >
+      {label}
+    </span>
+  )
 }
 
 /** 分组下拉选项（缩进反映层级；`skipIds` 里的分组连同子孙一起跳过，避免成环） */
