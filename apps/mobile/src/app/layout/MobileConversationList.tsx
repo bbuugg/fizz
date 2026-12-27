@@ -23,6 +23,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  RotateCw,
   Search,
   ShieldQuestion,
   SlidersHorizontal,
@@ -40,6 +41,8 @@ import {
   visibleSidebarConversations
 } from '@fizz/agent-kit/features/chat/sidebar-conversations'
 import { WorkspaceBadge } from '@fizz/agent-kit/features/chat/WorkspaceBadge'
+import { conversationMenuState, reloadMenuSession } from '@fizz/agent-kit/features/chat/conversation-menu'
+import { recoveryStatusText } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
 import { conversationRowMeta } from '@fizz/agent-kit/features/chat/conversation-row-meta'
 import { gitLineOf } from '@fizz/agent-kit/features/chat/workspace-git-line'
 import { DeleteConversationDialog } from '@fizz/agent-kit/features/chat/DeleteConversationDialog'
@@ -228,6 +231,7 @@ export function MobileConversationList({
       !waiting && (activity.running || !!runningConversations[conversation.id])
     const recoveryPhase = recoveringConversations[conversation.id]
     const reloading = !!recoveryPhase
+    const menu = conversationMenuState({ backend: conversation.backend, running, waiting: !!waiting, reloading })
     const rowMeta = conversationRowMeta({
       conversation,
       models: app.models,
@@ -367,7 +371,7 @@ export function MobileConversationList({
           </MobileSwipeArchive>
         )}
         <ActionDrawerContent>
-          {workspace && !archived && (
+          {workspace && (
             <ActionDrawerItem
               onSelect={() => {
                 setRenamingId(null)
@@ -417,7 +421,18 @@ export function MobileConversationList({
               {t('项目设置')}
             </ActionDrawerItem>
           )}
-          <ActionDrawerItem onSelect={() => setForkTarget(conversation)}>
+          {menu.showReload && (
+            <ActionDrawerItem
+              disabled={menu.busy}
+              aria-busy={reloading}
+              title={t('重新连接 Agent 并同步聊天记录，保留原会话和上下文')}
+              onSelect={() => void reloadMenuSession(conversation.id, app.reloadAcpSession, t)}
+            >
+              {reloading ? <Loader2 className="size-4 animate-spin" /> : <RotateCw className="size-4" />}
+              {reloading ? t(recoveryStatusText(recoveryPhase)) : t('重新加载会话')}
+            </ActionDrawerItem>
+          )}
+          <ActionDrawerItem disabled={menu.busy} onSelect={() => setForkTarget(conversation)}>
             <GitBranch className="size-4" />
             {t('从此签出')}
           </ActionDrawerItem>

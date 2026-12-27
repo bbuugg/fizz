@@ -169,6 +169,7 @@ import { ConversationRowIcon } from "@fizz/agent-kit/features/chat/ConversationR
 import { ConversationAcpAgentStack } from "@fizz/agent-kit/features/chat/ConversationAcpAgentStack";
 import { ConversationActivityWave } from "@fizz/agent-kit/features/chat/ConversationActivityWave";
 import { ConversationHoverCard } from "@fizz/agent-kit/features/chat/ConversationHoverCard";
+import { conversationMenuState, reloadMenuSession } from "@fizz/agent-kit/features/chat/conversation-menu";
 import { conversationRowMeta } from "@fizz/agent-kit/features/chat/conversation-row-meta";
 import { WorkspaceBadge } from "@fizz/agent-kit/features/chat/WorkspaceBadge";
 import { SidebarProjectFilter } from "@fizz/agent-kit/features/chat/SidebarProjectFilter";
@@ -952,6 +953,7 @@ export function AgentSidebar({
     /** 与错误重试 / 标签刷新共享恢复状态，避免不同入口交叉重连。 */
     const recoveryPhase = recoveringConversations[conversation.id];
     const reloading = !!recoveryPhase;
+    const menu = conversationMenuState({ backend: conversation.backend, running, waiting: !!waiting, reloading });
     const reloadLabel = t(recoveryStatusText(recoveryPhase ?? null));
     /**
      * 这两种「后台正在忙」都用行首图标槽转圈表示（`ConversationRowIcon` 的 `loading`），
@@ -1406,29 +1408,13 @@ export function AgentSidebar({
                   {t("项目设置")}
                 </ContextMenuItem>
               )}
-              {isAcp && <ContextMenuSeparator />}
-              {isAcp && (
+              {menu.showReload && <ContextMenuSeparator />}
+              {menu.showReload && (
                 <ContextMenuItem
-                  // 主动重连在空闲时提供；其他恢复入口运行中只取快照并续上直播。
-                  disabled={running || !!waiting || reloading}
+                  disabled={menu.busy}
                   title={t("重新连接 Agent 并同步聊天记录，保留原会话和上下文")}
                   aria-busy={reloading}
-                  onSelect={() => {
-                    if (useAgentStore.getState().slices[conversation.id]?.recoveryPhase) return;
-                    void app
-                      .reloadAcpSession(conversation.id)
-                      .then((ok) => {
-                        if (ok) toast.success(t("已重新加载会话"));
-                        else toast.error(t("重新加载会话失败：{error}", {
-                          error: useAgentStore.getState().slices[conversation.id]?.error ?? t("未知错误"),
-                        }));
-                      })
-                      .catch((err: unknown) => {
-                        toast.error(t("重新加载会话失败：{error}", {
-                          error: err instanceof Error ? err.message : String(err),
-                        }));
-                      });
-                  }}
+                  onSelect={() => void reloadMenuSession(conversation.id, app.reloadAcpSession, t)}
                 >
                   {reloading ? (
                     <Loader size={16} className="size-4" />
@@ -1439,7 +1425,7 @@ export function AgentSidebar({
                 </ContextMenuItem>
               )}
               <ContextMenuItem
-                disabled={running || !!waiting || reloading}
+                disabled={menu.busy}
                 onSelect={() => setForkTarget(conversation)}
               >
                 <GitBranch className="size-4" />

@@ -21,7 +21,7 @@ import { Spinner } from '@fizz/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Braces, Copy, Save } from 'lucide-react'
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
-import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@fizz/ui/resizable'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { errText, HostIcon, IconTip, requestTabIcon, useApiData } from './common'
 import { useRequestSave } from './use-request-save'
@@ -55,12 +55,8 @@ import type {
   ApiHttpResponse
 } from '../shared/types'
 
-/** 响应面板高度占比的默认值与上下限（拖动分隔条时按此范围夹取） */
-const RES_RATIO_DEFAULT = 0.45
-const RES_RATIO_MIN = 0.15
-const RES_RATIO_MAX = 0.8
-/** 请求构造区至少保留的高度（px）：只卡比例的话窗口一矮仍能把请求区压成 0 */
-const MIN_REQ_PANE_H = 120
+/** 两行工具栏（32 + 8 + 32）之外，给请求构造区至少留 120px。 */
+const MIN_REQUEST_HEIGHT = 72 + 120
 
 // ---------- HTTP 请求页 ----------
 
@@ -92,10 +88,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
   const [respTab, setRespTab] = useState('body')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const confirmResolveRef = useRef<((ok: boolean) => void) | null>(null)
-  const [resRatio, setResRatio] = useState(RES_RATIO_DEFAULT)
-
-  const rootRef = useRef<HTMLDivElement | null>(null)
-  const reqRowRef = useRef<HTMLDivElement | null>(null)
   const sendIdRef = useRef('')
   const cancelledRef = useRef(false)
   const ctxRef = useRef(ctx)
@@ -282,37 +274,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
     return key ? response.headers[key] : ''
   }, [response])
 
-  /**
-   * 拖动分隔条调整响应面板高度。
-   *
-   * 高度按页面根容器高度换算成比例（窗口缩放后仍正确）；上限由「请求构造区至少留
-   * MIN_REQ_PANE_H」反推，避免把请求区压成 0。指针管线复用宿主的 `useDragResize`
-   * （touch-action + 幂等收尾），手机上也能拖。
-   */
-  const startResize = useDragResize<{ total: number; startRatio: number; maxRatio: number }>({
-    axis: 'y',
-    onStart: () => {
-      const rootRect = rootRef.current?.getBoundingClientRect()
-      const rowRect = reqRowRef.current?.getBoundingClientRect()
-      if (!rootRect || !rowRect || rootRect.height <= 0) return null
-      const total = rootRect.height
-      const fixedAbove = rowRect.bottom - rootRect.top
-      return {
-        total,
-        startRatio: resRatio,
-        maxRatio: Math.min(
-          RES_RATIO_MAX,
-          Math.max(RES_RATIO_MIN, (total - fixedAbove - MIN_REQ_PANE_H) / total)
-        )
-      }
-    },
-    // 向上拖（deltaY 为负）= 响应区变高
-    onMove: (deltaY, drag) =>
-      setResRatio(
-        Math.min(drag.maxRatio, Math.max(RES_RATIO_MIN, drag.startRatio - deltaY / drag.total))
-      )
-  })
-
   const showResponse = Boolean(response) || sending
 
   const displayBody = response
@@ -341,7 +302,8 @@ function RequestSurface({ ctx }: { ctx: any }) {
   }
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col bg-background" onKeyDown={onKeyDown}>
+    <ResizablePanelGroup orientation="vertical" className="min-h-0 bg-background" onKeyDown={onKeyDown}>
+      <ResizablePanel minSize={MIN_REQUEST_HEIGHT} className="flex min-h-0 flex-col">
       <div className="flex flex-col gap-2 px-3">
         <div className="flex items-center gap-2">
           <Input variant="muted"
@@ -363,7 +325,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
             <span>{t("保存")}</span>
           </Button>
         </div>
-        <div ref={reqRowRef} className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
           <Select value={method} onValueChange={setMethod}>
             <SelectTrigger variant="muted" className="h-8 w-24 font-mono">
               <SelectValue />
@@ -462,25 +424,22 @@ function RequestSurface({ ctx }: { ctx: any }) {
           </TabsContent>
         </Tabs>
       </div>
+      </ResizablePanel>
 
       {/* 未发送且没有响应时不占位置；发送中 / 有响应才显示响应面板 */}
       {showResponse && (
-        <>
-        {/* 拖拽条：调整响应面板高度（触摸安全指针管线走宿主 useDragResize） */}
-        <div
-          role="separator"
-          aria-orientation="horizontal"
+        <ResizableHandle
+          withHandle
           aria-label={t("调整响应面板高度")}
-          className="group/resize relative z-20 -my-2 h-4 shrink-0 cursor-row-resize touch-none select-none [-webkit-touch-callout:none] sm:-my-1 sm:h-2"
           title={t("拖动调整响应面板高度")}
-          onPointerDown={startResize}
-        >
-          <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border transition-colors group-hover/resize:bg-primary/40" />
-        </div>
-
-        <div
-          className="flex shrink-0 flex-col overflow-hidden border-t bg-background"
-          style={{ height: `${Math.round(resRatio * 100)}%` }}
+        />
+      )}
+      {showResponse && (
+        <ResizablePanel
+          defaultSize="45%"
+          minSize="15%"
+          maxSize="80%"
+          className="flex min-h-0 flex-col overflow-hidden bg-background"
         >
           <div className="flex flex-wrap items-center gap-2 px-3">
             {response && (
@@ -569,8 +528,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
               />
             </div>
           )}
-        </div>
-        </>
+        </ResizablePanel>
       )}
 
       <SaveRequestDialog
@@ -611,7 +569,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </ResizablePanelGroup>
   )
 }
 
