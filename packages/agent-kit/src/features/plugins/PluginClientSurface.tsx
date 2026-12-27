@@ -304,6 +304,11 @@ export function PluginClientSurface({
         const current = apiRef.current
         if (!current) throw new Error(tr('还没连上服务端'))
         return await current.loadPluginClient(pluginId)
+      },
+      fetchChunk: async (file, rev) => {
+        const current = apiRef.current
+        if (!current) throw new Error(tr('还没连上服务端'))
+        return await current.loadPluginClientChunk(pluginId, file, rev)
       }
     })
       .then((loaded) => {

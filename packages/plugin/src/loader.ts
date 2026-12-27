@@ -551,6 +551,8 @@ async function readPackageJsonDependencies(dir: string): Promise<Record<string, 
 }
 
 const MANIFEST_I18N_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
+// 命令树翻译按完整路径定位（见 PluginManifestI18n）；/ 只允许出现在命令条目路径中。
+const MANIFEST_PALETTE_I18N_KEY_RE = /^palette\.[A-Za-z0-9_.-]+\.item\.[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.(?:title|description)$/
 
 /** 校验 `manifest.i18n`：只认 zh / en，key 为点路径，value 为短字符串 */
 function parseManifestI18n(raw: unknown): PluginManifestI18n | undefined {
@@ -571,7 +573,7 @@ function parseManifestI18n(raw: unknown): PluginManifestI18n | undefined {
     if (entries.length > 300) throw new Error(`i18n.${locale} 最多 300 条`)
     const dict: Record<string, string> = {}
     for (const [key, value] of entries) {
-      if (!MANIFEST_I18N_KEY_RE.test(key)) {
+      if (key.length > 128 || (!MANIFEST_I18N_KEY_RE.test(key) && !MANIFEST_PALETTE_I18N_KEY_RE.test(key))) {
         throw new Error(`i18n.${locale} 的 key 不合法：「${key}」`)
       }
       if (typeof value !== 'string') throw new Error(`i18n.${locale}.${key} 必须是字符串`)
@@ -772,6 +774,10 @@ export async function pluginSourceSignature(dir: string, server?: Pick<PluginDes
       if (server && full !== server.file) {
         const rel = relative(root, full).replaceAll('\\', '/')
         if (full === server.clientFile || /^(?:client\.[jt]sx?|icon\.svg)$/.test(rel)) continue
+        if (server.clientFile) {
+          const clientRoot = dirname(server.clientFile)
+          if (full === join(clientRoot, 'client.manifest.json') || full === join(clientRoot, 'client-chunks')) continue
+        }
         if (rel === 'src/client' && !relative(root, server.file).replaceAll('\\', '/').startsWith('src/client/')) continue
       }
       if (entry.isDirectory()) await walk(full)

@@ -13,7 +13,7 @@ import type { PluginPaletteProviderView, PluginSurfaceView, PaletteResultItem } 
 
 const actions = vi.hoisted(() => ({ confirm: vi.fn(async () => false), surfaces: [] as PluginSurfaceView[] }))
 vi.mock('@fizz/agent-kit/shared/lib/plugin-surfaces', () => ({ getPluginSurfaces: () => actions.surfaces }))
-vi.mock('@fizz/agent-kit/shared/lib/tool-tabs', () => ({ openPluginTab: vi.fn(), openFilesTab: vi.fn(), openLogsTab: vi.fn(), openTunnelTab: vi.fn() }))
+vi.mock('@fizz/agent-kit/shared/lib/tool-tabs', () => ({ openPluginTab: vi.fn(), openTunnelTab: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 const hooks = vi.hoisted(() => ({
@@ -56,11 +56,8 @@ function fixture() {
     app: { sshHosts: [], scripts: [], conversations: [] },
     open: true,
     onOpenChange: vi.fn(),
-    onToggleTheme: vi.fn(),
     shortcuts: [],
-    theme: 'dark',
     workspaceAdd: { actions: [] },
-    globalPanels: false,
   } as unknown as Parameters<typeof CommandPalette>[0]
   const render = () => {
     hooks.cursor = 0
@@ -122,15 +119,24 @@ describe('命令面板的公共 Dialog 接入', () => {
     expect(elements(f.render()).find((el) => el.type === CommandInput)?.props.value).toBe('')
   })
 
+  it('根级不再提供设置、切换主题、文件管理或应用日志命令', () => {
+    const f = fixture()
+    const keywords = elements(f.render()).filter(el => el.type === CommandItem)
+      .flatMap(el => (el.props.keywords as string[] | undefined) ?? [])
+    const removedCommands = ['settings', 'theme', 'explorer', 'logs']
+    expect(keywords.filter(keyword => removedCommands.includes(keyword))).toEqual([])
+  })
+
   it('执行命令仍先关闭面板，再执行操作', () => {
     const f = fixture()
     const order: string[] = []
     f.props.onOpenChange = (open) => { if (!open) order.push('close') }
-    f.props.onToggleTheme = () => { order.push('theme') }
+    f.props.app.activeWorkspaceId = 'workspace'
+    f.props.onNewConversation = () => { order.push('conversation') }
     const action = elements(f.render()).find((el) => el.type === CommandItem &&
-      (el.props.keywords as string[] | undefined)?.includes('theme'))!
+      (el.props.keywords as string[] | undefined)?.includes('新消息'))!
     ;(action.props.onSelect as () => void)()
-    expect(order).toEqual(['close', 'theme'])
+    expect(order).toEqual(['close', 'conversation'])
   })
 })
 

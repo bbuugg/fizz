@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
 const state = vi.hoisted(() => ({ rootDir: '' }))
@@ -81,6 +82,28 @@ afterEach(async () => {
 })
 
 describe('runPluginInstall 后台任务安装', () => {
+  it('缺少分包文件时在覆盖旧插件之前拒绝安装，原插件保持完整', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-split-install-'))
+    const options = { signal: new AbortController().signal, log: vi.fn(), replaceId: 'demo' }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo') }, options)
+    const files = pluginFiles('demo', '1.0.1')
+    files[0]!.content = Buffer.from(JSON.stringify({ apiVersion: 1, id: 'demo', name: 'demo', version: '1.0.1', entry: 'index.ts', client: { entry: 'client.js' } })).toString('base64')
+    const code = '/* Fizz split bundle v1 */\nwindow.__FIZZ_PLUGIN__("demo", () => ({}))'
+    const file = 'client-chunks/entry-test.js'
+    files.push(
+      { path: 'client.js', content: Buffer.from(code).toString('base64') },
+      { path: 'client.manifest.json', content: Buffer.from(JSON.stringify({
+        version: 1, entry: file, entrySha256: createHash('sha256').update(code).digest('hex'),
+        chunks: [{ file, bytes: 5, sha256: 'a'.repeat(64), imports: [] }]
+      })).toString('base64') }
+    )
+    vi.mocked(invalidatePluginRuntime).mockClear()
+    await expect(runPluginInstall({ source: 'upload', files }, options)).rejects.toThrow()
+    expect(invalidatePluginRuntime).not.toHaveBeenCalled()
+    expect(JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8')).version).toBe('1.0.0')
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+  })
+
   it.each(['upload', 'git'] as const)('%s 新版本直接更新，不先抛目录冲突，保留原 Git 检测包', async (source) => {
     state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-update-test-'))
     const options = { signal: new AbortController().signal, log: vi.fn() }

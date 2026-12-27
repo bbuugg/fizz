@@ -72,7 +72,28 @@ import { fizzPluginPreset } from '@fizz/plugin-sdk/vite'
 export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }))
 ```
 
-默认从 `plugin.json` 读取 `id`，入口按 `client.tsx`、`client.ts`、`client.jsx` 查找。也可传 `id` 和自定义 `entry` 绝对路径。`.build/` 是临时目录，会被清空。运行 `vite build` 生成单文件 `client.js`，CSS 随模块注入。
+默认从 `plugin.json` 读取 `id`，入口按 `client.tsx`、`client.ts`、`client.jsx` 查找。也可传 `id` 和自定义 `entry` 绝对路径。`.build/` 是临时目录，会被清空。默认运行 `vite build` 生成单文件 `client.js`，CSS 随模块注入。
+
+### 可选前端分包
+
+大型插件可显式启用分包；不启用时构建和加载协议保持兼容：
+
+```ts
+export default defineConfig(() => fizzPluginPreset({
+  root: import.meta.dirname,
+  splitting: true,
+}))
+```
+
+源码继续使用标准 `import()` / `React.lazy()`，例如 `const Editor = lazy(() => import('./Editor'))`。输出为 `client.js`（注册入口与合并 CSS）、`client.manifest.json`（入口、静态依赖、体积与摘要）和 `client-chunks/*-<hash>.js`。同步依赖会随入口获取，动态依赖直到调用时才下载；只拆文件但不使用动态导入不会减少首载。
+
+- **发布/安装必须包含上述三部分**。使用 `package.json.files` 时加入 `client.manifest.json` 和 `client-chunks/`；不要只分发 `client.js`。Git、插件库复制和 JSON+base64 上传沿用原安装链路，安装会校验 chunk 是否完整、摘要是否一致。
+- 需要支持该协议的 Fizz 宿主。旧宿主加载分包入口会提示升级；旧单文件插件在新宿主继续可用。`plugin.json` 的 `client.entry` 仍是 `client.js`，不用改 manifest 协议。
+- chunk 通过现有鉴权 JSON API / desktop IPC 获取，不使用独立静态端口、CDN、`<script src>` 或原生 URL 导入。缓存只作用于当前插件版本；同一 chunk 去重，每插件最多 4 个并发下载。下载失败不会永久缓存，可再次调用导入重试；`React.lazy` 会缓存拒绝结果，重试 UI 还需重建 lazy 实例。
+- 更新/卸载之后，不执行旧版本尚未完成的加载；过期页面的延迟导入会提示刷新插件列表。不要原地编辑带 hash 的产物，修改源码后重新构建，并遵守插件版本递增规则。
+- 每个 JS 文件仍限制 10 MiB，chunk 合计不超过 20 MiB、最多 512 个；原有上传包的 20 MiB / 400 文件限制不变。分包优化首载，不是绕过整体包体积限制。
+- 当前仅拆 JavaScript，CSS 仍合并注入，图片、字体、WASM、Worker 等继续内联（Worker 可用 `?worker&inline`）。`import.meta.url` 为内存模块的 `fizz-plugin:` 虚拟身份，不是可请求的资源地址；不支持以它为基础下载旁路资源。运行时计算的导入也只能命中本次清单内的 chunk 或宿主 UI/图标模块。
+- 每次成功构建会回收过期的 chunk；切回单文件模式会移除旧清单和 chunk 目录。这两个路径由 SDK 独占，请勿存放手写文件。
 
 TypeScript 使用 `moduleResolution: "bundler"`、`jsx: "react-jsx"`，在 `compilerOptions.types` 追加 `"@fizz/plugin-sdk/ui"`。移除指向 Fizz 仓库的 `extends`、`paths`。以下入口只提供类型，不要作运行时导入：
 

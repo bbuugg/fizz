@@ -3,7 +3,7 @@
  *
  * 与根应用的 CommandPalette 同一定位，但用 shadcn 的 Command（cmdk）实现：
  * 搜索 / 键盘导航（↑↓ 选择、Enter 执行、Esc 关闭）由 cmdk 内置，
- * 这里只负责「命令从哪来」—— 工作区、会话、视图开关、设置 / 主题。
+ * 这里只负责「命令从哪来」—— 工作区、会话、主机、脚本与插件命令。
  * 底部固定一行键位提示（CommandFooter）把内置行为写出来给人看，文案随层级变。
  * 快捷键不在组件内监听：打开快捷键由宿主 AgentApp 统一分发（可配置）。
  *
@@ -56,7 +56,7 @@ import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useIsMobile } from '@fizz/agent-kit/shared/hooks/useIsMobile'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatShortcut } from '@fizz/agent-kit/shared/lib/shortcuts'
-import { openFilesTab, openLogsTab, openTunnelTab, openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { openTunnelTab, openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import type { HostConfig } from '@fizz/contracts/types'
 import { Button } from '@fizz/ui/button'
 import {
@@ -76,15 +76,10 @@ import {
   FileCode2,
   MessageSquare,
   MessageSquarePlus,
-  Moon,
   Network,
   FolderPlus,
-  FolderTree,
-  ScrollText,
   Search,
-  Server,
-  Settings,
-  Sun
+  Server
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CommandPaletteEntry } from '@fizz/agent-kit/shared/lib/command-palette'
@@ -135,13 +130,9 @@ export function CommandPalette({
   onOpenChange,
   onOpenConversation,
   shortcuts,
-  theme,
-  onToggleTheme,
-  onOpenSettings,
   onOpenHost,
   workspaceAdd,
   onNewConversation,
-  globalPanels = true,
   initialPage = 'root'
 }: {
   app: AgentApp
@@ -160,9 +151,6 @@ export function CommandPalette({
   onOpenConversation: (conversationId: string, workspaceId?: string) => void
   /** 当前快捷键配置：给命令行展示组合键提示 */
   shortcuts: { action: string; accelerator: string }[]
-  theme: 'dark' | 'light'
-  onToggleTheme: () => void
-  onOpenSettings: () => void
   /**
    * 打开一台 SSH 主机：在主区域**新开一个内容标签**（一条到它的终端）。
    *
@@ -203,14 +191,6 @@ export function CommandPalette({
    * 新建入口，换用本组件后必须把这个回调传进来，否则等于删掉一个功能。
    */
   onNewConversation?: (workspaceId: string) => void
-  /**
-   * 根级「设置」组里那三条全局面板入口（文件管理 / 系统监控 / 应用日志），默认开。
-   *
-   * 手机壳只接了「系统监控」「文件管理」两条标签分支、**没有日志面板**（见
-   * `apps/mobile` 的 `PanelView`），给它画出来点下去会落到兜底的终端 —— 一条看着正常、
-   * 点开是「莫名其妙一条终端」的死入口。所以移动端传 `false`，别在面板里按端判断。
-   */
-  globalPanels?: boolean
 }) {
   const t = useT()
   const isMobile = useIsMobile()
@@ -703,59 +683,6 @@ export function CommandPalette({
               )}
             </CommandGroup>
 
-            {/* 设置 / 主题：始终可用 */}
-            <CommandGroup heading={t("设置")}>
-              <CommandItem keywords={['settings', 'preference', '设置', '偏好']} onSelect={run(onOpenSettings)}>
-                <Settings />
-                <span>{t("打开设置")}</span>
-                <CommandShortcut>{hint('open-settings')}</CommandShortcut>
-              </CommandItem>
-              <CommandItem
-                keywords={['theme', '主题', 'dark', 'light', '亮', '暗', '切换']}
-                onSelect={run(onToggleTheme)}
-              >
-                {theme === 'dark' ? <Sun /> : <Moon />}
-                <span>{t('切换主题（当前{theme}）', { theme: t(theme === 'dark' ? '深色' : '浅色') })}</span>
-                <CommandShortcut>{hint('toggle-theme')}</CommandShortcut>
-              </CommandItem>
-              {/*
-                下面三条是全局面板入口（文件管理 / 系统监控 / 应用日志）。默认画；
-                手机壳传 `globalPanels={false}` 整块关掉 —— 它没有日志面板（见 prop 注释）。
-              */}
-              {globalPanels && (
-                <>
-              {/* 应用日志：全局单例面板，挂在「设置」组里 —— 它跟主机无关（不连主机也看得到
-                  全 App 的业务事件），放在主机组里会被「有没有配置主机」挡住。与隧道同一个落点
-                  （会渲染内容标签的视图 + `ensureChatView`），键盘用户不点标题栏那颗按钮也能到。 */}
-              {/* 文件管理：同样是全局单例面板。浏览的是服务端那台机器的整盘（绝对路径），
-                  与工作区无关，所以和日志一样落在「设置」组 —— 不连主机也该能打开自己的机器。 */}
-              <CommandItem
-                keywords={['file', 'files', '文件', '文件管理', '浏览器', 'explorer', '文件夹']}
-                onSelect={run(() => {
-                  openFilesTab()
-                })}
-              >
-                <FolderTree />
-                <span>文件管理</span>
-                <span className="ml-auto max-w-40 truncate text-xs text-muted-foreground">
-                  本机整盘
-                </span>
-              </CommandItem>
-              <CommandItem
-                keywords={['log', 'logs', '日志', '记录', 'event', 'trace', '排错']}
-                onSelect={run(() => {
-                  openLogsTab()
-                })}
-              >
-                <ScrollText />
-                <span>应用日志</span>
-                <span className="ml-auto max-w-40 truncate text-xs text-muted-foreground">
-                  全 App 业务事件
-                </span>
-              </CommandItem>
-                </>
-              )}
-            </CommandGroup>
           </CommandList>
         </>
       ) : page.kind === 'provider' ? (

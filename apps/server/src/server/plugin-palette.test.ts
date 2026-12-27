@@ -1,5 +1,6 @@
-/** 防回归：仅启用插件贡献清单，列清单不运行代码；面板搜索必须已声明、5s 截止并验返回作用域。 */
+/** 防回归：启用插件的命令树必须经 HTTP 下发且不执行插件代码；搜索需声明、5s 截止并验返回作用域。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 const f = vi.hoisted(() => ({
   plugins: [] as unknown[],
   invoke: vi.fn(),
@@ -11,7 +12,12 @@ vi.mock('@fizz/plugin', () => ({ withPluginCallContext: (_context: unknown, fn: 
 vi.mock('./state', () => ({ domain: { getGlobalPluginSettings: () => ({}), getLanguage: () => 'zh', getWorkspace: () => null } }))
 vi.mock('./prefs', () => ({ agentPrefs: () => ({ pluginRpcTimeoutMs: 60_000 }) }))
 vi.mock('./plugin-runtime', () => ({ getPluginRuntime: (...args: unknown[]) => f.runtime(...args), invalidatePluginRuntime: vi.fn(), trackPluginRpc: (_runtime: unknown, _method: unknown, fn: () => unknown) => fn() }))
+vi.mock('@/lib/server/plugin-ui', async () => import('./plugin-ui'))
 import { invokePluginRpc, listPluginSurfaces } from './plugin-ui'
+import { GET } from '../api/plugins/surfaces/route'
+import type { PluginSurfacesResult } from '@fizz/contracts/agent-api'
+// 真实清单仅作为测试数据读取；server 运行时不依赖仓库内某个插件。
+const toolboxManifest = JSON.parse(readFileSync(new URL('../../../../plugins/toolbox/plugin.json', import.meta.url), 'utf8'))
 const query = { providerId: 'tools', query: 'json', path: ['text'], limit: 30 }
 const plugin = (enabled = true) => ({ id: '/plugins/toolbox', name: '工具箱', enabled, file: '/plugins/toolbox/index.ts', manifest: { id: 'toolbox', name: '工具箱', version: '1.0.0', client: { palette: [{ id: 'tools', title: '工具箱', rpc: 'search' }], surfaces: [] } } })
 beforeEach(() => {
@@ -21,6 +27,27 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 describe('plugin palette server', () => {
+  it('HTTP 清单完整下发工具箱分类命令，不在路由层丢掉 palette', async () => {
+    f.plugins = [{ ...plugin(), clientFile: '/plugins/toolbox/client.js', manifest: toolboxManifest }]
+    const discovered = await listPluginSurfaces()
+    const response = await GET()
+    const body = await response.json() as PluginSurfacesResult
+    expect(response.status).toBe(200)
+    expect(body.palette).toEqual(discovered.palette)
+    expect(body.palette).toEqual([expect.objectContaining({
+      id: 'tools', pluginId: '/plugins/toolbox',
+      items: expect.arrayContaining([expect.objectContaining({
+        id: 'development', children: expect.arrayContaining([expect.objectContaining({
+          id: 'json-formatter', action: { type: 'surface', surfaceId: 'tool', params: { tool: 'json-formatter' } },
+        })]),
+      })]),
+    })])
+    expect(f.runtime).not.toHaveBeenCalled()
+  })
+  it('停用后 HTTP 清单也撤下模块，而不是保留失效入口', async () => {
+    f.plugins = [plugin(false)]
+    expect((await (await GET()).json()).palette).toEqual([])
+  })
   it('只有 palette RPC 的插件无需 bundle，清单发现不激活插件', async () => {
     const result = await listPluginSurfaces()
     expect(result.palette).toEqual([expect.objectContaining({ id: 'tools', pluginId: '/plugins/toolbox', rpc: 'search', revision: expect.any(String) })])

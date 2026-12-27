@@ -19,6 +19,7 @@ import { getCatalogPluginCandidate, isNewerPluginVersion } from './plugin-catalo
 import { syncPluginRootDeps } from './plugin-deps'
 import { refreshPluginModels  } from './plugin-models'
 import { invalidatePluginRuntime } from './plugin-runtime'
+import { validateClientChunks } from './plugin-client-chunks'
 
 
 export const PLUGIN_INSTALL_STEP_COUNT = 4
@@ -169,7 +170,8 @@ export async function runPluginInstall(
       await writeUploadToDir(input.files, tempDir)
     }
 
-    const { manifest } = await readPluginManifest(tempDir)
+    const { manifest, clientFile } = await readPluginManifest(tempDir)
+    await validateClientChunks(clientFile)
     log(`清单校验通过：${manifest.id}@${manifest.version ?? '0.0.0'}`)
     throwIfAborted(signal)
     const id = manifest.id
@@ -244,6 +246,7 @@ export async function runPluginInstall(
     if (!installed) {
       throw new Error('这个插件加载不起来，已撤回：plugin.json 未通过校验')
     }
+    await validateClientChunks(installed.clientFile)
     invalidatePluginModule(installed.file)
     throwIfAborted(signal)
     edit.allowMount()

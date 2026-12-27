@@ -111,7 +111,6 @@ const DND_CONTEXT: unknown = typeof window === "undefined" ? {} : window;
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     app,
-    theme,
     toggleTheme,
     openConversation,
     settingsTab,
@@ -998,9 +997,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               initialPage={paletteEntry}
               onOpenConversation={openConversation}
               shortcuts={shortcuts}
-              theme={theme}
-              onToggleTheme={toggleTheme}
-              onOpenSettings={openSettings}
               /*
                 手机没有标题栏那颗「新会话」，命令面板是唯一入口 —— 不传这个回调
                 这一行就不画（桌面 / web 靠标题栏，不传）。落点与侧栏「新对话」一致。
@@ -1008,12 +1004,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onNewConversation={(workspaceId) =>
                 startDraftConversation(workspaceId)
               }
-              /*
-                根级「设置」组里那三条全局面板入口不画：手机壳只接了系统监控 / 文件管理，
-                没有日志面板 —— 点「应用日志」会落到 `PanelView` 的兜底终端。
-                系统监控在首页顶栏有入口（`MobileHomeBar`），不必在这条清单里再来一个。
-              */
-              globalPanels={false}
               workspaceAdd={workspaceAdd}
               onOpenHost={(host) => {
                 // 与「主机」侧栏点一行同一条路：SSH 主机 → 开主机终端标签（可多开）；

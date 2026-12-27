@@ -287,7 +287,7 @@ export interface PluginClientModule {
   dispose?: () => void
 }
 
-type PluginClientFactory = (host: PluginClientHost) => PluginClientModule | void
+type PluginClientFactory = (host: PluginClientHost) => PluginClientModule | void | Promise<PluginClientModule | void>
 
 declare global {
   interface Window {
@@ -296,6 +296,8 @@ declare global {
   }
 }
 
+import { createPluginChunkLoader } from './plugin-chunks'
+import type { PluginClientBundle } from '@fizz/contracts/agent-api'
 import { ClientModules } from './client-modules'
 
 const STYLE_ATTR = 'data-fizz-plugin'
@@ -348,7 +350,7 @@ function buildHost(pluginId: string, ui: HostUi, icons: HostIcons): PluginClient
  * 注册是**同步**的：`new Function(code)()` 这一行里插件必须调完 `__FIZZ_PLUGIN__`。
  * 这样宿主不需要「等一个可能永远不来的回调」，也不会出现「脚本报错但界面一直转圈」。
  */
-function evaluateBundle(pluginId: string, code: string, host: PluginClientHost): PluginClientModule {
+async function evaluateBundle(pluginId: string, code: string, host: PluginClientHost): Promise<PluginClientModule> {
   const previous = window.__FIZZ_PLUGIN__
   let factory: PluginClientFactory | undefined
   window.__FIZZ_PLUGIN__ = (id, incoming) => {
@@ -370,7 +372,7 @@ function evaluateBundle(pluginId: string, code: string, host: PluginClientHost):
         '（注册必须在顶层同步执行；动态 import 里注册的那种，宿主等不到）'
     )
   }
-  const mod = factory(host)
+  const mod = await factory(host)
   if (!mod || typeof mod.render !== 'function') {
     throw new Error(`插件「${pluginId}」的前端 bundle 没有返回 { render(surfaceId, ctx) }`)
   }
@@ -400,20 +402,29 @@ export async function loadPluginClient(opts: {
   pluginId: string
   rev: string
   /** 取源码（走 `app.api.loadPluginClient`） */
-  fetchCode: () => Promise<{ code: string; rev: string }>
+  fetchCode: () => Promise<PluginClientBundle>
+  fetchChunk?: (file: string, rev: string) => Promise<Pick<PluginClientBundle, 'code' | 'rev'>>
 }): Promise<PluginClientModule> {
   const { pluginId, rev } = opts
   return clients.load(pluginId, rev, async current => {
     const [bundle, ui, icons] = await Promise.all([opts.fetchCode(), loadHostUi(), loadHostIcons()])
     if (!current() || bundle.rev !== rev) throw new Error('插件版本已变更，请刷新插件列表')
-    const host = buildHost(pluginId, ui, icons)
+    const host: PluginClientHost & { loadModule?: (file: string) => Promise<unknown> } = buildHost(pluginId, ui, icons)
     let css = ''
     let module: PluginClientModule | undefined
+    if (bundle.chunks) {
+      const fetchChunk = opts.fetchChunk
+      if (!fetchChunk) throw new Error('宿主未提供插件分包加载通道')
+      host.loadModule = createPluginChunkLoader({
+        manifest: bundle.chunks, rev, host, fetchChunk,
+        active: () => current() || (module !== undefined && clients.get(pluginId)?.module === module)
+      })
+    }
     host.injectStyle = value => {
       if (!module) css = value
       else if (clients.get(pluginId)?.module === module) injectStyleFor(pluginId, value)
     }
-    module = evaluateBundle(pluginId, bundle.code, host)
+    module = await evaluateBundle(pluginId, bundle.code, host)
     styles.set(module, css)
     return module
   })

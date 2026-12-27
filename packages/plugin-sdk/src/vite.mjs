@@ -12,7 +12,9 @@
  * export default defineConfig(() => fizzPluginPreset({ root: import.meta.dirname }))
  * ```
  *
- * 它负责把普通 React 源码打成宿主能直接 `new Function` 执行的单文件 `client.js`：
+ * 默认把普通 React 源码打成宿主能直接 `new Function` 执行的单文件 `client.js`；
+ * `splitting: true` 则额外输出清单与 CJS chunk，由宿主通过鉴权 API / IPC 按需加载。
+ * 默认模式：
  * - 单文件 IIFE，无顶层 `import` / `export`；
  * - `react` / `react-dom` / `cn` / `MonacoEditor` / `useDragResize` 映射到宿主注入的
  *   `host`；整个 `@fizz/ui`（根入口与子路径）与 `lucide-react` 作为外部模块分别接到
@@ -24,9 +26,10 @@
  * - 构建产物先落 `.build/`，校验通过后再写成插件根的 `client.js`。
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { reactNames, rechartsNames } from './host-exports.mjs'
+import { splitBundlePlugin, validateSplitBundle } from './split-bundle.mjs'
 
 /**
  * `@fizz/ui` 整包（根入口与任意子路径）都走宿主注入的命名空间对象，**不逐个组件维护映射**：
@@ -188,6 +191,7 @@ export function validateBundle(file, label) {
       `${label}：产物里没有调用 window.__FIZZ_PLUGIN__(...)（自定义构建需要自己写这层外壳，见 SKILL 3.7）`
     )
   }
+  validateSplitBundle(dirname(file), code)
   return code
 }
 
@@ -235,6 +239,9 @@ function fizzPluginWrapPlugin({ id, root }) {
       const css = bundle['client.css']?.source?.toString() ?? ''
       const finalCode = wrapBundle(id, code, css)
       const outFile = join(root, 'client.js')
+      // 从分包切回单文件时不能留下旧清单，让宿主误判加载格式。
+      rmSync(join(root, 'client.manifest.json'), { force: true })
+      rmSync(join(root, 'client-chunks'), { recursive: true, force: true })
       writeFileSync(outFile, finalCode)
       validateBundle(outFile, root)
       rmSync(outDir, { recursive: true, force: true })
@@ -279,7 +286,7 @@ export async function fizzPluginPreset(opts = {}) {
     publicDir: false,
     logLevel: 'warn',
     define: { ...PLUGIN_BUILD_DEFINE },
-    plugins: [await hostShimPlugin(), fizzPluginWrapPlugin({ id, root })],
+    plugins: [await hostShimPlugin(), opts.splitting ? splitBundlePlugin({ id, root }) : fizzPluginWrapPlugin({ id, root })],
     build: {
       outDir: '.build',
       emptyOutDir: true,
@@ -288,10 +295,19 @@ export async function fizzPluginPreset(opts = {}) {
       target: 'es2020',
       // 图片 / 字体 / SVG 一律内联成 data URI，产物保持单文件
       assetsInlineLimit: 64 * 1024 * 1024,
-      rollupOptions: PLUGIN_ROLLUP_OPTIONS,
+      rollupOptions: opts.splitting ? {
+        ...PLUGIN_ROLLUP_OPTIONS,
+        output: {
+          format: 'cjs',
+          exports: 'named',
+          entryFileNames: 'client-chunks/entry-[hash].js',
+          chunkFileNames: chunk => `client-chunks/${chunk.name.replace(/[^A-Za-z0-9_-]/g, '_')}-[hash].js`,
+          dynamicImportInCjs: true
+        }
+      } : PLUGIN_ROLLUP_OPTIONS,
       lib: {
         entry,
-        formats: ['iife'],
+        formats: [opts.splitting ? 'cjs' : 'iife'],
         name: '__fizzModule',
         fileName: () => 'client.js',
         cssFileName: 'client'

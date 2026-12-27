@@ -10,17 +10,14 @@
  * ## 边界
  *
  * - 只服务**已启用**且 manifest 里真的声明了 `client.entry` 的插件；
- * - 路径来自 `readPluginManifest` 校验过的 `clientFile`（绝对路径，已在插件目录内），
- *   这里**不再拼接客户端传来的任何路径**；
- * - 体积封顶 10MB：插件 UI 是完整前端项目打包后的单文件（可能带图标 / 组件库），
- *   超了多半是把整棵 node_modules 或未使用的大资源打进去了。
+ * - 分包路径只接受当前清单的白名单，不接受任意相对路径；校验体积与 SHA-256。
+ * - 入口和单个 chunk 均封顶 10MB，清单封顶 256KB。
  */
-import { readFile } from 'node:fs/promises'
+import {
+  readClientChunk, readClientChunkManifest, readClientFile
+} from '@/lib/server/plugin-client-chunks'
 import { clientBundleRev, discoverServerPlugins } from '@/lib/server/plugin-roots'
 import { jsonError } from '@/app/api/_lib/auth'
-
-/** bundle 体积上限 */
-const MAX_BUNDLE_BYTES = 10 * 1024 * 1024
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url)
@@ -36,14 +33,24 @@ export async function GET(request: Request): Promise<Response> {
   const rev = await clientBundleRev(descriptor.clientFile)
   if (!rev) return jsonError(404, `插件「${descriptor.name}」的 client.entry 文件不存在`)
 
-  const bytes = await readFile(descriptor.clientFile).catch(() => null)
-  if (!bytes) return jsonError(404, `读不到插件「${descriptor.name}」的前端 bundle`)
-  if (bytes.length > MAX_BUNDLE_BYTES) {
-    return jsonError(
-      400,
-      `插件「${descriptor.name}」的前端 bundle 太大（${Math.round(bytes.length / 1024)}KB，上限 ${MAX_BUNDLE_BYTES / 1024}KB）——` +
-        ' 检查一下是不是把 node_modules 打进去了'
-    )
+  const expectedRev = url.searchParams.get('rev')
+  if (expectedRev && expectedRev !== rev) return jsonError(409, '插件版本已变更，请刷新插件列表')
+  try {
+    const bytes = await readClientFile(descriptor.clientFile)
+    const chunks = await readClientChunkManifest(descriptor.clientFile, bytes)
+    const file = url.searchParams.get('chunk')
+    if (file !== null) {
+      if (!expectedRev) return jsonError(400, '加载插件分包必须指定版本')
+      const chunk = chunks?.chunks.find(item => item.file === file)
+      if (!chunk) return jsonError(404, '插件分包不在产物清单中')
+      const code = await readClientChunk(descriptor.clientFile, chunk)
+      if (await clientBundleRev(descriptor.clientFile) !== rev) return jsonError(409, '插件版本已变更，请刷新插件列表')
+      return Response.json({ code: code.toString('utf8'), rev }, { headers: { 'Cache-Control': 'no-store' } })
+    }
+    if (await clientBundleRev(descriptor.clientFile) !== rev) return jsonError(409, '插件版本已变更，请刷新插件列表')
+    return Response.json({ code: bytes.toString('utf8'), rev, ...(chunks ? { chunks } : {}) },
+      { headers: { 'Cache-Control': 'no-store' } })
+  } catch (error) {
+    return jsonError(400, error instanceof Error ? error.message : '插件前端产物读取失败')
   }
-  return Response.json({ code: bytes.toString('utf8'), rev })
 }

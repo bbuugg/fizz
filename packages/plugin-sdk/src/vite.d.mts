@@ -4,6 +4,8 @@ export interface FizzPluginPresetOptions {
   root?: string
   id?: string
   entry?: string
+  /** 按动态 import() 分包；需要支持分包加载的 Fizz 宿主。默认 false，兼容旧单文件插件。 */
+  splitting?: boolean
 }
 export function fizzPluginPreset(options?: FizzPluginPresetOptions): Promise<UserConfig>
 export function hostShimPlugin(): Promise<Plugin>

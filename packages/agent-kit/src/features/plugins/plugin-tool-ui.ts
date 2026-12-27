@@ -39,7 +39,8 @@ export function ensurePluginToolClient(pluginId: string): void {
   void loadPluginClient({
     pluginId,
     rev,
-    fetchCode: () => api.loadPluginClient(pluginId)
+    fetchCode: () => api.loadPluginClient(pluginId),
+    fetchChunk: (file, rev) => api.loadPluginClientChunk(pluginId, file, rev)
   }).catch(() => {
     // 加载失败：落回通用卡片
   })

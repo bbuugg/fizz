@@ -2379,8 +2379,14 @@ export function createApi(
      * 三端共用这一条 JSON 通道，前端拿到源码后用 `new Function` 执行并只喂给模块表。
      */
     loadPluginClient: (pluginId: string) =>
-      request<{ code: string; rev: string }>(
+      request<import('@fizz/contracts/agent-api').PluginClientBundle>(
         `/api/plugins/client?pluginId=${encodeURIComponent(pluginId)}`,
+      ),
+
+    /** 分包仍走 JSON 鉴权 / IPC；携带入口版本，禁止更新前后的 chunk 混用。 */
+    loadPluginClientChunk: (pluginId: string, file: string, rev: string) =>
+      request<{ code: string; rev: string }>(
+        `/api/plugins/client?pluginId=${encodeURIComponent(pluginId)}&chunk=${encodeURIComponent(file)}&rev=${encodeURIComponent(rev)}`,
       ),
 
     /**

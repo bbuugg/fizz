@@ -10,9 +10,9 @@ import type { PluginSurfacesResult } from '@fizz/contracts/agent-api'
 import { listPluginSurfaces } from '@/lib/server/plugin-ui'
 
 export async function GET(): Promise<Response> {
-  const { surfaces, fileOpeners, commands, errors, enabledPluginIds, pluginClients } =
+  const { surfaces, fileOpeners, commands, palette, errors, enabledPluginIds, pluginClients } =
     await listPluginSurfaces()
-  const body: PluginSurfacesResult = { surfaces, fileOpeners, commands, enabledPluginIds, pluginClients }
+  const body: PluginSurfacesResult = { surfaces, fileOpeners, commands, palette, enabledPluginIds, pluginClients }
   if (errors.length) {
     for (const err of errors) console.warn('[server] 插件界面清单：', err)
   }

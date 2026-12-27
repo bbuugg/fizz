@@ -1,10 +1,12 @@
 /** 设置项只认 `plugin.json` 的静态 `settings`：列表展示不执行插件代码，停用 / 安全模式也能显示。 */
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PluginDescriptor } from './types'
-import { inspectPluginUi, readPluginManifest, sortPluginCandidates } from './loader'
+import { inspectPluginUi, pluginSourceSignature, readPluginManifest, sortPluginCandidates } from './loader'
 
 vi.mock('node:child_process', () => ({ fork: vi.fn(() => { throw new Error('列表不应启动进程') }), spawn: vi.fn() }))
 const item = (patch: Partial<PluginDescriptor> = {}): PluginDescriptor => ({
@@ -35,6 +37,23 @@ function pluginSourceTexts(dir: string): string[] {
   return texts
 }
 describe('static plugin settings', () => {
+  // 防回归：纯前端 chunk 更新不能重启插件服务端；真正的共享/服务端源码仍须使指纹失效。
+  it('服务端源码指纹忽略分包产物，但保留共享源码变化', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fizz-plugin-signature-'))
+    try {
+      const server = { file: join(root, 'index.ts'), clientFile: join(root, 'client.js') }
+      await writeFile(server.file, 'export default {}')
+      await writeFile(server.clientFile, 'client')
+      const before = await pluginSourceSignature(root, server)
+      await mkdir(join(root, 'client-chunks'))
+      await writeFile(join(root, 'client-chunks/entry-abc.js'), 'exports.render = () => null')
+      await writeFile(join(root, 'client.manifest.json'), '{}')
+      expect(await pluginSourceSignature(root, server)).toBe(before)
+      await writeFile(join(root, 'shared.ts'), 'export const value = 1')
+      expect(await pluginSourceSignature(root, server)).not.toBe(before)
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   it('只读取 manifest.settings（含空数组），没有静态声明的插件不出现在 ui 里', async () => {
     const declared = item({ id: 'static' })
     declared.manifest.settings = [{ id: 'enabled', title: '启用', type: 'boolean', default: true }]

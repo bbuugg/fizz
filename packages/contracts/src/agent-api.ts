@@ -3111,6 +3111,28 @@ export interface PluginCommandView {
 }
 
 /** 带前端 bundle 的已启用插件（即使没有 declared surfaces，也可能提供工具渲染扩展） */
+export interface PluginClientChunk {
+  /** 相对于 client.js 的产物路径，只允许 client-chunks 下的 JS。 */
+  file: string;
+  imports: string[];
+  bytes: number;
+  sha256: string;
+}
+
+export interface PluginClientChunkManifest {
+  version: 1;
+  entry: string;
+  chunks: PluginClientChunk[];
+  /** 将清单绑定到本次生成的 client.js，避免更新中途混用。 */
+  entrySha256: string;
+}
+
+export interface PluginClientBundle {
+  code: string;
+  rev: string;
+  chunks?: PluginClientChunkManifest;
+}
+
 export interface PluginClientEntryView {
   pluginId: string;
   /** 前端 bundle 版本指纹（同 PluginSurfaceView.clientRev） */

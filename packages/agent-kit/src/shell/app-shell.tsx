@@ -112,7 +112,6 @@ const DND_CONTEXT: unknown = typeof window === "undefined" ? {} : window;
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
     app,
-    theme,
     toggleTheme,
     openConversation,
     activePanel,
@@ -794,9 +793,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               initialPage={paletteEntry}
               onOpenConversation={openConversation}
               shortcuts={shortcuts}
-              theme={theme}
-              onToggleTheme={toggleTheme}
-              onOpenSettings={openSettings}
               onOpenHost={(host) => {
                 // 与「主机」侧栏点一行同一条路：SSH 主机 → 开主机终端标签（可多开）；
                 // 本机终端配置 → 按它存下的 shell / 参数开一条宿主本机终端标签。
