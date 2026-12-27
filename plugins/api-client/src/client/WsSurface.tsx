@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
@@ -14,8 +14,10 @@ import { Spinner } from '@fizz/ui/spinner'
 import { Switch } from '@fizz/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Textarea } from '@fizz/ui/textarea'
+import { Save } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { buildGroupOptions, errText, HostIcon, useApiData } from './common'
+import { errText, HostIcon, requestTabIcon, useApiData } from './common'
+import { SaveRequestDialog } from './SaveRequestDialog'
 import { KeyValueTable } from './KeyValueTable'
 import { emptyHeader, normalizeHeaders, pairsToHeaders } from './client-utils'
 import type { ApiHeaderPair, ApiRequestEntry, WsEvent } from '../shared/types'
@@ -59,6 +61,7 @@ function WsSurface({ ctx }: { ctx: any }) {
   const dirtyRef = useRef(false)
   dirtyRef.current = dirty
   const [saving, setSaving] = useState(false)
+  const [saveOpen, setSaveOpen] = useState(false)
 
   const [status, setStatus] = useState<'idle' | 'connecting' | 'open' | 'closed'>('idle')
   const [log, setLog] = useState<WsLogEntry[]>([])
@@ -97,9 +100,15 @@ function WsSurface({ ctx }: { ctx: any }) {
 
   useEffect(() => {
     if (!initialized) return
-    const title = name.trim() || url.trim() || t("WebSocket 调试")
+    const title = name.trim() || url.trim() || t("WebSocket")
     ctxRef.current.setTitle(title)
   }, [initialized, name, url])
+
+  // 标签栏图标固定为 WebSocket
+  const tabIcon = useMemo(() => requestTabIcon('WS', 'ws'), [])
+  useEffect(() => {
+    ctxRef.current.setTabIcon?.(tabIcon)
+  }, [tabIcon])
 
   useEffect(() => {
     return () => {
@@ -122,14 +131,14 @@ function WsSurface({ ctx }: { ctx: any }) {
       .map((s) => s.trim())
       .filter(Boolean)
 
-  const saveRequest = async () => {
+  const persistRequest = async (nextName: string, nextGroupId: string | undefined) => {
     if (saving) return
     setSaving(true)
     try {
       const list = (await ctxRef.current.rpc('request.save', {
         request: {
           id: savedId ?? '',
-          name: name.trim(),
+          name: nextName.trim(),
           method: 'WS',
           protocol: 'ws',
           url: url.trim(),
@@ -140,7 +149,7 @@ function WsSurface({ ctx }: { ctx: any }) {
           bodyFormFields: [],
           subprotocols: subprotocols(),
           rejectUnauthorized,
-          ...(groupId ? { groupId } : { groupId: '' })
+          ...(nextGroupId ? { groupId: nextGroupId } : { groupId: '' })
         }
       })) as ApiRequestEntry[]
       const created = savedId
@@ -157,6 +166,13 @@ function WsSurface({ ctx }: { ctx: any }) {
     } finally {
       setSaving(false)
     }
+  }
+
+  const confirmSaveDialog = async (nextName: string, nextGroupId: string | undefined) => {
+    setName(nextName)
+    setGroupId(nextGroupId)
+    setSaveOpen(false)
+    await persistRequest(nextName, nextGroupId)
   }
 
   const handleEvent = (ev: WsEvent) => {
@@ -262,16 +278,15 @@ function WsSurface({ ctx }: { ctx: any }) {
     }
   }
 
-  const groupOptions = buildGroupOptions(data?.groups ?? [])
   const statusLabel =
     status === 'open' ? t("已连接") : status === 'connecting' ? t("连接中…") : status === 'closed' ? t("已断开") : t("未连接")
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex flex-col gap-2 border-b p-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <Input variant="muted"
-            className="h-8 w-40 text-sm"
+            className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm font-semibold"
             value={name}
             placeholder={t("连接名称")}
             onChange={(e) => {
@@ -279,31 +294,17 @@ function WsSurface({ ctx }: { ctx: any }) {
               setDirty(true)
             }}
           />
-          <Select
-            value={groupId || '__none__'}
-            onValueChange={(value: string) => {
-              setGroupId(value === '__none__' ? undefined : value)
-              setDirty(true)
-            }}
+          <Badge variant={status === 'open' ? 'secondary' : 'outline'} className="shrink-0">{statusLabel}</Badge>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 shrink-0 gap-1.5"
+            disabled={saving}
+            onClick={() => setSaveOpen(true)}
           >
-            <SelectTrigger variant="muted" className="h-8 w-40">
-              <SelectValue placeholder={t("未分组")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">{t("未分组")}</SelectItem>
-              {groupOptions.map((opt) => (
-                <SelectItem key={opt.id} value={opt.id}>
-                  {opt.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button size="sm" variant="outline" disabled={saving} onClick={() => void saveRequest()}>
-            {saving ? <Spinner className="size-3.5" /> : t("保存")}
+            {saving ? <Spinner className="size-3.5" /> : <Save className="size-3.5" />}
+            <span>{t("保存")}</span>
           </Button>
-          {dirty && <span className="text-xs text-muted-foreground">{t("未保存")}</span>}
-          <div className="flex-1" />
-          <Badge variant={status === 'open' ? 'secondary' : 'outline'}>{statusLabel}</Badge>
         </div>
         <div className="flex items-center gap-2">
           <Input variant="muted"
@@ -450,6 +451,17 @@ function WsSurface({ ctx }: { ctx: any }) {
           </div>
         </TabsContent>
       </Tabs>
+
+      <SaveRequestDialog
+        ctx={ctx}
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        groups={data?.groups ?? []}
+        defaultName={name.trim() || url.trim()}
+        defaultGroupId={groupId}
+        saving={saving}
+        onConfirm={confirmSaveDialog}
+      />
     </div>
   )
 }

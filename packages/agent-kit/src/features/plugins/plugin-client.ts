@@ -187,6 +187,8 @@ export interface PluginClientRenderContext {
   subscribe: (event: string, handler: (data: unknown) => void) => () => void
   /** 更新当前插件标签页的显示名（没有标签 key 时无效） */
   setTitle: (label: string) => void
+  /** 更新当前插件标签页的图标（传 null 恢复面 / 插件默认图标；没有标签 key 时无效） */
+  setTabIcon: (icon: React.ReactNode | null) => void
   /** 注册关闭 / 刷新守卫：返回 false 取消；传 null 清除 */
   setCloseGuard: (guard: (() => boolean | Promise<boolean>) | null) => void
   /** 弹出宿主文件选择框，返回选中的文件字节（web / desktop / mobile 都可用） */

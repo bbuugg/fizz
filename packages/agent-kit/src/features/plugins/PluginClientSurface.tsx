@@ -28,6 +28,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openPluginTab, setToolTabTitle } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { registerTabCloseGuard } from '@fizz/agent-kit/shared/lib/tab-close'
+import { clearTabDecoration, setTabDecoration } from '@fizz/agent-kit/shared/lib/tab-decorations'
 import {
   activePluginView,
   isPluginViewStackMode,
@@ -493,6 +494,22 @@ export function PluginClientSurface({
 
   const openPluginSettings = useCallback(() => setSettingsOpen(true), [])
 
+  /** 更新当前标签图标（走标签装饰登记表；没有标签 key 的侧栏面 / 视图栈页为空操作） */
+  const setTabIcon = useCallback(
+    (icon: React.ReactNode | null) => {
+      if (!tabKey) return
+      if (icon === null || icon === undefined) clearTabDecoration(tabKey)
+      else setTabDecoration(tabKey, { icon })
+    },
+    [tabKey]
+  )
+
+  // 插件面卸载 / 标签关掉后回收装饰，避免登记表里留死条目
+  useEffect(() => {
+    if (!tabKey) return
+    return () => clearTabDecoration(tabKey)
+  }, [tabKey])
+
   const activeWorkspaceId = app.activeWorkspaceId
   const fetchWorkspaceFileUrl = useCallback(
     async (path: string, targetWorkspaceId?: string): Promise<string> => {
@@ -523,6 +540,7 @@ export function PluginClientSurface({
       openSocket,
       subscribe,
       setTitle,
+      setTabIcon,
       setCloseGuard,
       pickFiles,
       saveFile,
@@ -545,6 +563,7 @@ export function PluginClientSurface({
       openSocket,
       subscribe,
       setTitle,
+      setTabIcon,
       setCloseGuard,
       pickFiles,
       saveFile,

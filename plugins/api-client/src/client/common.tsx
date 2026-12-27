@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Cable,
+  Eye,
+  Globe,
+  PencilLine,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2,
+  type LucideIcon
+} from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import type { ApiData, ApiGroup } from '../shared/types'
+import type { ApiData, ApiGroup, ApiProtocol } from '../shared/types'
 
 declare const __FIZZ_HOST__: any
 
@@ -42,6 +54,28 @@ function useApiData(ctx: any, live: boolean) {
   }, [live, reload])
 
   return { data, loading, reload, setData }
+}
+
+/** 标签栏图标：按请求方法 / WebSocket 区分图标与配色（与请求行的方法色保持一致） */
+const TAB_METHOD_ICONS: Record<string, { Icon: LucideIcon; className: string }> = {
+  GET: { Icon: ArrowDownToLine, className: 'text-emerald-500' },
+  POST: { Icon: ArrowUpFromLine, className: 'text-blue-500' },
+  PUT: { Icon: RefreshCw, className: 'text-amber-500' },
+  PATCH: { Icon: PencilLine, className: 'text-violet-500' },
+  DELETE: { Icon: Trash2, className: 'text-destructive' },
+  HEAD: { Icon: Eye, className: 'text-muted-foreground' },
+  OPTIONS: { Icon: SlidersHorizontal, className: 'text-muted-foreground' }
+}
+
+/** 当前请求对应的标签图标：WS 固定用 Cable，其余按 HTTP 方法取图标 */
+function requestTabIcon(method: string, protocol?: ApiProtocol): ReactNode {
+  const key = protocol === 'ws' ? 'WS' : String(method || 'GET').toUpperCase()
+  const entry =
+    key === 'WS'
+      ? { Icon: Cable, className: 'text-violet-500' }
+      : (TAB_METHOD_ICONS[key] ?? { Icon: Globe, className: 'text-muted-foreground' })
+  const Icon = entry.Icon
+  return <Icon className={cn('size-3.5 shrink-0', entry.className)} aria-hidden />
 }
 
 /** 分组下拉选项（缩进反映层级；`skipIds` 里的分组连同子孙一起跳过，避免成环） */
@@ -178,6 +212,7 @@ function useRowDrop(
 
 export {
   HostIcon,
+  requestTabIcon,
   errText,
   useApiData,
   buildGroupOptions,

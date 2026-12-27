@@ -10,7 +10,6 @@ import {
   DialogTitle
 } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'
-import { Label } from '@fizz/ui/label'
 import {
   Select,
   SelectContent,
@@ -20,10 +19,12 @@ import {
 } from '@fizz/ui/select'
 import { Spinner } from '@fizz/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'
+import { Save } from 'lucide-react'
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { buildGroupOptions, errText, HostIcon, useApiData } from './common'
+import { errText, HostIcon, requestTabIcon, useApiData } from './common'
+import { SaveRequestDialog } from './SaveRequestDialog'
 import { KeyValueTable, FormFieldTable } from './KeyValueTable'
 import {
   BODY_TYPES,
@@ -93,8 +94,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const confirmResolveRef = useRef<((ok: boolean) => void) | null>(null)
   const [saveOpen, setSaveOpen] = useState(false)
-  const [saveGroupId, setSaveGroupId] = useState<string | undefined>(undefined)
-  const [saveName, setSaveName] = useState('')
   const [resRatio, setResRatio] = useState(RES_RATIO_DEFAULT)
 
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -149,9 +148,15 @@ function RequestSurface({ ctx }: { ctx: any }) {
   // 标题
   useEffect(() => {
     if (!initialized) return
-    const title = name.trim() || requestNameOf(method, url) || t("接口调试")
+    const title = name.trim() || requestNameOf(method, url) || t("HTTP 请求")
     ctxRef.current.setTitle(title)
   }, [initialized, name, method, url])
+
+  // 标签栏图标跟随请求方法
+  const tabIcon = useMemo(() => requestTabIcon(method, 'http'), [method])
+  useEffect(() => {
+    ctxRef.current.setTabIcon?.(tabIcon)
+  }, [tabIcon])
 
   // 关闭守卫
   useEffect(() => {
@@ -200,14 +205,14 @@ function RequestSurface({ ctx }: { ctx: any }) {
     markDirty()
   }
 
-  const saveRequest = async () => {
+  const persistRequest = async (nextName: string, nextGroupId: string | undefined) => {
     if (saving) return
     setSaving(true)
     try {
       const list = (await ctxRef.current.rpc('request.save', {
         request: {
           id: savedId ?? '',
-          name: name.trim(),
+          name: nextName.trim(),
           method,
           url: url.trim(),
           headers,
@@ -216,7 +221,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
           bodyUrlencoded: urlencoded,
           bodyFormFields: formFields,
           protocol: 'http',
-          ...(groupId ? { groupId } : { groupId: '' })
+          ...(nextGroupId ? { groupId: nextGroupId } : { groupId: '' })
         }
       })) as ApiRequestEntry[]
       let created: ApiRequestEntry | undefined
@@ -235,48 +240,15 @@ function RequestSurface({ ctx }: { ctx: any }) {
     }
   }
 
-  const openSaveDialog = () => {
-    setSaveName(name.trim() || requestNameOf(method, url))
-    setSaveGroupId(groupId)
-    setSaveOpen(true)
-  }
+  const saveRequest = () => persistRequest(name, groupId)
 
-  const confirmSaveDialog = async () => {
-    setName(saveName)
-    setGroupId(saveGroupId)
+  const openSaveDialog = () => setSaveOpen(true)
+
+  const confirmSaveDialog = async (nextName: string, nextGroupId: string | undefined) => {
+    setName(nextName)
+    setGroupId(nextGroupId)
     setSaveOpen(false)
-    // 让 state 先落到闭包里再保存：直接传值更稳
-    setSaving(true)
-    try {
-      const list = (await ctxRef.current.rpc('request.save', {
-        request: {
-          id: savedId ?? '',
-          name: saveName.trim(),
-          method,
-          url: url.trim(),
-          headers,
-          body,
-          bodyType,
-          bodyUrlencoded: urlencoded,
-          bodyFormFields: formFields,
-          protocol: 'http',
-          ...(saveGroupId ? { groupId: saveGroupId } : { groupId: '' })
-        }
-      })) as ApiRequestEntry[]
-      let created: ApiRequestEntry | undefined
-      if (savedId) created = list.find((r) => r.id === savedId)
-      else created = list.find((r) => !initialIdsRef.current.has(r.id))
-      if (created) {
-        setSavedId(created.id)
-        initialIdsRef.current.add(created.id)
-      }
-      setDirty(false)
-      ctxRef.current.notify.success(t("已保存"))
-    } catch (err) {
-      ctxRef.current.notify.error(t("保存失败：") + errText(err))
-    } finally {
-      setSaving(false)
-    }
+    await persistRequest(nextName, nextGroupId)
   }
 
   const send = async () => {
@@ -354,7 +326,7 @@ function RequestSurface({ ctx }: { ctx: any }) {
     if (e.key.toLowerCase() === 's') {
       e.preventDefault()
       if (sending || saving) return
-      void saveRequest()
+      openSaveDialog()
     } else if (e.key === 'Enter') {
       e.preventDefault()
       if (sending) cancelSend()
@@ -406,7 +378,6 @@ function RequestSurface({ ctx }: { ctx: any }) {
     : ''
 
   const bodyLang = bodyLanguageOf(contentTypeOf(headers))
-  const groupOptions = buildGroupOptions(data?.groups ?? [])
 
   const copyResponse = () => {
     if (!response) return
@@ -430,9 +401,9 @@ function RequestSurface({ ctx }: { ctx: any }) {
   return (
     <div ref={rootRef} className="flex h-full min-h-0 flex-col bg-background" onKeyDown={onKeyDown}>
       <div className="flex flex-col gap-2 border-b p-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <Input variant="muted"
-            className="h-8 w-40 text-sm"
+            className="h-8 min-w-0 flex-1 bg-transparent px-1 text-sm font-semibold"
             value={name}
             placeholder={t("请求名称")}
             onChange={(e) => {
@@ -440,44 +411,16 @@ function RequestSurface({ ctx }: { ctx: any }) {
               markDirty()
             }}
           />
-          <Select
-            value={groupId || '__none__'}
-            onValueChange={(value: string) => {
-              setGroupId(value === '__none__' ? undefined : value)
-              markDirty()
-            }}
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 shrink-0 gap-1.5"
+            disabled={saving}
+            onClick={openSaveDialog}
           >
-            <SelectTrigger variant="muted" className="h-8 w-40">
-              <SelectValue placeholder={t("未分组")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none__">{t("未分组")}</SelectItem>
-              {groupOptions.map((opt) => (
-                <SelectItem key={opt.id} value={opt.id}>
-                  {opt.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button size="sm" variant="outline" disabled={saving} onClick={() => void saveRequest()}>
-            {saving ? <Spinner className="size-3.5" /> : t("保存")}
+            {saving ? <Spinner className="size-3.5" /> : <Save className="size-3.5" />}
+            <span>{t("保存")}</span>
           </Button>
-          {dirty && <span className="text-xs text-muted-foreground">{t("未保存")}</span>}
-          <div className="flex-1" />
-          {savedId && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                ctxRef.current.openView({
-                  surfaceId: 'ws',
-                  params: { draft: Date.now() },
-                  label: t("WebSocket 调试"),
-                  title: t("WebSocket 调试")
-                })
-              }
-            >{' '}{t("WebSocket 调试")}{' '}</Button>
-          )}
         </div>
         <div ref={reqRowRef} className="flex items-center gap-2">
           <Select value={method} onValueChange={(v: string) => { setMethod(v); markDirty() }}>
@@ -716,50 +659,16 @@ function RequestSurface({ ctx }: { ctx: any }) {
         </>
       )}
 
-      <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("保存请求")}</DialogTitle>
-            <DialogDescription>{t("保存到分组后可在侧边栏里再次打开。")}</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="api-request-save-name">{t("请求名称")}</Label>
-              <Input variant="muted"
-                id="api-request-save-name"
-                value={saveName}
-                placeholder={t("留空则显示为「方法 + 地址」")}
-                onChange={(e) => setSaveName(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("分组")}</Label>
-              <Select
-                value={saveGroupId || '__none__'}
-                onValueChange={(value: string) =>
-                  setSaveGroupId(value === '__none__' ? undefined : value)
-                }
-              >
-                <SelectTrigger variant="muted" className="w-full">
-                  <SelectValue placeholder={t("未分组")} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">{t("未分组")}</SelectItem>
-                  {groupOptions.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id}>
-                      {opt.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setSaveOpen(false)}>{' '}{t("取消")}{' '}</Button>
-            <Button disabled={saving} onClick={() => void confirmSaveDialog()}>{' '}{t("保存")}{' '}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SaveRequestDialog
+        ctx={ctx}
+        open={saveOpen}
+        onOpenChange={setSaveOpen}
+        groups={data?.groups ?? []}
+        defaultName={name.trim() || requestNameOf(method, url)}
+        defaultGroupId={groupId}
+        saving={saving}
+        onConfirm={confirmSaveDialog}
+      />
 
       <Dialog
         open={confirmOpen}

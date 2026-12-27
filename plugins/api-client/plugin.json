@@ -25,13 +25,13 @@
       {
         "kind": "view",
         "id": "request",
-        "title": "接口调试",
+        "title": "HTTP 请求",
         "order": 10
       },
       {
         "kind": "view",
         "id": "ws",
-        "title": "WebSocket 调试",
+        "title": "WebSocket",
         "order": 20
       }
     ]
@@ -42,8 +42,8 @@
       "description": "API testing: HTTP requests, WebSocket debugging, groups, and OpenAPI / cURL import",
       "activity.title": "API debugger",
       "surface.sidebar.title": "API debugger",
-      "surface.request.title": "API debugger",
-      "surface.ws.title": "WebSocket debugger"
+      "surface.request.title": "HTTP request",
+      "surface.ws.title": "WebSocket"
     }
   }
 }

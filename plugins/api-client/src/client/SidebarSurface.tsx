@@ -137,8 +137,8 @@ function SidebarSurface({ ctx }: { ctx: any }) {
     ctx.openView({
       surfaceId: 'request',
       params: { draft: Date.now(), ...(groupId ? { groupId } : {}) },
-      label: t('新建请求'),
-      title: t('新建请求')
+      label: t('新建 HTTP 请求'),
+      title: t('新建 HTTP 请求')
     })
 
   const openNewWs = (groupId?: string) =>
@@ -146,11 +146,11 @@ function SidebarSurface({ ctx }: { ctx: any }) {
       surfaceId: 'ws',
       params: { draft: Date.now(), ...(groupId ? { groupId } : {}) },
       label: t('新建 WebSocket'),
-      title: t('WebSocket 调试')
+      title: t('WebSocket')
     })
 
   const openRequest = (r: ApiRequestEntry) => {
-    const label = r.name || requestNameOf(r.method, r.url) || t('接口调试')
+    const label = r.name || requestNameOf(r.method, r.url) || t(r.protocol === 'ws' ? 'WebSocket' : 'HTTP 请求')
     ctx.openView({
       surfaceId: r.protocol === 'ws' ? 'ws' : 'request',
       params: { requestId: r.id },
