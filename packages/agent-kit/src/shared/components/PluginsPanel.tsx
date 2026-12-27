@@ -1578,6 +1578,8 @@ export function PluginsPanel({
   const installInputRef = useRef<HTMLInputElement | null>(null)
   /** 选插件压缩包的隐藏 input */
   const installZipInputRef = useRef<HTMLInputElement | null>(null)
+  const pluginSearchRef = useRef<HTMLInputElement | null>(null)
+  const catalogSearchRef = useRef<HTMLInputElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const returnFocusPluginRef = useRef<string | null>(null)
   /** 代次防护：作用域 / 项目切换时旧响应可能后到，直接丢弃（脏展示很难查） */
@@ -2893,21 +2895,42 @@ export function PluginsPanel({
   /** 手机公共顶栏右侧操作：刷新在左、安装在右（与顶栏返回键同一颗液态玻璃按钮规格） */
   const headerGlassBtnClass =
     'flex min-h-10 min-w-10 shrink-0 items-center justify-center p-0 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+  // 与 NumberField 的自绘调节按钮保持一致，不使用浏览器主题下的原生搜索清除图标。
+  const searchClearClass =
+    'absolute inset-y-0.5 right-0.5 flex w-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
   const searchField = (
-    <Input
-      type="search"
-      name="plugin-search"
-      variant="muted"
-      value={keyword}
-      onChange={(e) => setKeyword(e.target.value)}
-      placeholder={tr('搜索插件（名字 / 路径）…')}
-      aria-label={tr('搜索插件')}
-      autoComplete="off"
-      data-lpignore="true"
-      data-1p-ignore="true"
-      data-form-type="other"
-      className="h-8 pl-7 text-xs"
-    />
+    <>
+      <Input
+        ref={pluginSearchRef}
+        type="search"
+        name="plugin-search"
+        variant="muted"
+        value={keyword}
+        onChange={(e) => setKeyword(e.target.value)}
+        placeholder={tr('搜索插件（名字 / 路径）…')}
+        aria-label={tr('搜索插件')}
+        autoComplete="off"
+        data-lpignore="true"
+        data-1p-ignore="true"
+        data-form-type="other"
+        className="h-8 pl-7 pr-7 text-xs [&::-webkit-search-cancel-button]:appearance-none"
+      />
+      {keyword.length > 0 && (
+        <button
+          type="button"
+          aria-label={tr('清除搜索')}
+          title={tr('清除搜索')}
+          className={searchClearClass}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setKeyword('')
+            pluginSearchRef.current?.focus()
+          }}
+        >
+          <X className="size-3" strokeWidth={2.5} aria-hidden="true" />
+        </button>
+      )}
+    </>
   )
 
   return (
@@ -3423,6 +3446,7 @@ export function PluginsPanel({
             <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
+                ref={catalogSearchRef}
                 type="search"
                 variant="muted"
                 value={catalogKeyword}
@@ -3430,10 +3454,24 @@ export function PluginsPanel({
                 placeholder={tr('搜索插件（名字 / 描述）…')}
                 aria-label={tr('搜索插件')}
                 autoComplete="off"
-                className="h-8 pl-8 text-xs"
+                className="h-8 pl-8 pr-7 text-xs [&::-webkit-search-cancel-button]:appearance-none"
               />
+              {catalogKeyword.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={tr('清除搜索')}
+                  title={tr('清除搜索')}
+                  className={searchClearClass}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setCatalogKeyword('')
+                    catalogSearchRef.current?.focus()
+                  }}
+                >
+                  <X className="size-3" strokeWidth={2.5} aria-hidden="true" />
+                </button>
+              )}
             </div>
-            {updateAllAction}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {catalogLoading && !catalogItems ? (

@@ -11,7 +11,7 @@
  *
  * 对话输入框下方那颗工作区 pill **不再挂这套菜单**：四条动作在命令面板里全有，两处各摆
  * 一遍只会慢慢漂成「面板里有、下拉里没有」；它现在只留一条「新建工作区」直接开面板那一页
- * （`requestCommandPalette('new-workspace')`）。
+ * （`requestCommandPalette({ moduleId: 'workspaces', pageId: 'add' })`）。
  *
  * ## 为什么是 hook 而不是组件
  *
@@ -48,16 +48,15 @@ import type { AgentWorkspace } from '@fizz/contracts/agent-api'
 /**
  * 「选择文件夹…」这条入口的动作 id。
  *
- * 命令面**认识它**：在面板里点它不该弹独立弹窗，而是把目录页压进面板栈
- * （`CommandPalette` 的 `dir` 页），选完再走 `addDirectory`。放在这里导出，
- * 免得两边各写一份字符串、改一边就静默失联。
+ * 命令面板的工作区模块认识它：点它不弹独立弹窗，而是把模块自己的 `local-dir` 页压栈，
+ * 选完再走 `addDirectory`。放在这里导出，免得两边各写一份字符串、改一边就静默失联。
  */
 export const ADD_DIR_ACTION = '__add_dir__'
 
 /**
  * 「连接远端服务器…」的动作 id。
  *
- * 只有命令面板认识它：进去先是一页远端主机清单，选一台再压一页目录浏览器
+ * 命令面板的工作区模块认识它：进去先是一页远端主机清单，选一台再压一页目录浏览器
  * （数据源换成这台主机的 SFTP），选完走 `addRemoteWorkspace`。
  * **没有独立弹窗了**（原先那个 `RemoteWorkspaceDialog` 已删）—— 面板里这四步
  * 逐级可退，表单式弹窗反而不适合它（路径靠点、不靠敲）。写死在面板里也能跑，
@@ -213,7 +212,7 @@ export function useWorkspaceAddActions(
     <>
       {/*
         表单那条路用的独立弹窗。命令面板里都不走它：
-        「选文件夹」（`ADD_DIR_ACTION`）压 `dir` 页、选完 `addDirectory`；
+        工作区模块把「选文件夹」（`ADD_DIR_ACTION`）压成 `local-dir` 页、选完 `addDirectory`；
         「连接远端服务器」（`ADD_REMOTE_ACTION`）压主机页 → `remote-dir` 页，**没有弹窗**；
         Git / 容器要填表单，面板里也是「关面板 + 这里弹」。
         但别因为面板有页就把前两个删了 —— 定时任务表单还从这里进。

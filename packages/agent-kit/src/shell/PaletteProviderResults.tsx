@@ -21,6 +21,7 @@ type Props = {
 const EMPTY: PaletteResult = { items: [] }
 const ITEM_ICONS = { terminal: SquareTerminal, host: Cloud, script: FileCode2, conversation: MessageSquare }
 function itemIcon(provider: PaletteProvider, item: PaletteResultItem) {
+  if (item.icon) return <img src={item.icon} alt="" className="size-4 shrink-0 object-contain" />
   if (item.kind === 'page') return <Folder aria-hidden="true" />
   const name = provider.itemIcon?.(item)
   if (name) {
@@ -37,8 +38,10 @@ function ProviderGroup({ provider, query, path = [], root = false, cache, scopeT
   const t = useT()
   const trimmed = query.trim().slice(0, 256)
   const definition = provider.definition
+  // 模块按最新上下文解析贡献，声明对象可重建；不能因此重启每条在飞搜索。
+  const definitionKey = JSON.stringify(definition)
   const pathKey = JSON.stringify(path)
-  const base = JSON.stringify([provider.key, definition.id, path, trimmed, getLanguage(), provider.contextKey, paletteContextId(provider.context)])
+  const base = JSON.stringify([provider.key, definitionKey, path, trimmed, getLanguage(), provider.contextKey, paletteContextId(provider.context)])
   const cached = cache?.get(base)
   const [cursorState, setCursor] = useState<{ key: string; value?: string }>(() => ({ key: base, value: cached?.cursor }))
   const cursor = cursorState.key === base ? cursorState.value : cached?.cursor
@@ -53,13 +56,14 @@ function ProviderGroup({ provider, query, path = [], root = false, cache, scopeT
   const shouldLoad = active && !!provider.load && (!root || !!trimmed) && (!cached || cached.cursor !== cursor)
   const locale = getLanguage() === 'en' ? 'en' : 'zh'
   useEffect(() => {
-    if (!shouldLoad) return
+    if (!shouldLoad || provider.lifetime?.aborted) return
     const controller = new AbortController()
     const load = loadRef.current!
     let cancelled = false
+    let deadline: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(() => {
       setRemote(prev => ({ key: base, result: prev.key === base ? prev.result : cache?.get(base)?.result ?? EMPTY, pending: true, error: false }))
-      const deadline = setTimeout(() => {
+      deadline = setTimeout(() => {
         if (cancelled) return
         controller.abort()
         setRemote(prev => ({ key: base, result: prev.key === base ? prev.result : EMPTY, pending: false, error: true }))
@@ -83,9 +87,12 @@ function ProviderGroup({ provider, query, path = [], root = false, cache, scopeT
           if (!cancelled) setRemote(prev => ({ key: base, result: prev.key === base ? prev.result : EMPTY, pending: false, error: true }))
         }).finally(() => clearTimeout(deadline))
     }, trimmed ? 250 : 0)
-    return () => { cancelled = true; clearTimeout(timer); controller.abort() }
-    // definition 来自注册表稳定快照；app / provider 包装对象不是 effect 依赖。
-  }, [shouldLoad, base, cursor, retry, definition, provider.key, provider.context, trimmed, locale, pathKey, cache])
+    // 防抖计时器会随模块卸载一并清理；不能只忽略最终响应。
+    const cancel = () => { cancelled = true; clearTimeout(timer); clearTimeout(deadline); controller.abort() }
+    provider.lifetime?.addEventListener('abort', cancel, { once: true })
+    return () => { cancel(); provider.lifetime?.removeEventListener('abort', cancel) }
+    // 声明内容而非对象身份是失效键；app / provider 包装对象不是 effect 依赖。
+  }, [shouldLoad, base, cursor, retry, definitionKey, provider.key, provider.context, provider.lifetime, trimmed, locale, pathKey, cache])
   const loaded = provider.load
     ? remote.key === base ? remote.result : cached?.result ?? EMPTY
     : searchPaletteTree(definition, { providerId: definition.id, path, query: trimmed, limit: Math.min(300, 30 + Number(cursor ?? 0)) })

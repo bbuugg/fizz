@@ -8,6 +8,8 @@ export interface PaletteItem {
   /** 同级稳定 ID；完整身份由 provider + path 决定。 */
   id: string
   title: string
+  /** 条目专用 data:image/* 图标；省略时沿用宿主 / 数据源的默认图标。 */
+  icon?: string
   description?: string
   keywords?: string[]
   kind: 'page' | 'action'
@@ -70,6 +72,12 @@ function pathOf(raw: unknown): string[] {
   if (!Array.isArray(raw) || raw.length > 32) throw new Error('palette：path 不合法或超过 32 层')
   return raw.map(id)
 }
+function iconMetadata(row: Record<string, unknown>): { icon?: string } {
+  if (row.icon === undefined) return {}
+  const icon = text(row.icon, 64_000)
+  if (!icon.startsWith('data:image/')) throw new Error('palette：icon 必须是 data:image/*')
+  return { icon }
+}
 function metadata(row: Record<string, unknown>) {
   const title = text(row.title, 160)
   const description = row.description === undefined ? undefined : text(row.description, 1000)
@@ -122,11 +130,11 @@ export function parsePluginPalette(raw: unknown, surfaces?: readonly PaletteSurf
     return rawItems.map(rawItem => {
       if (++count > 2000) throw new Error('palette：静态条目最多 2000 项')
       const row = object(rawItem)
-      fields(row, ['id', 'title', 'description', 'keywords', 'kind', 'children', 'action'])
+      fields(row, ['id', 'title', 'description', 'keywords', 'icon', 'kind', 'children', 'action'])
       const itemId = id(row.id)
       if (seen.has(itemId)) throw new Error('palette：同级 ID 重复')
       seen.add(itemId)
-      const meta = { id: itemId, ...metadata(row) }
+      const meta = { id: itemId, ...metadata(row), ...iconMetadata(row) }
       if (row.kind === 'page' && row.action === undefined) return { ...meta, kind: 'page', children: parseItems(row.children ?? [], depth + 1) }
       if (row.kind !== 'action' || row.children !== undefined) throw new Error('palette：页面 / 动作声明不合法')
       return { ...meta, kind: 'action', action: parseAction(row.action, surfaces) }
@@ -140,12 +148,7 @@ export function parsePluginPalette(raw: unknown, surfaces?: readonly PaletteSurf
     if (seen.has(providerId)) throw new Error('palette：provider ID 重复')
     seen.add(providerId)
     if ((row.items === undefined) === (row.rpc === undefined)) throw new Error('palette：items 与 rpc 必须二选一')
-    let icon: string | undefined
-    if (row.icon !== undefined) {
-      icon = text(row.icon, 64_000)
-      if (!icon.startsWith('data:image/')) throw new Error('palette：icon 必须是 data:image/*')
-    }
-    const meta = { id: providerId, ...metadata(row), ...(icon ? { icon } : {}) }
+    const meta = { id: providerId, ...metadata(row), ...iconMetadata(row) }
     if (row.rpc !== undefined) {
       const rpc = text(row.rpc, 64)
       if (!METHOD.test(rpc)) throw new Error('palette：RPC 方法名不合法')
@@ -174,7 +177,7 @@ export function parsePaletteResult(raw: unknown, query: PaletteQuery, surfaces?:
   const seen = new Set<string>()
   const items = result.items.map(value => {
     const row = object(value)
-    fields(row, ['id', 'title', 'description', 'keywords', 'kind', 'action', 'path', 'breadcrumb'])
+    fields(row, ['id', 'title', 'description', 'keywords', 'icon', 'kind', 'action', 'path', 'breadcrumb'])
     const itemId = id(row.id)
     const path = pathOf(row.path)
     if (path.length <= query.path.length || path.at(-1) !== itemId || !query.path.every((p, i) => p === path[i]) ||
@@ -189,7 +192,7 @@ export function parsePaletteResult(raw: unknown, query: PaletteQuery, surfaces?:
       if (!Array.isArray(row.breadcrumb) || row.breadcrumb.length > 32) throw new Error('palette：breadcrumb 不合法')
       breadcrumb = row.breadcrumb.map(p => text(p, 160))
     }
-    return { id: itemId, ...metadata(row), kind: row.kind as PaletteItem['kind'], path,
+    return { id: itemId, ...metadata(row), ...iconMetadata(row), kind: row.kind as PaletteItem['kind'], path,
       ...(breadcrumb ? { breadcrumb } : {}), ...(row.kind === 'action' ? { action: parseAction(row.action, surfaces) } : {}) }
   })
   return { items, ...(result.nextCursor === undefined ? {} : { nextCursor: text(result.nextCursor, 512) }) }

@@ -7,7 +7,11 @@ const f = vi.hoisted(() => ({
   runtime: vi.fn(),
 }))
 vi.mock('./plugin-roots', () => ({ discoverServerPlugins: async () => f.plugins, withRuntimeConfig: (x: unknown) => x, clientBundleRev: async () => 'rev', surfaceKeyOf: () => 'surface' }))
-vi.mock('@fizz/plugin/loader', () => ({ sortPluginCandidates: (x: unknown) => x }))
+// 只替换候选排序，其他纯声明处理沿用真实实现，避免新增导出后整模块 mock 静默失配。
+vi.mock('@fizz/plugin/loader', async original => ({
+  ...await original<typeof import('@fizz/plugin/loader')>(),
+  sortPluginCandidates: (x: unknown) => x,
+}))
 vi.mock('@fizz/plugin', () => ({ withPluginCallContext: (_context: unknown, fn: () => unknown) => fn() }))
 vi.mock('./state', () => ({ domain: { getGlobalPluginSettings: () => ({}), getLanguage: () => 'zh', getWorkspace: () => null } }))
 vi.mock('./prefs', () => ({ agentPrefs: () => ({ pluginRpcTimeoutMs: 60_000 }) }))
@@ -38,7 +42,8 @@ describe('plugin palette server', () => {
       id: 'tools', pluginId: '/plugins/toolbox',
       items: expect.arrayContaining([expect.objectContaining({
         id: 'development', children: expect.arrayContaining([expect.objectContaining({
-          id: 'json-formatter', action: { type: 'surface', surfaceId: 'tool', params: { tool: 'json-formatter' } },
+          id: 'json-formatter', icon: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
+          action: { type: 'surface', surfaceId: 'tool', params: { tool: 'json-formatter' } },
         })]),
       })]),
     })])

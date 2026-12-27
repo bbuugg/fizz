@@ -68,7 +68,7 @@ import { PluginServicesBadge } from "@fizz/agent-kit/shared/components/PluginSer
 import { TransferBadge } from "@fizz/agent-kit/shared/components/TransferBadge";
 import { TunnelBadge } from "@fizz/agent-kit/features/tunnels/TunnelBadge";
 import { TerminalSessionsBadge } from "@fizz/agent-kit/features/terminal/TerminalSessionsBadge";
-import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
+import { AgentCommandPalette } from "@fizz/agent-kit/shell/AgentCommandPalette";
 import { PluginOverlays } from "@fizz/agent-kit/features/plugins/PluginOverlays";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
@@ -232,7 +232,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   /**
    * 本次打开落在哪一页。常规入口（快捷键 / 状态栏 / 标题栏那颗）都是 `root`；
-   * 工作区下拉底部那条「新建工作区」直接进面板的 `new-workspace` 页。
+   * 工作区下拉底部那条「新建工作区」直接进面板工作区模块的 `add` 页。
    */
   const [paletteEntry, setPaletteEntry] = useState<CommandPaletteEntry>("root");
   /**
@@ -785,7 +785,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClose={() => setQuickManageOpen(false)}
             />
             {/* 命令面板：打开快捷键由上面的分发处理；`key` 让每次打开都按 `paletteEntry` 重挂 */}
-            <CommandPalette
+            <AgentCommandPalette
               key={paletteSession}
               app={app}
               open={paletteOpen}

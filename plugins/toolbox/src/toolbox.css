@@ -1,0 +1,14 @@
+/** 插件专属样式不写 :root / body，不重置宿主主题。Tailwind 由构建时生成并限定作用域。 */
+.fizz-toolbox { container-type: inline-size; }
+.fizz-toolbox .markdown-body { line-height: 1.75; overflow-wrap: anywhere; }
+.fizz-toolbox .markdown-body :is(h1, h2, h3, h4) { margin-block: 1em .5em; font-weight: 600; }
+.fizz-toolbox .markdown-body h1 { font-size: 1.6em; }
+.fizz-toolbox .markdown-body h2 { font-size: 1.3em; }
+.fizz-toolbox .markdown-body :is(p, pre, table, ul, ol, blockquote) { margin-block: .75em; }
+.fizz-toolbox .markdown-body :is(ul, ol) { padding-inline-start: 1.5em; }
+.fizz-toolbox .markdown-body ul { list-style: disc; }
+.fizz-toolbox .markdown-body ol { list-style: decimal; }
+.fizz-toolbox .markdown-body :is(th, td) { border: 1px solid var(--border); padding: .4em .7em; }
+.fizz-toolbox .markdown-body pre { padding: 1em; border-radius: var(--radius); background: var(--muted); overflow: auto; }
+.fizz-toolbox .markdown-body blockquote { border-inline-start: 3px solid var(--border); padding-inline-start: 1em; color: var(--muted-foreground); }
+.fizz-toolbox .markdown-body a { color: var(--primary); text-decoration: underline; }

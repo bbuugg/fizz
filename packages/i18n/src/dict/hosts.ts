@@ -27,6 +27,7 @@ export const HOSTS: Record<string, string> = {
   '本机终端': 'Local terminal',
   '隧道': 'Tunnel',
   'SSH 隧道': 'SSH tunnel',
+  '本地 / 远程转发 · SOCKS5': 'Local / remote forwarding · SOCKS5',
   '应用日志': 'App logs',
   '脚本': 'Scripts',
   '终端连接中': 'Terminal connecting',

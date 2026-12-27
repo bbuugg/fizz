@@ -81,9 +81,11 @@ export class PromptService extends Service {
   }
 
   /** 拼接成最终提示词正文（缺省空行分隔）；函数段在这里求值，返回空串的段被跳过 */
-  async render(separator = '\n\n'): Promise<string> {
+  async render(separator = '\n\n', sectionIds?: readonly string[]): Promise<string> {
+    const allowed = sectionIds ? new Set(sectionIds) : undefined
     const parts: string[] = []
     for (const section of this.sorted()) {
+      if (allowed && !allowed.has(section.id)) continue
       const text = typeof section.text === 'function' ? await section.text() : section.text
       if (text.trim().length > 0) parts.push(text)
     }

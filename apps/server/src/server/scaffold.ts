@@ -31,7 +31,7 @@ import type { FsScaffoldInput, FsScaffoldResult } from '@fizz/contracts/agent-ap
 import { domain } from './state'
 
 /**
- * 项目规则文件名。读取侧在 `plugins/context-injection/project-doc.ts`（内置插件自己读盘），
+ * 项目规则文件名。读取侧在 `plugins/agent-enhancements/src/modules/context-injection/project-doc.ts`（内置插件自己读盘），
  * 这里只负责「造一份空骨架」，落点与它同一个位置（工作区根）。
  */
 const AGENTS_FILE = 'AGENTS.md'

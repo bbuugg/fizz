@@ -67,6 +67,7 @@ import {
   resolveInitialTab
 } from '@fizz/agent-kit/features/settings/sections'
 import { SettingsContent } from '@fizz/agent-kit/features/settings/SettingsContent'
+import { useSettingsScroll } from './use-settings-scroll'
 import {
   SettingsNavigationProvider,
   SettingsPageHeaderProvider,
@@ -143,12 +144,14 @@ export function MobileSettingsPanel({
       : []
   )
   const [stackTab, setStackTab] = useState(tab)
+  const { scrollRef, rememberScroll } = useSettingsScroll((stackTab === tab ? stack.at(-1) : undefined) ?? tab)
   const selectTab = useCallback((next: string): void => {
+    rememberScroll()
     setStack([])
     setStackTab(next)
     if (tabProp === undefined) setOwnTab(next)
     onTabChange?.(next)
-  }, [tabProp, onTabChange])
+  }, [tabProp, onTabChange, rememberScroll])
   useEffect(() => {
     if (stackTab === tab) return
     setStackTab(tab)
@@ -162,19 +165,20 @@ export function MobileSettingsPanel({
       selectTab(next)
     },
     openSubpage: (subpage, target) => {
+      rememberScroll()
       setStackTab(tab)
       setStack((prev) => [
         ...(stackTab === tab ? prev : []),
         { tab, subpage, params: target.params, title: target.title }
       ])
     },
-    back: () => setStack((prev) => prev.slice(0, -1)),
+    back: () => { rememberScroll(); setStack((prev) => prev.slice(0, -1)) },
     // 面板自己画当前层级的标题栏（子页标题 / 返回由它统一提供），内容里不再重复画
     stacked: true,
     // 平台与 stacked 正交：窄屏 web 也会走这里并 stacked，但平台仍是 web，
     // 手机专属按钮 / 布局只在 platform === 'mobile' 时出现。
     platform
-  }), [platform, selectTab, stackTab, tab])
+  }), [platform, selectTab, stackTab, tab, rememberScroll])
   /**
    * 是否停在「菜单」这一层。选中项 `tab` **不跟着重置** —— 从某项退回来再进去，
    * 还停在原来那一项上。
@@ -201,7 +205,10 @@ export function MobileSettingsPanel({
    */
   const back = useCallback((): void => setMenuOpen(true), [])
   /** 弹出子页栈一层（标题栏返回在子页里走它，退到设置项根页） */
-  const popSubpage = useCallback((): void => setStack((prev) => prev.slice(0, -1)), [])
+  const popSubpage = useCallback((): void => {
+    rememberScroll()
+    setStack((prev) => prev.slice(0, -1))
+  }, [rememberScroll])
   const detailTitle = top?.title ?? currentLabel
   const detailBack = top ? popSubpage : back
   const [leftSlot, setLeftSlot] = useState<HTMLDivElement | null>(null)
@@ -323,7 +330,7 @@ export function MobileSettingsPanel({
           距离标题栏 16px，而一级菜单的 `nav` 只有 `py-2`（8px）—— 两级页切换时内容
           会往下跳一格。上下留白统一由内容页的 `p-2` 出。
         */}
-        <div key={tab} className="min-h-0 flex-1 overflow-auto pb-[var(--settings-scroll-bottom,0px)] no-scrollbar">
+        <div ref={scrollRef} key={tab} className="min-h-0 flex-1 overflow-auto pb-[var(--settings-scroll-bottom,0px)] no-scrollbar">
           <SettingsNavigationProvider value={navigation}>
             <SettingsContent
               tab={tab}

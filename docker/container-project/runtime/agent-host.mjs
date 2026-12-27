@@ -34,9 +34,7 @@ import {
   filterToolSet,
   MIN_CONTEXT_WINDOW,
   CONTAINER_AGENT_TOOL_KEYS,
-  todowritePlugin,
-  toolIntentPlugin,
-  timeAwarenessPlugin
+  agentEnhancementsPlugin
 } from './runtime.mjs'
 
 /** 容器内监听端口（宿主侧由 `docker run -p 127.0.0.1:<分配>:8080` 映射过来） */
@@ -191,16 +189,15 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
     [...CONTAINER_AGENT_TOOL_KEYS]
   )
   const images = subagentImagesFromHistory(body.history)
-  // 容器里没有插件加载器：内联插件用同一份源码（见 runtime/entry.ts），由宿主传 enabledPlugins
-  // 决定挂哪几个；请求未带该字段时默认全开（与旧行为一致）。
-  const enabledPlugins = Array.isArray(body.enabledPlugins) ? new Set(body.enabledPlugins) : null
+  // 容器没有插件加载器：只在宿主明确启用统一插件时装配，不兼容旧插件 id。
+  const enabledPlugins = new Set(Array.isArray(body.enabledPlugins) ? body.enabledPlugins : [])
   // 容器读不到宿主设置存储：宿主把内联插件的非密钥设置项随请求体带进来
   const pluginConfigs =
     body.pluginConfigs && typeof body.pluginConfigs === 'object' && !Array.isArray(body.pluginConfigs)
       ? body.pluginConfigs
       : {}
   const mounted = (id, plugin) => {
-    if (enabledPlugins && !enabledPlugins.has(id)) return []
+    if (!enabledPlugins.has(id)) return []
     const config = pluginConfigs[id]
     return [
       config && typeof config === 'object' && !Array.isArray(config)
@@ -212,9 +209,7 @@ function makeAssembly(body, requestConfirm, ask, commandStops) {
     instructions: String(body.systemPrompt ?? ''),
     plugins: [
       { plugin: rawToolsPlugin('container:tools', tools, { origin: 'builtin' }) },
-      ...mounted('todowrite', todowritePlugin),
-      ...mounted('tool-intent', toolIntentPlugin),
-      ...mounted('time-awareness', timeAwarenessPlugin)
+      ...mounted('agent-enhancements', agentEnhancementsPlugin)
     ],
     ...(body.subagents?.ids?.length
       ? {

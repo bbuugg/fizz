@@ -3,7 +3,7 @@
  *
  * 容器里**没有插件加载器**：它只吃一个 `systemPrompt` 字符串（见 `container-projects/turn.ts`
  * 的 `POST /runs`）。哪些插件的提示词段可以安全带进容器，由插件自己在 `plugin.json` 声明
- * `manifest.containerPrompt: true`，宿主不再按具体插件 id 特判。
+ * `manifest.containerPrompt: true`（全部段）或段 id 数组（仅宿主负责的段），宿主不再按具体插件 id 特判。
  *
  * 渲染复用插件**全局唯一的 runtime**（`plugin-runtime.ts`），按调用期 `PluginCallContext`
  * 传入当前项目路径与界面语言；每轮现读 `runtime.prompt.render()`，改完 `AGENTS.md` 下一轮生效。
@@ -25,14 +25,14 @@ export async function renderContainerPluginPrompt(opts: {
   workspacePath: string
   workspaceName: string
 }): Promise<string> {
-  const targets = opts.descriptors.filter(item => item.enabled && item.manifest.containerPrompt === true)
+  const targets = opts.descriptors.filter(item => item.enabled && (item.manifest.containerPrompt === true || Array.isArray(item.manifest.containerPrompt)))
   const sections: string[] = []
   for (const descriptor of targets) {
     try {
       const runtime = await getPluginRuntime(descriptor)
       const prompt = await withPluginCallContext(
         { workspace: { path: opts.workspacePath, name: opts.workspaceName }, language: domain.getLanguage() === 'en' ? 'en' : 'zh' },
-        () => runtime.prompt.render()
+        () => runtime.prompt.render('\n\n', Array.isArray(descriptor.manifest.containerPrompt) ? descriptor.manifest.containerPrompt : undefined)
       )
       const body = prompt.trim()
       if (body) sections.push(body)

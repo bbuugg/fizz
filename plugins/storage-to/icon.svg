@@ -1,8 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="11" fill="#EFF6FF"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+<defs><clipPath id="storage-to-circle"><circle cx="12" cy="12" r="11"/></clipPath></defs>
+<g clip-path="url(#storage-to-circle)">
+<circle cx="12" cy="12" r="11" fill="#EFF6FF"/>
+<g transform="translate(12 12) scale(.82) translate(-12 -12)">
 <g transform="rotate(-45 12 12)" fill="none" stroke-linecap="round">
 <rect x="2.4" y="8.4" width="11.8" height="7.2" rx="3.6" stroke="#6366F1" stroke-width="2.7"/>
 <rect x="9.8" y="8.4" width="11.8" height="7.2" rx="3.6" stroke="#EFF6FF" stroke-width="4.8"/>
 <rect x="9.8" y="8.4" width="11.8" height="7.2" rx="3.6" stroke="#0EA5E9" stroke-width="2.7"/>
 <path d="M11.5 8.5a3.6 3.6 0 0 1 2.5 3.5" stroke="#EFF6FF" stroke-width="4.8"/>
 <path d="M11.5 8.5a3.6 3.6 0 0 1 2.5 3.5" stroke="#6366F1" stroke-width="2.7"/>
+</g>
+</g>
 </g></svg>

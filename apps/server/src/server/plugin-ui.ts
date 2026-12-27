@@ -18,7 +18,7 @@ import {
   surfaceKeyOf,
   withRuntimeConfig
 } from './plugin-roots'
-import { sortPluginCandidates } from '@fizz/plugin/loader'
+import { enabledPluginCommands, sortPluginCandidates } from '@fizz/plugin/loader'
 import { withPluginCallContext, type PluginCallContext, type WorkspaceInfo } from '@fizz/plugin'
 import { domain } from './state'
 import { agentPrefs } from './prefs'
@@ -140,7 +140,7 @@ export async function listPluginSurfaces(): Promise<{ surfaces: PluginSurfaceVie
 
   for (const item of enabled) {
     const clientSurfaces = item.manifest.client?.surfaces ?? []
-    const clientCommands = item.manifest.client?.commands ?? []
+    const clientCommands = enabledPluginCommands(item.manifest, item.config)
     const clientPalette = item.manifest.client?.palette ?? []
     const clientRev = item.clientFile ? await clientBundleRev(item.clientFile) : undefined
     // 任何带前端 bundle 的插件都进 pluginClients：可能只有工具渲染扩展、没有面 / 命令

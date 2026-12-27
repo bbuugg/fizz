@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs><linearGradient id="agent-enhancements-bg" x1="3" y1="2" x2="21" y2="23" gradientUnits="userSpaceOnUse"><stop stop-color="#818CF8"/><stop offset="1" stop-color="#7C3AED"/></linearGradient></defs>
+  <rect x="1.4" y="1.4" width="21.2" height="21.2" rx="5.6" fill="url(#agent-enhancements-bg)"/>
+  <rect x="5.4" y="8" width="13.2" height="10" rx="3.2" fill="white"/>
+  <path d="M12 5v3M9 20h6" stroke="white" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="12" cy="4.8" r="1.2" fill="#FDE68A"/>
+  <path d="M8.7 11.6v1.5m6.6-1.5v1.5M10 15.2h4" stroke="#7C3AED" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

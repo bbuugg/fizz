@@ -60,7 +60,7 @@ import { popPluginView } from "@fizz/agent-kit/shared/lib/plugin-view-stack";
 import { registerPluginSettingsOpener } from "@fizz/agent-kit/features/plugins/plugin-settings-opener";
 import { askTabCloseGuards } from "@fizz/agent-kit/shared/lib/tab-close";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
-import { CommandPalette } from "@fizz/agent-kit/shell/CommandPalette";
+import { AgentCommandPalette } from "@fizz/agent-kit/shell/AgentCommandPalette";
 import { AppUpdateNotifier } from "@fizz/agent-kit/shell/AppUpdateNotifier";
 import {
   setCommandPaletteOpener,
@@ -989,7 +989,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClose={() => setQuickManageOpen(false)}
             />
             {/* 命令面板：打开快捷键由上面的分发处理 */}
-            <CommandPalette
+            <AgentCommandPalette
               key={paletteSession}
               app={app}
               open={paletteOpen}

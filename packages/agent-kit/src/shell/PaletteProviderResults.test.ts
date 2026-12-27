@@ -72,6 +72,25 @@ describe('palette result icons', () => {
   function actionProvider(): PaletteProvider {
     return { key: 'plugin:tools', definition: { id: 'tools', title: 'Tools', items: [{ id: 'item', title: '命中', kind: 'action', action: { type: 'rpc', method: 'open' } }] }, execute: vi.fn() }
   }
+  it('条目图标优先于插件图标，且不重复朗读命令标题', () => {
+    const provider = actionProvider()
+    provider.definition.icon = 'data:image/png;base64,cGx1Z2lu'
+    Object.assign(provider.definition.items![0]!, { icon: 'data:image/svg+xml,%3Csvg%2F%3E' })
+    const image = renderProvider(provider).find(el => el.type === 'img')
+    expect(image?.props.src).toBe('data:image/svg+xml,%3Csvg%2F%3E')
+    expect(image?.props.alt).toBe('')
+  })
+  it('目录也可以声明自己的图标', () => {
+    const provider = actionProvider()
+    provider.definition.items = [{ id: 'page', title: '目录', kind: 'page', children: [] }]
+    Object.assign(provider.definition.items[0]!, { icon: 'data:image/png;base64,Zm9sZGVy' })
+    expect(renderProvider(provider).find(el => el.type === 'img')?.props.src).toBe('data:image/png;base64,Zm9sZGVy')
+  })
+  it('动态搜索结果使用条目图标', async () => {
+    const f = fixture(async () => ({ items: [{ ...result('命中').items[0]!, icon: 'data:image/png;base64,c2VhcmNo' }] }))
+    f.render(); f.commit(); await vi.advanceTimersByTimeAsync(250)
+    expect(elements(f.render()).find(el => el.type === 'img')?.props.src).toBe('data:image/png;base64,c2VhcmNo')
+  })
   it('插件动作使用模块声明的图标', () => {
     const provider = actionProvider()
     provider.definition.icon = 'data:image/png;base64,aGVsbG8='
@@ -122,7 +141,7 @@ describe('palette async provider state', () => {
     expect(load).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(50)
     expect(load).toHaveBeenCalledTimes(1)
-    f.props.providers = [{ ...f.provider, load: query => load(query) }]
+    f.props.providers = [{ ...f.provider, definition: { ...f.provider.definition }, load: query => load(query) }]
     f.render(); f.commit()
     await vi.advanceTimersByTimeAsync(300)
     expect(load).toHaveBeenCalledTimes(1)
@@ -159,6 +178,31 @@ describe('palette async provider state', () => {
     f.props.active = false
     f.render(); f.commit()
     expect(signals[1]!.aborted).toBe(true)
+  })
+  it('模块注销立即取消在飞加载，并阻止迟到响应污染缓存', async () => {
+    const lifetime = new AbortController()
+    const pending = deferred()
+    let signal: AbortSignal | undefined
+    const f = fixture((_query, currentSignal) => { signal = currentSignal; return pending.promise })
+    f.provider.lifetime = lifetime.signal
+    f.props.cache = new Map()
+    f.render(); f.commit(); await vi.advanceTimersByTimeAsync(250)
+    expect(signal?.aborted).toBe(false)
+    lifetime.abort()
+    expect(signal?.aborted).toBe(true)
+    pending.resolve(result('已卸载模块的迟到响应'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.props.cache.size).toBe(0)
+  })
+  it('模块在防抖期间注销，不再启动加载器', async () => {
+    const lifetime = new AbortController()
+    const load = vi.fn(async () => result('不应请求'))
+    const f = fixture(load)
+    f.provider.lifetime = lifetime.signal
+    f.render(); f.commit()
+    lifetime.abort()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(load).not.toHaveBeenCalled()
   })
   it('不可取消的旧请求晚到，也不能覆盖新词的结果', async () => {
     const old = deferred(), next = deferred()

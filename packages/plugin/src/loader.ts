@@ -328,6 +328,16 @@ function parseClientManifest(raw: unknown): {
   }
 }
 
+/** 静态命令按配置过滤，不执行插件代码；未保存时沿用声明的默认值。 */
+export function enabledPluginCommands(manifest: PluginManifest, config?: unknown): PluginCommandDeclaration[] {
+  const values = config && typeof config === 'object' && !Array.isArray(config) ? config as Record<string, unknown> : {}
+  return (manifest.client?.commands ?? []).filter(command => {
+    if (!command.enabledSetting) return true
+    const setting = manifest.settings?.find(item => item.id === command.enabledSetting)
+    return (values[command.enabledSetting] ?? setting?.default) === true
+  })
+}
+
 const COMMAND_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/
 
 function parseCommands(raw: unknown): PluginCommandDeclaration[] {
@@ -342,7 +352,7 @@ function parseCommands(raw: unknown): PluginCommandDeclaration[] {
     }
     const record = item as Record<string, unknown>
     for (const key of Object.keys(record)) {
-      if (!['name', 'title', 'description', 'argsHint', 'noArgs', 'noAttachments', 'requiresFullAccess', 'requiresBuiltinAgent', 'requiresWorkspacePath', 'confirm', 'rpc', 'statusRpc', 'createConversation'].includes(key)) {
+      if (!['name', 'title', 'description', 'argsHint', 'noArgs', 'noAttachments', 'requiresFullAccess', 'requiresBuiltinAgent', 'requiresWorkspacePath', 'confirm', 'rpc', 'statusRpc', 'createConversation', 'enabledSetting'].includes(key)) {
         throw new Error(`client.commands 里有未知字段「${key}」`)
       }
     }
@@ -354,7 +364,7 @@ function parseCommands(raw: unknown): PluginCommandDeclaration[] {
     if (!title || title.length > 100) throw new Error(`client.commands「${name}」的 title 不合法`)
     const description = typeof record.description === 'string' ? record.description.trim() : ''
     if (!description || description.length > 500) throw new Error(`client.commands「${name}」的 description 不合法`)
-    const textField = (key: 'argsHint' | 'rpc' | 'statusRpc'): string | undefined => {
+    const textField = (key: 'argsHint' | 'rpc' | 'statusRpc' | 'enabledSetting'): string | undefined => {
       if (record[key] === undefined) return undefined
       if (typeof record[key] !== 'string' || !record[key].trim()) {
         throw new Error(`client.commands「${name}」的 ${key} 必须是非空字符串`)
@@ -385,6 +395,7 @@ function parseCommands(raw: unknown): PluginCommandDeclaration[] {
       const confirmLabel = typeof c.confirmLabel === 'string' && c.confirmLabel.trim() ? c.confirmLabel.trim() : undefined
       confirm = { title: confirmTitle, description: confirmDescription, ...(confirmLabel ? { confirmLabel } : {}) }
     }
+    const enabledSetting = textField('enabledSetting')
     const argsHint = textField('argsHint')
     const rpc = textField('rpc')
     const statusRpc = textField('statusRpc')
@@ -398,6 +409,7 @@ function parseCommands(raw: unknown): PluginCommandDeclaration[] {
       name,
       title,
       description,
+      ...(enabledSetting ? { enabledSetting } : {}),
       ...(argsHint ? { argsHint } : {}),
       ...(noArgs !== undefined ? { noArgs } : {}),
       ...(noAttachments !== undefined ? { noAttachments } : {}),
@@ -721,8 +733,9 @@ export async function readPluginManifest(dir: string): Promise<{
   if (record.supportsRemote !== undefined && typeof record.supportsRemote !== 'boolean') {
     throw new Error('supportsRemote 必须是布尔值')
   }
-  if (record.containerPrompt !== undefined && typeof record.containerPrompt !== 'boolean') {
-    throw new Error('containerPrompt 必须是布尔值')
+  if (record.containerPrompt !== undefined && typeof record.containerPrompt !== 'boolean' &&
+      !(Array.isArray(record.containerPrompt) && record.containerPrompt.length <= 128 && record.containerPrompt.every(id => typeof id === 'string' && id.trim().length > 0))) {
+    throw new Error('containerPrompt 必须是布尔值或提示词段 id 数组')
   }
   let settings: PluginManifest['settings']
   if (record.settings !== undefined) {
@@ -730,6 +743,11 @@ export async function readPluginManifest(dir: string): Promise<{
     settings = validateSettingItems(record.settings)
   }
 
+  for (const command of clientParsed?.client.commands ?? []) {
+    if (command.enabledSetting && !settings?.some(item => item.id === command.enabledSetting && item.type === 'boolean')) {
+      throw new Error(`命令「${command.name}」的 enabledSetting 必须引用 boolean 设置项`)
+    }
+  }
   const i18n = parseManifestI18n(record.i18n)
   return {
     manifest: {
@@ -749,7 +767,7 @@ export async function readPluginManifest(dir: string): Promise<{
       ...(settings ? { settings } : {}),
       ...activationPolicy(record, runtime),
       ...(record.supportsRemote === true ? { supportsRemote: true } : {}),
-      ...(record.containerPrompt === true ? { containerPrompt: true } : {})
+      ...(record.containerPrompt === true || Array.isArray(record.containerPrompt) ? { containerPrompt: record.containerPrompt as true | string[] } : {})
     },
     file,
     ...(clientFile ? { clientFile } : {})

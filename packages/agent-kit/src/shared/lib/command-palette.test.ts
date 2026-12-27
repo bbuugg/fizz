@@ -9,12 +9,12 @@ describe('command palette opener', () => {
     const opener = vi.fn()
     setCommandPaletteOpener(opener)
 
-    requestCommandPalette('new-workspace')
+    requestCommandPalette({ moduleId: 'workspaces', pageId: 'add' })
 
-    expect(opener).toHaveBeenCalledWith('new-workspace')
+    expect(opener).toHaveBeenCalledWith({ moduleId: 'workspaces', pageId: 'add' })
   })
 
   it('未登记宿主时安全 no-op', () => {
-    expect(() => requestCommandPalette('new-workspace')).not.toThrow()
+    expect(() => requestCommandPalette({ moduleId: 'arbitrary-module', pageId: 'custom-page' })).not.toThrow()
   })
 })

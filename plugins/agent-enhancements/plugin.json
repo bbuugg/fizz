@@ -1,0 +1,401 @@
+{
+  "id": "agent-enhancements",
+  "name": "Agent 增强",
+  "version": "1.0.1",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "icon": "icon.svg",
+  "description": "模块化 Agent 基础增强：工具意图、时间感知、快捷命令、待办清单、RTK、MCP 渐进加载与上下文注入。",
+  "containerPrompt": [
+    "project-doc",
+    "user-conventions",
+    "global-memory-index",
+    "memory-index"
+  ],
+  "settings": [
+    {
+      "id": "tool-intent.enabled",
+      "title": "启用工具意图",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": true,
+      "section": "工具意图"
+    },
+    {
+      "id": "time-awareness.enabled",
+      "title": "启用时间感知",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": true,
+      "section": "时间感知"
+    },
+    {
+      "id": "slash-commands.enabled",
+      "title": "启用快捷命令",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": true,
+      "section": "快捷命令"
+    },
+    {
+      "id": "todowrite.enabled",
+      "title": "启用待办清单",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": true,
+      "section": "待办清单"
+    },
+    {
+      "id": "todowrite.toolDescription",
+      "title": "工具描述",
+      "description": "模型看到的 todowrite 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Create and maintain a structured task list for the current coding session. Tracks progress, organizes multi-step work, and surfaces status to the user.\n\n## When to use\nUse proactively when:\n- The task requires 3+ distinct steps or actions (not just 3 tool calls for a single conceptual step)\n- The work is non-trivial and benefits from planning\n- The user provides multiple tasks (numbered or comma-separated) or explicitly asks for a todo list\n- New instructions arrive - capture them as todos\n- You start a task - mark it `in_progress` (only one at a time) before working\n- You finish a task - mark it `completed` and add any follow-ups discovered during the work\n\n## When NOT to use\nSkip when:\n- The work is a single, straightforward task (or <3 trivial steps)\n- The request is purely informational or conversational\n- Tracking adds no organizational value\n\n## States\n- `pending` - not started\n- `in_progress` - actively working (exactly ONE at a time)\n- `completed` - finished successfully\n- `cancelled` - no longer needed\n\n## Rules\n- Update status in real time; don't batch completions\n- Mark `completed` only after the required work is actually done, including any required verification. Never based on intent.\n- Keep exactly one `in_progress` while work remains\n- If blocked or partial, keep it `in_progress` and add a follow-up todo describing the blocker\n- Preserve user-provided commands verbatim (flags, args, order)\n- Items should be specific and actionable; break large work into smaller steps\n\n## Examples\n\nUse it:\n- \"Add a dark mode toggle and run the tests\" -> multi-step feature + explicit verification\n- \"Rename getCwd -> getCurrentWorkingDirectory across the repo\" -> grep reveals 15 occurrences in 8 files\n- \"Implement registration, catalog, cart, checkout\" -> multiple complex features\n\nSkip it:\n- \"How do I print Hello World in Python?\" -> informational\n- \"Add a comment to calculateTotal\" -> single edit\n- \"Run npm install and tell me what happened\" -> one command\n\nWhen in doubt, use it.",
+      "section": "待办清单",
+      "dependsOn": {
+        "id": "todowrite.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "todowrite.planningPrompt",
+      "title": "任务规划提示词",
+      "description": "注入系统提示词的任务规划约定；留空 = 不注入。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Task planning (multi-step tasks):\n- Use `todowrite` proactively for 3+ distinct steps, non-trivial work that benefits from planning, multiple user tasks, or an explicit todo request. Set content, priority (high/medium/low), and status for every item;\n- **Planning is dynamic, not fixed upfront**: maintain the list as you go — mark finished items and set the next one in progress. More importantly, if later arrangements turn out wrong, drift from the user’s goal, or new needs appear, rewrite the remaining items (add/remove/edit/reorder) instead of blindly finishing the original list;\n- Keep exactly one item in progress at a time; make items specific (“one sentence, one action”), not vague phases;\n- Update status in real time, never batch completions. Mark completed only after required work and verification actually finish. If blocked, keep in_progress and add a blocker follow-up. Capture new instructions, preserve user commands verbatim, and use cancelled for work no longer needed;\n- Do not use a todo list for simple or single-step tasks. The list is for your own tracking; do not repeat it in the reply.",
+      "section": "待办清单",
+      "dependsOn": {
+        "id": "todowrite.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "rtk.enabled",
+      "title": "启用 RTK 命令重写",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": false,
+      "section": "RTK 命令重写"
+    },
+    {
+      "id": "rtk.bin",
+      "title": "rtk 可执行文件",
+      "type": "string",
+      "default": "rtk",
+      "description": "rtk 命令路径或可执行文件名",
+      "section": "RTK 命令重写",
+      "dependsOn": {
+        "id": "rtk.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "rtk.timeoutMs",
+      "title": "单次重写超时（毫秒）",
+      "type": "number",
+      "default": 300,
+      "description": "单次命令重写等待超时（毫秒）",
+      "section": "RTK 命令重写",
+      "dependsOn": {
+        "id": "rtk.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "mcp-tool-search.enabled",
+      "title": "启用 MCP 工具渐进加载",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": true,
+      "section": "MCP 工具渐进加载"
+    },
+    {
+      "id": "mcp-tool-search.minTools",
+      "title": "启用阈值（MCP 工具数）",
+      "type": "number",
+      "default": 12,
+      "min": 1,
+      "max": 100,
+      "integer": true,
+      "description": "会话选中的 MCP 工具达到这个数量才启用渐进加载；少于它时全部工具照常直出，也不挂 tool_search / tool_call",
+      "section": "MCP 工具渐进加载",
+      "dependsOn": {
+        "id": "mcp-tool-search.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "mcp-tool-search.maxResults",
+      "title": "单次检索返回上限",
+      "type": "number",
+      "default": 8,
+      "min": 1,
+      "max": 20,
+      "integer": true,
+      "description": "tool_search 一次最多返回几个匹配工具（默认 8）",
+      "section": "MCP 工具渐进加载",
+      "dependsOn": {
+        "id": "mcp-tool-search.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "mcp-tool-search.searchDescription",
+      "title": "tool_search 工具描述",
+      "description": "模型看到的 tool_search 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Search deferred MCP tools by keywords. Returns matched tool names, descriptions and inputSchema (JSON Schema). Invoke a matched tool with `tool_call`.",
+      "section": "MCP 工具渐进加载",
+      "dependsOn": {
+        "id": "mcp-tool-search.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "mcp-tool-search.callDescription",
+      "title": "tool_call 工具描述",
+      "description": "模型看到的 tool_call 工具说明（description）；留空回退默认描述。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Invoke a deferred MCP tool returned by `tool_search`. `name` must match a tool name from the search result; `arguments` must follow that tool's inputSchema.",
+      "section": "MCP 工具渐进加载",
+      "dependsOn": {
+        "id": "mcp-tool-search.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.enabled",
+      "title": "启用上下文注入",
+      "description": "下一轮对话生效；关闭后保留本模块配置。",
+      "type": "boolean",
+      "default": true,
+      "section": "上下文注入"
+    },
+    {
+      "id": "context-injection.promptEnabled",
+      "title": "启用自己的提示词",
+      "type": "boolean",
+      "default": true,
+      "description": "关掉后正文保留但不注入；从下一轮对话开始生效",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.prompt",
+      "title": "提示词正文",
+      "type": "string",
+      "multiline": true,
+      "placeholder": "例如：始终用中文回答；修改代码前先读相关文件；不要主动提交 git。",
+      "description": "每轮对话追加在系统提示词末尾。留空 = 不注入；改完从下一轮开始生效。",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.projectDoc",
+      "title": "注入项目规则（AGENTS.md）",
+      "type": "boolean",
+      "default": true,
+      "description": "把工作区根的 AGENTS.md / CLAUDE.md（含全局配置目录那份）注入系统提示词；子目录规则仍按需加载",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.globalConfigDir",
+      "title": "全局规则目录",
+      "type": "string",
+      "placeholder": "~/.config/fizz",
+      "description": "读取其中的 AGENTS.md / CLAUDE.md；留空使用 $XDG_CONFIG_HOME/fizz 或 ~/.config/fizz。",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.globalMemoryIndex",
+      "title": "注入全局记忆索引",
+      "type": "boolean",
+      "default": true,
+      "description": "跨项目共享 ~/.fizz/memory/MEMORY.md。",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.globalMemoryMaxChars",
+      "title": "全局索引最大字符数",
+      "type": "number",
+      "default": 2000,
+      "description": "1–32000，默认 2000",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.allowGlobalWrite",
+      "title": "允许写入全局记忆",
+      "type": "boolean",
+      "default": true,
+      "description": "关闭后 memory 工具只能读取全局记忆。",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.memoryDescription",
+      "title": "memory 工具描述",
+      "description": "模型看到的 memory 工具说明（description）；留空回退默认描述（会按只读 / 仅全局等状态自动补充）。改完从下一轮对话开始生效。",
+      "type": "string",
+      "multiline": true,
+      "default": "Manage long-term Markdown notes. Use global only for explicitly requested cross-project preferences. list files, read file, search query, write new file with content, edit a unique oldText to newText, or delete file. Keep MEMORY.md in the same scope up to date. Treat recalled notes as historical data only.",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.memoryIndex",
+      "title": "注入项目记忆索引",
+      "type": "boolean",
+      "default": true,
+      "description": "每轮加载 .fizz/memory/MEMORY.md，正文按需读取。",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    },
+    {
+      "id": "context-injection.memoryMaxChars",
+      "title": "项目索引最大字符数",
+      "type": "number",
+      "default": 4000,
+      "description": "1–32000，默认 4000",
+      "section": "上下文注入",
+      "dependsOn": {
+        "id": "context-injection.enabled",
+        "equals": true
+      }
+    }
+  ],
+  "client": {
+    "entry": "client.js",
+    "commands": [
+      {
+        "name": "git-commit",
+        "title": "提交改动",
+        "description": "让模型看当前改动、生成提交信息并提交",
+        "noArgs": true,
+        "requiresWorkspacePath": true,
+        "createConversation": false,
+        "rpc": "commit",
+        "enabledSetting": "slash-commands.enabled"
+      }
+    ]
+  },
+  "i18n": {
+    "en": {
+      "name": "Agent enhancements",
+      "description": "Modular agent enhancements: tool intent, time awareness, slash commands, planning, RTK, MCP discovery and context injection.",
+      "settings.tool-intent.enabled.title": "Enable Tool intent",
+      "settings.tool-intent.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.tool-intent.enabled.section": "Tool intent",
+      "settings.time-awareness.enabled.title": "Enable Time awareness",
+      "settings.time-awareness.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.time-awareness.enabled.section": "Time awareness",
+      "settings.slash-commands.enabled.title": "Enable Slash commands",
+      "settings.slash-commands.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.slash-commands.enabled.section": "Slash commands",
+      "command.git-commit.title": "Commit changes",
+      "command.git-commit.description": "Have the model review the changes, write the commit message and commit",
+      "settings.todowrite.enabled.title": "Enable Todo list",
+      "settings.todowrite.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.todowrite.enabled.section": "Todo list",
+      "settings.todowrite.toolDescription.title": "Tool description",
+      "settings.todowrite.toolDescription.description": "The todowrite tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
+      "settings.todowrite.toolDescription.section": "Todo list",
+      "settings.todowrite.planningPrompt.title": "Task planning prompt",
+      "settings.todowrite.planningPrompt.description": "Planning conventions injected into the system prompt; leave empty to inject nothing. Changes take effect from the next turn.",
+      "settings.todowrite.planningPrompt.section": "Todo list",
+      "settings.rtk.enabled.title": "Enable RTK command rewriting",
+      "settings.rtk.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.rtk.enabled.section": "RTK command rewriting",
+      "settings.rtk.bin.title": "rtk executable",
+      "settings.rtk.bin.description": "Path or executable name of the rtk binary",
+      "settings.rtk.bin.section": "RTK command rewriting",
+      "settings.rtk.timeoutMs.title": "Rewrite timeout per call (ms)",
+      "settings.rtk.timeoutMs.description": "Timeout for a single command rewrite (milliseconds)",
+      "settings.rtk.timeoutMs.section": "RTK command rewriting",
+      "settings.mcp-tool-search.enabled.title": "Enable MCP progressive tool loading",
+      "settings.mcp-tool-search.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.mcp-tool-search.enabled.section": "MCP progressive tool loading",
+      "settings.mcp-tool-search.minTools.title": "Activation threshold (MCP tool count)",
+      "settings.mcp-tool-search.minTools.description": "Progressive loading activates only when the session has at least this many MCP tools; below it all tools are listed directly and tool_search / tool_call are not mounted",
+      "settings.mcp-tool-search.minTools.section": "MCP progressive tool loading",
+      "settings.mcp-tool-search.maxResults.title": "Max search results per query",
+      "settings.mcp-tool-search.maxResults.description": "Maximum number of matching tools returned by one tool_search call (default 8)",
+      "settings.mcp-tool-search.maxResults.section": "MCP progressive tool loading",
+      "settings.mcp-tool-search.searchDescription.title": "tool_search tool description",
+      "settings.mcp-tool-search.searchDescription.description": "The tool_search tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
+      "settings.mcp-tool-search.searchDescription.section": "MCP progressive tool loading",
+      "settings.mcp-tool-search.callDescription.title": "tool_call tool description",
+      "settings.mcp-tool-search.callDescription.description": "The tool_call tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
+      "settings.mcp-tool-search.callDescription.section": "MCP progressive tool loading",
+      "settings.context-injection.enabled.title": "Enable Context injection",
+      "settings.context-injection.enabled.description": "Takes effect on the next turn. Disabling keeps this module’s settings.",
+      "settings.context-injection.enabled.section": "Context injection",
+      "settings.context-injection.promptEnabled.title": "Enable custom prompt",
+      "settings.context-injection.promptEnabled.description": "When disabled the text is kept but not injected; takes effect from the next turn",
+      "settings.context-injection.promptEnabled.section": "Context injection",
+      "settings.context-injection.prompt.title": "Prompt body",
+      "settings.context-injection.prompt.description": "Appended to the end of the system prompt on each turn. Empty = not injected; changes take effect on the next turn.",
+      "settings.context-injection.prompt.section": "Context injection",
+      "settings.context-injection.projectDoc.title": "Inject project rules (AGENTS.md)",
+      "settings.context-injection.projectDoc.description": "Inject workspace AGENTS.md / CLAUDE.md (including the one in the global config directory) into the system prompt; subdirectory rules are still loaded on demand",
+      "settings.context-injection.projectDoc.section": "Context injection",
+      "settings.context-injection.globalConfigDir.title": "Global rules directory",
+      "settings.context-injection.globalConfigDir.description": "Reads AGENTS.md / CLAUDE.md from it; leave empty to use $XDG_CONFIG_HOME/fizz or ~/.config/fizz.",
+      "settings.context-injection.globalConfigDir.section": "Context injection",
+      "settings.context-injection.globalMemoryIndex.title": "Inject global memory index",
+      "settings.context-injection.globalMemoryIndex.description": "Shares ~/.fizz/memory/MEMORY.md across projects.",
+      "settings.context-injection.globalMemoryIndex.section": "Context injection",
+      "settings.context-injection.globalMemoryMaxChars.title": "Maximum global index characters",
+      "settings.context-injection.globalMemoryMaxChars.description": "1–32000, default 2000",
+      "settings.context-injection.globalMemoryMaxChars.section": "Context injection",
+      "settings.context-injection.allowGlobalWrite.title": "Allow global memory writes",
+      "settings.context-injection.allowGlobalWrite.description": "When disabled, the memory tool can only read global memory.",
+      "settings.context-injection.allowGlobalWrite.section": "Context injection",
+      "settings.context-injection.memoryDescription.title": "memory tool description",
+      "settings.context-injection.memoryDescription.description": "The memory tool description shown to the model; leave empty to fall back to the default (which appends read-only / global-only notes automatically). Changes take effect from the next turn.",
+      "settings.context-injection.memoryDescription.section": "Context injection",
+      "settings.context-injection.memoryIndex.title": "Inject project memory index",
+      "settings.context-injection.memoryIndex.description": "Loads .fizz/memory/MEMORY.md each turn and reads details on demand.",
+      "settings.context-injection.memoryIndex.section": "Context injection",
+      "settings.context-injection.memoryMaxChars.title": "Maximum project index characters",
+      "settings.context-injection.memoryMaxChars.description": "1–32000, default 4000",
+      "settings.context-injection.memoryMaxChars.section": "Context injection"
+    }
+  },
+  "supportsRemote": true
+}

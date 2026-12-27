@@ -152,6 +152,8 @@ export interface PluginFileOpenerDeclaration {
  * `confirm.title` / `confirm.description` / `confirmLabel`）。
  */
 export interface PluginCommandDeclaration {
+  /** 可选：由同插件的 boolean 设置控制命令是否可见；缺省值取设置声明。 */
+  enabledSetting?: string
   /** 命令名（不含斜线）：`[a-z][a-z0-9-]*`，在已启用插件之间唯一 */
   name: string
   title: string
@@ -275,7 +277,7 @@ export interface PluginManifest {
   /** 允许挂载到远端工作区（无本地工作区目录）的对话轮；默认 false（仅本地工作区加载）。 */
   supportsRemote?: boolean
   /** 允许容器项目由宿主渲染该插件的 prompt 段拼进 systemPrompt（容器内无插件加载器）；默认 false。 */
-  containerPrompt?: boolean
+  containerPrompt?: boolean | string[]
 }
 
 /** 扫描到的一个插件（一个目录 + 一份 manifest） */

@@ -6,6 +6,21 @@ const action = { type: 'surface', surfaceId: 'tool' }
 const leaf = { id: 'json', title: 'JSON', kind: 'action', action }
 const query = parsePaletteQuery({ providerId: 'tools', query: 'json', path: ['text'], limit: 5 })
 describe('palette manifest', () => {
+  it('静态目录和动作保留各自图标', () => {
+    const icon = 'data:image/svg+xml,%3Csvg%2F%3E'
+    const parsed = parsePluginPalette([{ id: 'tools', title: 'T', items: [{ id: 'text', title: '文本', kind: 'page', icon, children: [{ ...leaf, icon }] }] }])
+    expect(parsed[0].items?.[0]).toMatchObject({ icon, children: [{ ...leaf, icon }] })
+  })
+  it('条目图标拒绝远程地址、脚本和超长数据', () => {
+    for (const icon of ['https://example.com/icon.svg', 'javascript:alert(1)', 'data:text/html,evil', 'data:image/png,' + 'a'.repeat(64_000)]) {
+      expect(() => parsePluginPalette([{ id: 'tools', title: 'T', items: [{ ...leaf, icon }] }])).toThrow()
+      expect(() => parsePaletteResult({ items: [{ ...leaf, icon, path: ['text', 'json'] }] }, query)).toThrow()
+    }
+  })
+  it('动态结果保留条目图标', () => {
+    const icon = 'data:image/png;base64,aGVsbG8='
+    expect(parsePaletteResult({ items: [{ ...leaf, icon, path: ['text', 'json'] }] }, query).items[0]).toHaveProperty('icon', icon)
+  })
   it('允许独立 RPC 数据源、静态多级树和不同父级的同名 ID', () => {
     expect(parsePluginPalette([{ id: 'tools', title: '工具箱', items: [{ id: 'text', title: '文本', kind: 'page', children: [leaf] }, leaf] },
       { id: 'data', title: '动态', rpc: 'palette.search' }], [{ id: 'tool' }])).toHaveLength(2)

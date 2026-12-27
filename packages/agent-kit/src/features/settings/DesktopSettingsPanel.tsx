@@ -29,6 +29,7 @@ import {
   type SettingsNavigationValue
 } from '@fizz/agent-kit/features/settings/navigation'
 import { SettingsFooter } from '@fizz/agent-kit/features/settings/SettingsFooter'
+import { useSettingsScroll } from './use-settings-scroll'
 
 export function DesktopSettingsPanel({
   platform,
@@ -73,12 +74,14 @@ export function DesktopSettingsPanel({
       : []
   )
   const [stackTab, setStackTab] = useState(tab)
+  const { scrollRef, rememberScroll } = useSettingsScroll((stackTab === tab ? stack.at(-1) : undefined) ?? tab)
   const selectTab = useCallback((next: string): void => {
+    rememberScroll()
     setStack([])
     setStackTab(next)
     if (tabProp === undefined) setOwnTab(next)
     onTabChange?.(next)
-  }, [tabProp, onTabChange])
+  }, [tabProp, onTabChange, rememberScroll])
   useEffect(() => {
     if (stackTab === tab) return
     setStackTab(tab)
@@ -92,16 +95,17 @@ export function DesktopSettingsPanel({
       selectTab(next)
     },
     openSubpage: (subpage, target) => {
+      rememberScroll()
       setStackTab(tab)
       setStack((prev) => [
         ...(stackTab === tab ? prev : []),
         { tab, subpage, params: target.params, title: target.title }
       ])
     },
-    back: () => setStack((prev) => prev.slice(0, -1)),
+    back: () => { rememberScroll(); setStack((prev) => prev.slice(0, -1)) },
     stacked: false,
     platform
-  }), [platform, selectTab, stackTab, tab])
+  }), [platform, selectTab, stackTab, tab, rememberScroll])
 
   return (
     <div className={cn('flex min-h-0 flex-1 gap-2 pr-2', className)}>
@@ -119,7 +123,7 @@ export function DesktopSettingsPanel({
           `key={tab}`：**每个分组用自己那份滚动容器**（容器共用的话，在「通用」滚到底
           再切到「模型」，新分组会停在底部而不是顶部）。孩子本来就会随 tab 重挂。
         */}
-        <div key={tab} className="min-h-0 flex-1 overflow-auto no-scrollbar">
+        <div ref={scrollRef} key={tab} className="min-h-0 flex-1 overflow-auto no-scrollbar">
           <SettingsNavigationProvider value={navigation}>
             <SettingsContent tab={tab} subpage={top?.subpage} params={top?.params} {...common} />
           </SettingsNavigationProvider>

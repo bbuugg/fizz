@@ -11,7 +11,9 @@
  */
 
 /** 打开时落在哪一页。`root` = 常规的命令列表 */
-export type CommandPaletteEntry = 'root' | 'new-workspace'
+import type { PalettePageTarget } from './palette-modules'
+
+export type CommandPaletteEntry = 'root' | PalettePageTarget
 
 let opener: ((entry: CommandPaletteEntry) => void) | null = null
 

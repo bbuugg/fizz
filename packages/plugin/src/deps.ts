@@ -5,7 +5,7 @@
  *
  * ```
  * <插件根>/
- *   speech-tencent/
+ *   speech-cloud/
  *     package.json          # 作者自带：dependencies = 服务端运行期依赖；devDependencies = 前端构建期依赖
  *     package-lock.json     # 该插件自己的 lockfile（失败 / 取消时回滚）
  *     node_modules/         # 只装这个插件的 dependencies，跟别的插件互不顶版本

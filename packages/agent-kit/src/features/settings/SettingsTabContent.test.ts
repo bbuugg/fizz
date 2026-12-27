@@ -9,7 +9,7 @@ describe('设置导航宿主身份', () => {
     // `stacked` 只表示两级导航形态，窄屏 web 也会走它；手机专属按钮 / 布局看 platform。
     for (const file of ['MobileSettingsPanel', 'DesktopSettingsPanel']) {
       const content = source(file)
-      expect(content).toContain('platform\n  }), [platform, selectTab, stackTab, tab])')
+      expect(content).toContain('platform\n  }), [platform, selectTab, stackTab, tab, rememberScroll])')
     }
   })
 })

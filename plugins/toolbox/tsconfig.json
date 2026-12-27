@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["@fizz/plugin-sdk/ui", "vite/client"],
+    "resolveJsonModule": true,
+    "paths": {
+      "@fizz/ui/select": ["./src/components/ui/select.tsx"],
+      "@fizz/ui/dialog": ["./src/components/ui/dialog.tsx"],
+      "@fizz/ui/popover": ["./src/components/ui/popover.tsx"]
+    },
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["index.ts", "client.tsx", "src/**/*.ts", "src/**/*.tsx"]
+}

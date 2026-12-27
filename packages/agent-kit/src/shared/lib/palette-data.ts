@@ -7,8 +7,10 @@ export interface PaletteProvider {
   /** 内建命令直接铺在根级；普通模块只在空词时显示入口。 */
   contextKey?: string
   context?: unknown
+  /** 所属模块注销时同步取消防抖 / 在飞加载。 */
+  lifetime?: AbortSignal
   sourceLabel?: string
-  /** 宿主来源的语义图标；插件继续使用 definition.icon，不扩展 JSON 协议。 */
+  /** 宿主来源的语义图标；插件可声明 item.icon，并以 definition.icon 作回退。 */
   itemIcon?: (item: PaletteResultItem) => 'terminal' | 'host' | 'script' | 'conversation'
   inline?: boolean
   searchOnly?: boolean

@@ -29,7 +29,7 @@ RUN sed -i 's|deb.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list.d/debia
       bash \
  && rm -rf /var/lib/apt/lists/*
 
-# ⚠️ 这里**刻意不装 rtk**：容器运行环境不需要它。宿主侧 `plugins/rtk` 里的改写器遇到
+# ⚠️ 这里**刻意不装 rtk**：容器运行环境不需要它。宿主侧 `plugins/agent-enhancements/src/modules/rtk` 里的改写器遇到
 #    没装 rtk（ENOENT / EACCES）会降级成原命令，容器里的命令照常执行，不会报错。
 
 # 容器内运行时依赖：`npm ci --omit=dev` 用下面那份 lockfile

@@ -68,7 +68,7 @@ export function WorkspaceSelect({
         onNewWorkspace={
           isMobile
             ? () => setAddOpen(true)
-            : () => requestCommandPalette("new-workspace")
+            : () => requestCommandPalette({ moduleId: "workspaces", pageId: "add" })
         }
         title={t("工作区：Agent 只能读写这个目录里的东西。切换会回到空会话（会话归属不可改）")}
       />

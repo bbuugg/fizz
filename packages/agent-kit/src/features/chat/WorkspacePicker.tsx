@@ -66,7 +66,7 @@ export interface WorkspacePickerProps {
    * 底部那条「新建工作区」：点它就等于去命令面板的「新建工作区」页。
    *
    * 不传就不画（定时任务表单走的是 `actions` 那一套，不要这条）。原样透传回调，
-   * 具体「怎么开面板」不归本组件管 —— 聊天里是 `requestCommandPalette('new-workspace')`。
+   * 具体「怎么开面板」不归本组件管 —— 聊天里通过 `requestCommandPalette` 指定工作区模块的 `add` 页。
    */
   onNewWorkspace?: () => void
   /**

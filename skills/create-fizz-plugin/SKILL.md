@@ -117,7 +117,7 @@ export default function (ctx) {
 
 工具返回值一般是字符串（模型直接读）；出错就 `throw`，会变成一次 tool error（仓库价值观：不许静默失败）。
 
-**要给所有工具统一加字段 / 改 schema**，用 `ctx.tools.decorate(fn)`（整表进、整表出，允许异步；装配期在套审批 / 钩子壳之前跑完，所以注入的字段会进模型请求与上下文估算）。范例见插件 `plugins/tool-intent`。
+**要给所有工具统一加字段 / 改 schema**，用 `ctx.tools.decorate(fn)`（整表进、整表出，允许异步；装配期在套审批 / 钩子壳之前跑完，所以注入的字段会进模型请求与上下文估算）。范例见插件 `plugins/agent-enhancements/src/modules/tool-intent`。
 
 **工具对象必须是 AI SDK 的形状 —— 少了 `execute` 会被当场拒绝**（真实踩过的坑）：
 
@@ -404,6 +404,10 @@ redis/
 ```
 
 宿主调 `rpc`（缺省同命令名）时传 `{ conversationId, id, text, args, authorized: true }`；`statusRpc` 用于启动失败后判断任务是否已建立（返回空 / `null` 则清理新建草稿）。命令文案可用清单 `i18n` 的 `command.<name>.title` / `.description` / `.argsHint` / `.confirm.title` / `.confirm.description` / `.confirmLabel` 覆盖。可选布尔项：`requiresFullAccess`（需完全访问权限）、`requiresBuiltinAgent`（仅本机内置 Agent 会话）、`requiresWorkspacePath`（工作区需有磁盘目录）、`createConversation: false`（不预建草稿会话）。插件 RPC 返回 `{ sendText: "..." }` 时，宿主会把该文本当普通用户消息发送（适合把提示词交给模型执行的命令，如 `/git-commit`）。
+
+命令可选声明 `enabledSetting: "module.enabled"`，必须引用同插件静态 `settings` 中的 boolean 项。宿主按运行时配置过滤入口，未保存时取该设置的 `default`；插件仍需按同一开关决定是否注册对应 RPC，不能只隐藏入口。
+
+顶层 `containerPrompt` 可以是 `true`（宿主向容器注入全部提示词段）或段 id 数组（只注入选中的段，空数组不注入任何段）；未选中的函数段不会求值。容器内也装配模块的插件应使用白名单，避免宿主和容器重复注入规划、工具约定。范例见 `plugins/agent-enhancements`。
 
 **接管文件格式预览（`client.fileOpeners`）**：在 `client` 里声明后，工作区里打开对应扩展名文件（文件树 / @点名 / 工具卡文件名等）会自动在主区域开 `surfaceId` 那页，并传 `ctx.params = { workspaceId, path }`（重复打开同一文件只聚焦已有标签）：
 

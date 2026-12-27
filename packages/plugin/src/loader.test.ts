@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PluginDescriptor } from './types'
-import { inspectPluginUi, pluginSourceSignature, readPluginManifest, sortPluginCandidates } from './loader'
+import { enabledPluginCommands, inspectPluginUi, pluginSourceSignature, readPluginManifest, sortPluginCandidates } from './loader'
 
 vi.mock('node:child_process', () => ({ fork: vi.fn(() => { throw new Error('列表不应启动进程') }), spawn: vi.fn() }))
 const item = (patch: Partial<PluginDescriptor> = {}): PluginDescriptor => ({
@@ -37,6 +37,30 @@ function pluginSourceTexts(dir: string): string[] {
   return texts
 }
 describe('static plugin settings', () => {
+  // 命令入口必须与模块开关同源，设置页未保存时也要按 manifest 默认值工作。
+  it('按 boolean 设置默认值和覆盖值过滤命令，同时保留无开关命令', async () => {
+    const { manifest } = await readPluginManifest(resolve('plugins/agent-enhancements'))
+    expect(enabledPluginCommands(manifest).map(command => command.name)).toEqual(['git-commit'])
+    expect(enabledPluginCommands(manifest, { 'slash-commands.enabled': false })).toEqual([])
+    expect(enabledPluginCommands(manifest, { 'slash-commands.enabled': true }).map(command => command.name)).toEqual(['git-commit'])
+    const unrestricted = { name: 'free', title: 'Free', description: 'Always available' }
+    expect(enabledPluginCommands({ ...manifest, client: { ...manifest.client!, commands: [unrestricted, ...manifest.client!.commands!] } }, { 'slash-commands.enabled': false })).toEqual([unrestricted])
+  })
+
+  it('拒绝引用非 boolean 设置项的命令开关', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fizz-command-setting-'))
+    try {
+      await writeFile(join(root, 'index.ts'), 'export default {}')
+      await writeFile(join(root, 'client.js'), '')
+      await writeFile(join(root, 'plugin.json'), JSON.stringify({
+        id: 'commands', name: 'Commands', version: '1.0.0', apiVersion: 1, entry: 'index.ts',
+        settings: [{ id: 'flag', title: 'Flag', type: 'string' }],
+        client: { entry: 'client.js', commands: [{ name: 'do-work', title: 'Do work', description: 'Work', rpc: 'run', enabledSetting: 'flag' }] }
+      }))
+      await expect(readPluginManifest(root)).rejects.toThrow('enabledSetting 必须引用 boolean 设置项')
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   // 防回归：纯前端 chunk 更新不能重启插件服务端；真正的共享/服务端源码仍须使指纹失效。
   it('服务端源码指纹忽略分包产物，但保留共享源码变化', async () => {
     const root = await mkdtemp(join(tmpdir(), 'fizz-plugin-signature-'))

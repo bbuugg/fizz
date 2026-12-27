@@ -33,7 +33,7 @@ function provider(
   }
 }
 
-const PLUGIN_ID = 'plugin:speech-tencent:tencent'
+const PLUGIN_ID = 'plugin:speech-cloud:tencent'
 
 describe('resolveVoiceEngine', () => {
   it('显式选浏览器：支持就用浏览器，不支持就是 none（不偷偷换服务端）', () => {
