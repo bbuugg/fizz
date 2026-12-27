@@ -1,0 +1,21 @@
+{
+  "languages": [
+    { "code": "zh-CN", "name": "简体中文", "builtin": true },
+    { "code": "en", "name": "English", "builtin": true },
+    { "code": "zh-TW", "name": "繁體中文", "file": "zh-TW.json" },
+    { "code": "ja", "name": "日本語", "file": "ja.json" },
+    { "code": "ko", "name": "한국어", "file": "ko.json" },
+    { "code": "es", "name": "Español", "file": "es.json" },
+    { "code": "pt-BR", "name": "Português (Brasil)", "file": "pt-BR.json" },
+    { "code": "fr", "name": "Français", "file": "fr.json" },
+    { "code": "de", "name": "Deutsch", "file": "de.json" },
+    { "code": "it", "name": "Italiano", "file": "it.json" },
+    { "code": "ru", "name": "Русский", "file": "ru.json" },
+    { "code": "tr", "name": "Türkçe", "file": "tr.json" },
+    { "code": "ar", "name": "العربية", "file": "ar.json" },
+    { "code": "hi", "name": "हिन्दी", "file": "hi.json" },
+    { "code": "id", "name": "Bahasa Indonesia", "file": "id.json" },
+    { "code": "th", "name": "ไทย", "file": "th.json" },
+    { "code": "vi", "name": "Tiếng Việt", "file": "vi.json" }
+  ]
+}

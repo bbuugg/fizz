@@ -1,0 +1,100 @@
+.multi-emulator-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--background);
+  color: var(--foreground);
+}
+.multi-emulator-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #05070d;
+}
+.multi-emulator-stage iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #05070d;
+}
+.multi-emulator-stage:fullscreen {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+}
+.multi-emulator-stage:fullscreen iframe {
+  flex: 1;
+}
+.multi-emulator-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+  background: var(--background);
+  color: var(--foreground);
+}
+.multi-emulator-empty > * { flex-shrink: 0; }
+.multi-emulator-empty p { max-width: 440px; }
+.multi-emulator-home-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  max-width: 800px;
+}
+.multi-emulator-home-help { width: 100%; max-width: 800px; }
+.multi-emulator-home-help p { max-width: none; }
+.multi-emulator-library {
+  width: 100%;
+  max-width: 800px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.multi-emulator-library p { max-width: none; }
+.multi-emulator-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.multi-emulator-game {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.multi-emulator-game-name { overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  .multi-emulator-empty { padding: 12px; gap: 12px; }
+}
+.multi-emulator-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--background);
+  color: var(--foreground);
+}
