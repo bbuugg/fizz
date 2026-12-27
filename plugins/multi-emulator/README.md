@@ -49,7 +49,7 @@
   - EmulatorJS 使用 GPL-3.0，许可见 `licenses/emulatorjs.LICENSE` 和 `vendor/emulatorjs/LICENSE`；WASM 核心来自 EmulatorJS 4.2.3 对应核心构建，上游 <https://github.com/EmulatorJS/EmulatorJS>、<https://github.com/EmulatorJS/build>。
   - js-dos 6.22.60（含 DOSBox WASM）许可见 `vendor/jsdos/LICENSE`；上游 <https://github.com/caiiiycuk/js-dos>。
   - Ruffle 0.8.0 许可见 `vendor/ruffle/LICENSE`、`vendor/ruffle/LICENSE_APACHE`、`vendor/ruffle/LICENSE_MIT`；上游 <https://github.com/ruffle-rs/ruffle>。
-  - J2ME 运行时来自 `https://game.52python.cn/j2me-runtime/`（j2me.js / pluotsorbet 派生，GPL-3.0），许可见 `vendor/j2me/LICENSE`；源码与版本清单位于 `vendor/j2me` 目录，完整对应源码请向该运行时上游获取。
+  - J2ME：随包运行时的许可证文本见 `vendor/j2me/LICENSE`（GPL-3.0）。当前文件尚未对应到可复现构建的上游源码提交，具体来源追溯和许可证合规核验仍待完成；此说明不代表已替换为官方上游构建。
 
 ## ROM 获取
 
