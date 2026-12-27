@@ -48,4 +48,24 @@ describe('弹层安全边界', () => {
     page({ '--chrome-top': '0px' })
     expect(resolveCollisionPadding()).toBeUndefined()
   })
+  it('重复渲染复用缓存，不再插入测量节点；resize 后失效重测', () => {
+    const probe = { style: { cssText: '' }, remove: vi.fn() }
+    const root = { appendChild: vi.fn() }
+    const createElement = vi.fn(() => probe)
+    const listeners: Record<string, () => void> = {}
+    vi.stubGlobal('document', { documentElement: root, createElement })
+    vi.stubGlobal('window', {
+      getComputedStyle: (element: unknown) => element === root
+        ? { getPropertyValue: (name: string) => (name === '--chrome-top' ? 'calc(36px + 0.375rem)' : '') }
+        : { height: '42px' },
+      addEventListener: (type: string, listener: () => void) => { listeners[type] = listener }
+    })
+    expect(safeAreaInsets().top).toBe(42)
+    expect(resolveCollisionPadding(8)).toEqual({ top: 42, right: 8, bottom: 8, left: 8 })
+    expect(safeAreaInsets().top).toBe(42)
+    expect(createElement).toHaveBeenCalledTimes(1)
+    listeners.resize?.()
+    expect(safeAreaInsets().top).toBe(42)
+    expect(createElement).toHaveBeenCalledTimes(2)
+  })
 })

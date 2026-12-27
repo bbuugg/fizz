@@ -41,7 +41,9 @@ export function usePluginPaletteContext(context: PluginContext): Pick<AgentPalet
       if (!action) return
       latest.current.onOpenChange(false)
       if (action.type === 'surface') {
-        const surface = getPluginSurfaces().find(surface => surface.pluginId === view.pluginId && surface.id === action.surfaceId && (!surface.placement || surface.placement === 'tab'))
+        // `subpage` 面是带参打开的子页（命令面板 action 自己就带 params），和 `tab` 一样允许；
+        // 其余常驻面（sidebar / statusBar / settings / overlay …）不能开成标签页。
+        const surface = getPluginSurfaces().find(surface => surface.pluginId === view.pluginId && surface.id === action.surfaceId && (!surface.placement || surface.placement === 'tab' || surface.placement === 'subpage'))
         if (!surface) throw new Error(t('该命令模块已停用或移除'))
         openPluginTab({ pluginId: view.pluginId, surfaceId: surface.id, label: item.title, params: action.params })
         return

@@ -94,8 +94,8 @@ function parseAction(raw: unknown, surfaces?: readonly PaletteSurface[]): Palett
   if (row.type === 'surface') {
     fields(row, ['type', 'surfaceId', 'params'])
     const surfaceId = id(row.surfaceId)
-    if (surfaces && !surfaces.some(s => s.id === surfaceId && (!s.placement || s.placement === 'tab'))) {
-      throw new Error('palette：surfaceId 必须指向插件自己的 tab 面')
+    if (surfaces && !surfaces.some(s => s.id === surfaceId && (!s.placement || s.placement === 'tab' || s.placement === 'subpage'))) {
+      throw new Error('palette：surfaceId 必须指向插件自己的 tab / subpage 面')
     }
     let params: PaletteParams | undefined
     if (row.params !== undefined) {

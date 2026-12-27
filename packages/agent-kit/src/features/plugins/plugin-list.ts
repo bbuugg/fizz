@@ -63,7 +63,9 @@ export function pluginListOf(
   language: PluginClientLanguage = 'zh'
 ): PluginListEntry[] {
   const groups = new Map<string, PluginSurfaceView[]>()
-  // `sidebar` / `sidePanel` / `composer` 面都不是主区域默认页，不出现在「插件」列表里
+  // `sidebar` / `sidePanel` / `composer` / `subpage` 面都不是主区域默认页，不出现在「插件」列表里。
+  // `subpage` 是 `ctx.openView` 带参打开的子页（如模拟器的游戏页要 `gameId`）：缺参直接打开会报错，
+  // 所以有活动栏入口的插件（只有 sidebar 面 + subpage 子页）不会出现在桌面插件列表，入口就是活动栏图标。
   for (const surface of surfaces) {
     if (surface.placement && surface.placement !== 'tab') continue
     const list = groups.get(surface.pluginId)
@@ -115,10 +117,10 @@ export function pluginListOf(
  * `client.activity` 对应的面。默认面优先级：
  * 1. `pluginActivity.surfaceId` 指定的那一面（如 `api-client` 的 `sidebar` 面、`redis` 的 `connections`）；
  *    注意不能落到普通 `tab` 面（如 `api-client` 的 `request` 面是给 `ctx.openView` 传参开子页用的，
- *    没参数直接打开是错页）。
+ *    没参数直接打开是错页；这类子页在清单里标 `placement: 'subpage'`，桌面/手机都不会选中它）。
  * 2. 清单里带 `pluginActivity` 为空但插件仍有 `placement: 'sidebar'` 的面（例如桌面把活动图标
  *    加进了 `hiddenActivities`：手机端本就没有活动图标，主界面仍是那个侧栏面）。
- * 3. 非 `sidebar` 的 `view` 面中 `order` 最小者（普通插件，同桌面口径）。
+ * 3. 非 `sidebar` / 非 `subpage` 的 `tab` 面中 `order` 最小者（普通插件，同桌面口径）。
  */
 export function mobilePluginListOf(
   surfaces: PluginSurfaceView[],

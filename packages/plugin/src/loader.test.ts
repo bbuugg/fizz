@@ -61,6 +61,29 @@ describe('static plugin settings', () => {
     } finally { await rm(root, { recursive: true, force: true }) }
   })
 
+  it('面允许 placement: subpage（只能带参打开的子页），未知 placement 仍拒绝', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fizz-subpage-'))
+    try {
+      await writeFile(join(root, 'index.ts'), 'export default {}')
+      await writeFile(join(root, 'client.js'), '')
+      const manifest = {
+        id: 'subpage-demo', name: 'Subpage', version: '1.0.0', apiVersion: 1, entry: 'index.ts',
+        client: { entry: 'client.js', surfaces: [
+          { kind: 'view', id: 'main', title: 'Main' },
+          { kind: 'view', id: 'detail', title: 'Detail', placement: 'subpage' }
+        ] }
+      }
+      await writeFile(join(root, 'plugin.json'), JSON.stringify(manifest))
+      const { manifest: parsed } = await readPluginManifest(root)
+      expect(parsed.client?.surfaces?.find((surface) => surface.id === 'detail')?.placement).toBe('subpage')
+      await writeFile(join(root, 'plugin.json'), JSON.stringify({
+        ...manifest,
+        client: { entry: 'client.js', surfaces: [{ kind: 'view', id: 'detail', title: 'Detail', placement: 'subpage-typo' }] }
+      }))
+      await expect(readPluginManifest(root)).rejects.toThrow('placement 只能是')
+    } finally { await rm(root, { recursive: true, force: true }) }
+  })
+
   // 防回归：纯前端 chunk 更新不能重启插件服务端；真正的共享/服务端源码仍须使指纹失效。
   it('服务端源码指纹忽略分包产物，但保留共享源码变化', async () => {
     const root = await mkdtemp(join(tmpdir(), 'fizz-plugin-signature-'))

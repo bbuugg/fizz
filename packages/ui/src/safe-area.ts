@@ -3,10 +3,31 @@
  * 手机读取宿主注入的 --safe-area-inset-*（WebView 的 env() 不含系统栏）；
  * 桌面读取 --chrome-top，避免浮层进入系统级 caption 命中区，抬 z-index 无效。
  * 网页 --chrome-top 为 0，无安全区时不改变组件库的默认行为。
+ *
+ * ⚠️ 测量结果**必须缓存**：各浮层包装组件（`ContextMenuContent` / `PopoverContent` /
+ * `SelectContent` / `DropdownMenuContent` …）是在**函数体里**调用 `resolveCollisionPadding`
+ * 的，即使浮层没打开、只要父组件重渲染就会执行（侧栏每行会话都挂着一份 ContextMenuContent，
+ * 文件树每一行也是）。桌面端 `--chrome-top` 是 `calc(...)`，会走下面的测量节点路径 ——
+ * 不缓存的话每次重渲染都要为每个浮层插一个探针节点并 `getComputedStyle` 强制同步布局，
+ * 整个界面交互都会明显卡顿。只测一次，窗口尺寸 / 方向变化时失效重测。
  */
 type Side = 'top' | 'right' | 'bottom' | 'left'
 
 const SIDES: readonly Side[] = ['top', 'right', 'bottom', 'left']
+
+let cache: { window: unknown; root: unknown; value: Record<Side, number> } | null = null
+let watchedWindow: unknown = null
+
+/** 视口尺寸 / 方向变化后让缓存失效（`--chrome-top` 里有媒体查询断点与 rem） */
+function watchResize(win: Window): void {
+  if (watchedWindow === win || typeof win.addEventListener !== 'function') return
+  watchedWindow = win
+  const invalidate = (): void => {
+    cache = null
+  }
+  win.addEventListener('resize', invalidate, { passive: true })
+  win.addEventListener('orientationchange', invalidate, { passive: true })
+}
 
 function readInset(style: CSSStyleDeclaration, property: string): number {
   const raw = style.getPropertyValue(property).trim()
@@ -29,13 +50,18 @@ export function safeAreaInsets(): Record<Side, number> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { top: 0, right: 0, bottom: 0, left: 0 }
   }
-  const style = window.getComputedStyle(document.documentElement)
-  return {
+  const root = document.documentElement
+  if (cache && cache.window === window && cache.root === root) return cache.value
+  const style = window.getComputedStyle(root)
+  const value = {
     top: Math.max(readInset(style, '--safe-area-inset-top'), readInset(style, '--chrome-top')),
     right: readInset(style, '--safe-area-inset-right'),
     bottom: readInset(style, '--safe-area-inset-bottom'),
     left: readInset(style, '--safe-area-inset-left')
   }
+  cache = { window, root, value }
+  watchResize(window)
+  return value
 }
 
 /**

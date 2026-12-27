@@ -73,21 +73,25 @@ export interface PluginStaticSurface {
   title: string
   /** 这一面的图标（data URI）；一般不用写 —— 插件图标在 `PluginManifest.icon` */
   icon?: string
-  /** 排序（升序；缺省 100）。最小的那个就是点插件时默认打开的面 */
+  /** 排序（升序；缺省 100）。最小的那个就是点插件时默认打开的面（`placement: 'subpage'` 的面不参与） */
   order?: number
   /**
    * 这一面放在哪：`tab`（主区域标签页，缺省）/ `sidebar`（活动栏功能区的侧边栏）/
-   * `sidePanel`（会话右侧 SidePanel 里的标签）/ `composer`（对话输入框上方槽位）。
+   * `sidePanel`（会话右侧 SidePanel 里的标签）/ `composer`（对话输入框上方槽位）/
+   * `subpage`（只能由 `ctx.openView` 带参打开的子页）。
    *
    * `sidebar` 面由清单的 `client.activity` 引用；`sidePanel` 面不进「插件」列表可点击行，
    * 由 `ctx.openView({ surfaceId })`、宿主 `openPluginSideTabOf`、面板菜单或 `fileOpeners` 打开。
+   * `subpage` 面同样不进「插件」列表 / 手机插件中心 / 命令面板，也不参与「点插件默认开哪个面」的
+   * 推导：它依赖打开方传入的 `params`（如 `gameId` / `requestId` / `tool`），缺参直接打开会报错或
+   * 错页。主入口请用 `tab` 面或 `client.activity` 的 `sidebar` 面；`ctx.openView` 照常能打开它。
    * `desktop-widget` 由桌面端设置按实例开启，独立窗口内通过 ctx.widget 控制自身。
    * `overlay` 面常驻应用窗口的透明全屏层，空白区域穿透，可用 ctx.OverlayWidget 放置浮动组件。
    * `statusBar` 面常驻 Web / 桌面底部状态栏，插件自行渲染紧凑入口与浮层。
    * `settings` 面在启用插件的设置详情内嵌渲染，可与静态 settings 共存，不占标签页。
    * `composer` 面由宿主挂在输入框 header 里，随当前会话渲染，不占标签页 / 插件列表。
    */
-  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay' | 'desktop-widget'
+  placement?: 'tab' | 'sidebar' | 'sidePanel' | 'composer' | 'settings' | 'statusBar' | 'overlay' | 'desktop-widget' | 'subpage'
   /** 仅 statusBar 可用；省略时保留右侧操作区位置。 */
   statusBarSide?: 'left' | 'right'
   /** 独立桌面挂件的初始窗口偏好；是否启用由用户决定。 */

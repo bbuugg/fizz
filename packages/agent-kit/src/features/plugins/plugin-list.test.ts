@@ -82,14 +82,24 @@ describe('pluginListOf', () => {
 describe('mobilePluginListOf（手机无活动栏，入口须收编 client.activity 面）', () => {
   const activity = { id: 'api-client', title: '接口请求', surfaceId: 'sidebar' }
 
-  it('带 activity 的插件打开 activity.surfaceId 指定的面，而不是子页 request 面；桌面口径不受影响', () => {
+  it('带 activity 的插件打开 activity.surfaceId 指定的面，而不是 subpage 子页；桌面不列这种插件', () => {
     const list = [
       surface({ pluginId: 'api', pluginName: '接口请求', kind: 'view', id: 'sidebar', placement: 'sidebar', order: 0, pluginActivity: activity }),
-      surface({ pluginId: 'api', pluginName: '接口请求', kind: 'view', id: 'request', order: 10, pluginActivity: activity })
+      surface({ pluginId: 'api', pluginName: '接口请求', kind: 'view', id: 'request', placement: 'subpage', order: 10, pluginActivity: activity })
     ]
     expect(mobilePluginListOf(list)[0]?.target.id).toBe('sidebar')
-    // 桌面 pluginListOf 保持跳过 sidebar 面的旧行为，不被本次改动破坏
-    expect(pluginListOf(list)[0]?.target.id).toBe('request')
+    // 桌面：sidebar 面被跳过、subpage 子页不参与默认面推导 → 该插件没有可点的 tab 入口，不进插件列表
+    // （它的入口是活动栏图标 + 侧栏）。缺参直接打开 request 子页会报错 / 错页，这是被禁止的回归。
+    expect(pluginListOf(list)).toEqual([])
+  })
+
+  it('subpage 面不参与任何入口推导：有 tab 主面的普通插件仍取 tab 主面，不被子页抢走', () => {
+    const list = [
+      surface({ pluginId: 'box', kind: 'view', id: 'main', placement: 'tab', order: 0 }),
+      surface({ pluginId: 'box', kind: 'view', id: 'tool', placement: 'subpage', order: -10 })
+    ]
+    expect(pluginListOf(list).map((entry) => entry.target.id)).toEqual(['main'])
+    expect(mobilePluginListOf(list).map((entry) => entry.target.id)).toEqual(['main'])
   })
 
   it('pluginActivity 缺省但仍有 sidebar 面时回退 sidebar 最低 order 面，不会丢入口也不会开子页', () => {

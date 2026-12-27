@@ -1,7 +1,7 @@
 {
   "id": "api-client",
   "name": "接口调试",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "activationEvents": ["onRpc", "onWs"],
@@ -28,12 +28,14 @@
         "kind": "view",
         "id": "request",
         "title": "HTTP 请求",
+        "placement": "subpage",
         "order": 10
       },
       {
         "kind": "view",
         "id": "ws",
         "title": "WebSocket",
+        "placement": "subpage",
         "order": 20
       }
     ]

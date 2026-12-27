@@ -2889,8 +2889,8 @@ export interface PluginSurfaceView {
   /** 面 id（插件内部唯一） */
   id: string;
   title: string;
-  /** 面放在哪：主区域标签页（缺省）/ 活动栏侧边栏 / 会话右侧 SidePanel 标签 / 输入框上方槽位 / 插件设置详情 */
-  placement?: "tab" | "sidebar" | "sidePanel" | "composer" | "settings" | "statusBar" | "overlay" | "desktop-widget";
+  /** 面放在哪：主区域标签页（缺省）/ 活动栏侧边栏 / 会话右侧 SidePanel 标签 / 输入框上方槽位 / 插件设置详情 / 只能 ctx.openView 带参打开的子页 */
+  placement?: "tab" | "sidebar" | "sidePanel" | "composer" | "settings" | "statusBar" | "overlay" | "desktop-widget" | "subpage";
   /** 状态栏挂载区域，默认 right。 */
   statusBarSide?: "left" | "right";
   widget?: DesktopWidgetOptions;

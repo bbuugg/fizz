@@ -1,7 +1,7 @@
 {
   "id": "hello-world",
   "name": "Hello World",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -20,18 +20,21 @@
         "kind": "view",
         "id": "detail",
         "title": "详情页",
+        "placement": "subpage",
         "order": 10
       },
       {
         "kind": "view",
         "id": "game",
         "title": "跳过障碍物",
+        "placement": "subpage",
         "order": 20
       },
       {
         "kind": "view",
         "id": "race",
         "title": "Three.js 赛车",
+        "placement": "subpage",
         "order": 30
       }
     ]

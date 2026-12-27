@@ -1,7 +1,7 @@
 {
   "id": "multi-emulator",
   "name": "多平台模拟器",
-  "version": "1.6.0",
+  "version": "1.6.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "activationEvents": [],
@@ -36,6 +36,7 @@
         "kind": "view",
         "id": "game",
         "title": "游戏",
+        "placement": "subpage",
         "order": 10
       }
     ]

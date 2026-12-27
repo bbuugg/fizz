@@ -44,7 +44,8 @@ const ROW_ACTION =
 function SystemGlyph({ system }: { system: SystemId }) {
   const kind = getSystem(system).kind
   const Icon = kind === 'dos' ? Monitor : kind === 'flash' ? Zap : kind === 'j2me' ? Smartphone : Gamepad2
-  return <Icon className="size-5 text-muted-foreground" aria-hidden="true" />
+  // 颜色跟行继承（常态次要灰、hover / 选中升到前景色），与会话列表同一口径。
+  return <Icon className="size-4 shrink-0" aria-hidden="true" />
 }
 
 /** 活动栏侧栏：已添加的游戏列表、搜索、按平台导入 ROM 与获取 ROM 入口。 */
@@ -306,7 +307,7 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
             {needle ? tr('没有匹配的游戏') : tr('还没有保存的游戏，点击 + 导入 ROM。')}
           </p>
         ) : (
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-0.5">
             {visible.map((entry) => {
               const busy = busyId === entry.id
               return (
@@ -324,14 +325,12 @@ export function LibrarySidebar({ ctx }: { ctx: Context }) {
                       if (!busy) openGame(entry)
                     }
                   }}
-                  className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-md border border-border/60 bg-card px-3 py-2.5 transition-colors hover:bg-primary-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="group flex min-w-0 cursor-pointer items-center gap-2 overflow-hidden rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
-                    <SystemGlyph system={entry.system} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm text-foreground">{entry.name}</div>
-                    <div className="truncate text-[0.625rem] text-muted-foreground">
+                  <SystemGlyph system={entry.system} />
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <div data-name-text className="h-5 truncate text-[0.84375rem] leading-5">{entry.name}</div>
+                    <div className="truncate text-[0.6875rem] leading-4">
                       {tr(getSystem(entry.system).labelKey)} · {(entry.size / 1024 / 1024).toFixed(2)} MiB
                     </div>
                   </div>

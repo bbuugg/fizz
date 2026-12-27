@@ -210,7 +210,7 @@ function parseClientManifest(raw: unknown): {
     }
     let placement: PluginStaticSurface['placement'] | undefined
     if (surface.placement !== undefined) {
-      const placements = ['tab', 'sidebar', 'sidePanel', 'composer', 'settings', 'statusBar', 'overlay', 'desktop-widget'] as const
+      const placements = ['tab', 'sidebar', 'sidePanel', 'composer', 'settings', 'statusBar', 'overlay', 'desktop-widget', 'subpage'] as const
       const matched = placements.find((item) => item === surface.placement)
       if (!matched) {
         throw new Error(`client.surfaces「${surfaceId}」的 placement 只能是 ${placements.join('、')}`)
