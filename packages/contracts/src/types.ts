@@ -277,17 +277,13 @@ export interface AgentTarget {
 }
 
 /**
- * 一轮内置 Agent 的思考强度（AI SDK `CallSettings.reasoning` 的取值）。
+ * 一轮内置 Agent 的思考强度，直接采用 Pi 的 thinking level。
  *
- * 缺省 / `undefined` = 不传，交给模型自己决定（不是 `provider-default`，语义相同但
- * 少发一个字段）。AI SDK 没有公开的模型能力查询，不支持的档位由 provider 降级 / 丢弃；
- * UI 滑块覆盖「默认 / 无 / 最小 / 低 / 中 / 高 / 极高 / 最高」八档。
- *
+ * 缺省 / `undefined` = `off`；UI 滑块按 Pi 的七档 `off → max` 排列，不做兼容映射。
  * ACP 会话不使用这个字段：外部 Agent 的思考档走 `acpThoughtLevel`。
  */
 export type AiReasoningEffort =
-  | 'provider-default'
-  | 'none'
+  | 'off'
   | 'minimal'
   | 'low'
   | 'medium'
@@ -295,10 +291,9 @@ export type AiReasoningEffort =
   | 'xhigh'
   | 'max'
 
-/** 全部合法档位（配置 / HTTP 入参归一化用；UI 滑块展示默认与 none→max 共八档） */
+/** 全部合法档位（配置 / HTTP 入参归一化用；UI 滑块展示 off→max 共七档） */
 export const AI_REASONING_EFFORTS = [
-  'provider-default',
-  'none',
+  'off',
   'minimal',
   'low',
   'medium',
@@ -307,7 +302,7 @@ export const AI_REASONING_EFFORTS = [
   'max'
 ] as const satisfies readonly AiReasoningEffort[]
 
-/** 把任意输入归一成合法档位；非法 / 缺省 = `undefined`（跟随模型默认） */
+/** 把任意输入归一成合法档位；非法 / 缺省 = `undefined` */
 export function normalizeReasoningEffort(value: unknown): AiReasoningEffort | undefined {
   return typeof value === 'string' && (AI_REASONING_EFFORTS as readonly string[]).includes(value)
     ? (value as AiReasoningEffort)
@@ -1458,7 +1453,7 @@ export interface AgentConversation {
   /** 内置 Agent 会话单独设置的上下文窗口；缺省 = 跟随模型窗口上限。 */
   contextWindow?: number
   /**
-   * 内置 Agent 这一轮用多强的思考（缺省 = 跟随模型，见 `AiReasoningEffort`）。
+   * 内置 Agent 这一轮用多强的思考（缺省 = off，见 `AiReasoningEffort`）。
    * 按会话记住，切换模型不丢；ACP 会话不读这个字段（那边用 `acpThoughtLevel`）。
    */
   reasoningEffort?: AiReasoningEffort
@@ -2613,7 +2608,7 @@ export interface TaskTriggerTemplate {
    */
   modelId?: string
   /**
-   * 内置 Agent 这一轮用多强的思考（缺省 = 跟随模型，见 `AiReasoningEffort`）。
+   * 内置 Agent 这一轮用多强的思考（缺省 = off，见 `AiReasoningEffort`）。
    *
    * 与 `AgentConversation.reasoningEffort` **同一个字段、同一套语义**：调度器建会话时
    * 原样落到会话上，之后每轮由 `chat-turn` 读会话上那一档 —— 定时任务与手动会话走的是

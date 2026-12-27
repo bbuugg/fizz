@@ -164,7 +164,7 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
      * 读的是它自己会话上的配置（见 `scopedSettingsOf`），不是焦点会话的。
      */
     chatTarget: scoped.chatTarget,
-    /** 这个视图的会话的思考强度（内置 Agent；null = 跟随模型默认） */
+    /** 这个视图的会话的思考强度（内置 Agent；null = 未设置，按 Pi 的 off） */
     reasoningEffort: scoped.reasoningEffort,
     /** 这个视图的会话显式设置的上下文窗口；null = 跟随当前模型上限 */
     contextWindowOverride: scoped.contextWindow ?? null,

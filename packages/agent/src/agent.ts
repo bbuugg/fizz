@@ -147,7 +147,7 @@ export interface RunAgentOptions {
   skills: SkillInfo[]
   permissionMode?: AiPermissionMode
   /**
-   * 内置 Agent 的思考强度（AI SDK 顶层 `reasoning`）。缺省 = 不传，跟随模型默认；
+   * 内置 Agent 的思考强度（Pi thinking level）。缺省 = off；
    * 只有服务端按会话解析到非空档位时才传。
    */
   reasoningEffort?: AiReasoningEffort

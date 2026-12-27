@@ -66,6 +66,18 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('Pi SDK', () => {
+  it.each(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const)(
+    'passes Pi thinking level %s through without remapping or clamping', async level => {
+      const { options } = fixture()
+      fetchMock.mockResolvedValueOnce(completion('done'))
+      const result = await runPiEngine({ ...options, modelSettings: { reasoningEffort: level } }).done
+      expect(result.error).toBeUndefined()
+      const body = JSON.parse(requestBody(0)) as { reasoning_effort?: string }
+      if (level === 'off') expect(body.reasoning_effort).toBeUndefined()
+      else expect(body.reasoning_effort).toBe(level)
+    }
+  )
+
   it('Pi 复用 Fizz 压缩钩子与摘要事件，不由 SDK 二次压缩', async () => {
     fetchMock.mockResolvedValue(completion('done'))
     const onEvent = vi.fn()

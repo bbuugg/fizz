@@ -1268,7 +1268,7 @@ export function createApi(
       modelId?: string;
       /** 内置会话的显式上下文窗口覆盖；缺省 = 跟随模型上限。 */
       contextWindow?: number;
-      /** 内置 Agent 的思考强度（缺省 = 跟随模型） */
+      /** 内置 Agent 的思考强度（Pi thinking level，缺省 = off） */
       reasoningEffort?: AiReasoningEffort;
       /** 导入 agent 侧既有会话时带上它的 sessionId */
       acpSessionId?: string;

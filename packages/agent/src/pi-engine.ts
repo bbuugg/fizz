@@ -282,7 +282,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
       const resourceLoader = await resources(opts.system, opts.piExtensions, opts.piSession?.extensionDir)
       const effort = opts.modelSettings?.reasoningEffort
-      const thinkingLevel = model.reasoning && effort && effort !== 'none' && effort !== 'provider-default' ? effort : 'off'
+      const thinkingLevel = effort ?? 'off'
       const { session } = await createAgentSession({
         modelRuntime: runtime, model, thinkingLevel, resourceLoader,
         sessionManager: history.manager, settingsManager: SettingsManager.inMemory({

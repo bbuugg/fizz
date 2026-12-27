@@ -1743,7 +1743,7 @@ export class AgentDomain {
       configId: target.configId === undefined ? existing.configId : (target.configId ?? undefined),
       modelId: target.modelId === undefined ? (changed ? binding?.modelId : existing.modelId) : (target.modelId ?? undefined),
       contextWindow: nextContextWindow,
-      // 思考强度：`undefined` = 不动；`null` = 清除（跟随模型默认）。非法值一律当清除。
+      // 思考强度：`undefined` = 不动；`null` = 清除（按 Pi 的 off）。非法值一律当清除。
       ...(target.reasoningEffort !== undefined
         ? { reasoningEffort: normalizeReasoningEffort(target.reasoningEffort) }
         : {}),

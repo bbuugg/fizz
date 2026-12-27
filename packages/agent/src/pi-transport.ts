@@ -129,12 +129,13 @@ export function piTransport(runtime: ModelRuntime, config: AiModelConfig, option
   runtime.registerProvider(providerId, { ...endpoint, apiKey: 'in-process', models: [{
     id, name: id, reasoning, input: images ? ['text', 'image'] : ['text'], contextWindow: window,
     maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
+    // Pi 的 xhigh / max 只有显式映射后才可选；原样映射，不做降级。
+    thinkingLevelMap: { xhigh: 'xhigh', max: 'max' },
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   }] })
   const model = runtime.getModel(providerId, id)
   if (!model) throw new Error('Pi: upstream model unavailable')
   const originals = new WeakMap<ModelMessage, AssistantMessage>()
-  const effort = options.modelSettings?.reasoningEffort
   function project(messages: ModelMessage[]) {
     const input = history(messages, model!, originals)
     return input && session ? session.restore(input, messages) : input
@@ -151,7 +152,6 @@ export function piTransport(runtime: ModelRuntime, config: AiModelConfig, option
         sessionId: session?.manager.getSessionId(),
         signal, apiKey: config.apiKey || 'EMPTY', fetch: debugHttpFetch, maxRetries: 0,
         maxTokens: options.modelSettings?.maxOutputTokens, temperature: options.modelSettings?.temperature,
-        reasoning: reasoning && effort !== 'none' && effort !== 'provider-default' ? effort : undefined,
         toolChoice: context.tools?.length ? 'auto' : undefined
       })
     },

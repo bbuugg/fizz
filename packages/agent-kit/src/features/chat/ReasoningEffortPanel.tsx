@@ -5,10 +5,9 @@ import type { AiReasoningEffort } from '@fizz/contracts/types'
 import { EffortSlider } from '@fizz/agent-kit/features/chat/EffortSlider'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
-/** `null` = 默认（不向 provider 下发 reasoning）；其余按强度递增。 */
-const LEVELS: readonly { value: AiReasoningEffort | null; label: string }[] = [
-  { value: null, label: '默认' },
-  { value: 'none', label: '无' },
+/** Pi 的 thinking level：off → max 七档，缺省 / 未设置按 off 显示。 */
+const LEVELS: readonly { value: AiReasoningEffort; label: string }[] = [
+  { value: 'off', label: '无' },
   { value: 'minimal', label: '最小' },
   { value: 'low', label: '低' },
   { value: 'medium', label: '中' },
@@ -19,19 +18,19 @@ const LEVELS: readonly { value: AiReasoningEffort | null; label: string }[] = [
 
 /** 详情等只读展示也使用同一张档位表，避免文案漂移。 */
 export function reasoningEffortLabel(value: AiReasoningEffort | null | undefined): string {
-  const current = value === 'provider-default' ? null : (value ?? null)
-  return LEVELS.find((level) => level.value === current)?.label ?? '默认'
+  const current = value ?? 'off'
+  return LEVELS.find((level) => level.value === current)?.label ?? '无'
 }
 
 export function ReasoningEffortPanel({ value, onChange, list = false }: {
   list?: boolean
-  /** `undefined` / `null` / `provider-default` 都按「默认」显示。 */
+  /** `null` / `undefined` 按 Pi 的 off 显示。 */
   value: AiReasoningEffort | null | undefined
-  onChange: (next: AiReasoningEffort | null) => void
+  onChange: (next: AiReasoningEffort) => void
 }) {
   const t = useT()
   const name = useId()
-  const current = value === 'provider-default' ? null : (value ?? null)
+  const current = value ?? 'off'
   if (list) {
     return (
       <fieldset className="min-w-0">
@@ -39,12 +38,12 @@ export function ReasoningEffortPanel({ value, onChange, list = false }: {
           {t('思考强度')}
         </legend>
         {LEVELS.map((level) => (
-          <label key={level.value ?? 'default'} className="flex h-8 cursor-pointer items-center justify-between rounded-md px-2 text-sm text-foreground hover:bg-accent focus-within:ring-1 focus-within:ring-ring">
+          <label key={level.value} className="flex h-8 cursor-pointer items-center justify-between rounded-md px-2 text-sm text-foreground hover:bg-accent focus-within:ring-1 focus-within:ring-ring">
             <input
               className="sr-only"
               type="radio"
               name={name}
-              value={level.value ?? 'default'}
+              value={level.value}
               checked={current === level.value}
               onChange={() => onChange(level.value)}
             />
@@ -60,7 +59,7 @@ export function ReasoningEffortPanel({ value, onChange, list = false }: {
     value={current}
     onChange={onChange}
     label={t('思考强度')}
-    unsetLabel={t('默认')}
+    unsetLabel={t('无')}
     title={(name) => t('思考强度：{name}（下一轮生效；模型不支持时由服务商降级）', { name })}
   />
 }

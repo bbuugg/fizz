@@ -341,7 +341,7 @@ function TriggerForm({
    * 思考强度：与「新建对话」那颗滑块**同一份实现**（`ReasoningEffortPanel`）、同一套
    * 语义 —— 挂在模型下拉底部、选完模型不关面板、切到外部 Agent 时整块不出现。
    *
-   * `null` = 跟随模型（不写进模板）：模板里没这个字段时，调度器建会话也不写，
+   * `null` = 未设置（不写进模板，按 Pi 的 off）：模板里没这个字段时，调度器建会话也不写，
    * 与手动会话「没调过」完全一样。
    */
   const [reasoningEffort, setReasoningEffort] = useState<AiReasoningEffort | null>(
@@ -438,7 +438,7 @@ function TriggerForm({
         // 外部 Agent 的「跟随默认」= 不写这个字段（省了就是 agent 自己的默认）
         ...(modelId ? { modelId } : {}),
         // 思考强度只对内置模型有意义：ACP 不读它，写进去只会让任务详情显示一个
-        // agent 根本不会用的档位。`null`（跟随模型）也不写 —— 省了就是缺省语义。
+        // agent 根本不会用的档位。`null`（未设置，按 Pi 的 off）也不写 —— 省了就是缺省语义。
         ...(!isAcpTarget && reasoningEffort ? { reasoningEffort } : {}),
         // 开关 + 来源**总是**带上（不能只在开启时写）：全局默认可能是开着的，
         // 用户在表单里明确关掉时得能把「关」这一状态存下来，否则触发时又按全局默认开回来。

@@ -390,7 +390,7 @@ async function executeConversation(
     ...(target.modelId ? { modelId: target.modelId } : {}),
     /**
      * 思考强度跟着模板走：与手动会话同一个字段、同一套语义（`chat-turn` 每轮读会话上
-     * 这一档）。模板没写 = 跟随模型。外部 Agent 不读它（它自己的思考档归 agent），
+     * 这一档）。模板没写 = off。外部 Agent 不读它（它自己的思考档归 agent），
      * 表单那边也不会给 ACP 写这个字段 —— 这里再按后端挡一次，免得脏数据把内置那档
      * 带到 ACP 会话上。
      */

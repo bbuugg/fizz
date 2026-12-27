@@ -63,7 +63,7 @@ export interface AgentEngineOptions {
   modelSettings?: {
     maxOutputTokens?: number
     temperature?: number
-    /** AI SDK 顶层 `reasoning` 档位；缺省 = 不传（跟随模型） */
+    /** Pi thinking level；缺省 = off */
     reasoningEffort?: AiReasoningEffort
   }
   /**

@@ -372,7 +372,7 @@ export interface ConversationSlice {
    */
   setChatTarget: (target: ChatTarget | null, scope?: string | null, draftTabKey?: string) => void;
   /**
-   * 改这个会话的思考强度（`null` = 跟随模型默认）；新任务页 = 待定选择。
+   * 改这个会话的思考强度（`null` = 未设置，按 Pi 的 off）；新任务页 = 待定选择。
    * `scope` 语义同 `setChatTarget`。
    */
   setReasoningEffort: (

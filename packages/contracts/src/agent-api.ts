@@ -1540,7 +1540,7 @@ export interface ConversationInput {
   modelId?: string;
   /** 内置 Agent 会话单独设置的上下文窗口；缺省 = 跟随模型窗口上限。 */
   contextWindow?: number;
-  /** 内置 Agent 的思考强度（缺省 = 跟随模型）；ACP 会话忽略 */
+  /** 内置 Agent 的思考强度（Pi thinking level，缺省 = off）；ACP 会话忽略 */
   reasoningEffort?: AiReasoningEffort;
   /**
    * ACP 会话绑定：导入 agent 侧既有会话（`session/list` 里的一项）时带上它的
@@ -2369,7 +2369,7 @@ export interface ConversationTargetInput {
   /** 内置 Agent 会话的实际上下文窗口；`null` = 恢复跟随模型上限。 */
   contextWindow?: number | null;
   /**
-   * 内置 Agent 的思考强度。`undefined` = 不动；`null` = 清除（跟随模型默认）。
+   * 内置 Agent 的思考强度。`undefined` = 不动；`null` = 清除（按 Pi 的 off）。
    * ACP 会话忽略本字段。
    */
   reasoningEffort?: AiReasoningEffort | null;

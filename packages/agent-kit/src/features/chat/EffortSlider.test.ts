@@ -167,26 +167,27 @@ describe('松手后的拇指位置', () => {
   })
 })
 
-describe('内置八档兼容', () => {
-  it('宽屏列表保留八档，当前值和默认值各只勾选一项', () => {
-    for (const value of ['high', 'provider-default'] as const) {
+describe('Pi 原生七档', () => {
+  it('宽屏列表按 Pi 的七档展示，当前值只勾选一项', () => {
+    for (const value of ['high', 'off'] as const) {
       const html = renderToStaticMarkup(createElement(ReasoningEffortPanel, { list: true, value, onChange: vi.fn() }))
-      expect(html.match(/type="radio"/g)).toHaveLength(8)
+      expect(html.match(/type="radio"/g)).toHaveLength(7)
       expect(html.match(/checked=""/g)).toHaveLength(1)
-      expect(html).toContain(`checked="" value="${value === 'high' ? 'high' : 'default'}"`)
+      expect(html).toContain(`checked="" value="${value}"`)
     }
   })
 
-  it('原八档和值语义不变，provider-default 仍显示默认且默认提交 null', () => {
+  it('档位值直接使用 Pi thinking level，off 作为缺省档位', () => {
     const onChange = vi.fn()
     renderToStaticMarkup(createElement(ReasoningEffortPanel, { value: 'high', onChange }))
     const slider = mocks.slider!
-    expect(slider.max).toBe(7)
-    expect(slider.value).toEqual([5])
+    expect(slider.max).toBe(6)
+    expect(slider.value).toEqual([4])
     slider.onKeyDownCapture!(key('Home'))
-    expect(onChange).toHaveBeenCalledWith(null)
-    expect(reasoningEffortLabel('provider-default')).toBe('默认')
-    expect(reasoningEffortLabel(undefined)).toBe('默认')
+    expect(onChange).toHaveBeenCalledWith('off')
+    expect(reasoningEffortLabel(undefined)).toBe('无')
+    expect(reasoningEffortLabel('off')).toBe('无')
     expect(reasoningEffortLabel('xhigh')).toBe('极高')
+    expect(reasoningEffortLabel('max')).toBe('最高')
   })
 })
