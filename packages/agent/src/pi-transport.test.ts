@@ -575,4 +575,75 @@ describe('Pi native transport', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(execute).not.toHaveBeenCalled()
   })
+
+  it('folds extension boundary compaction back into Fizz history and lets extensions call the configured model', async () => {
+    const { opts } = options()
+    opts.piModel = { ...opts.piModel!, name: 'xingchi' }
+    opts.piSession = { id: 'compact-plugin', history: [] }
+    opts.userMessageIds = ['u1']
+    fetchMock
+      .mockResolvedValueOnce(completion(true))
+      .mockResolvedValueOnce(completion(false))
+      .mockResolvedValueOnce(completion(false))
+    let provider = ''
+    opts.piExtensions = [pi => {
+      pi.on('turn_end', async (event, ctx) => {
+        if (event.type !== 'turn_end' || !event.toolResults.length) return
+        provider = ctx.model?.provider ?? ''
+        const user = ctx.sessionManager.getBranch().find(e => e.type === 'message' && e.message.role === 'user')
+        if (!user) return
+        const response = await ctx.modelRegistry.complete(ctx.model!, {
+          systemPrompt: 'summarize',
+          messages: [{ role: 'user', content: [{ type: 'text', text: 'summarize history' }], timestamp: Date.now() }]
+        }, { signal: ctx.signal, cacheRetention: 'none', maxTokens: 100 })
+        const summary = response.content.find(p => p.type === 'text')?.text ?? ''
+        return { entries: [{ type: 'compaction' as const, summary, firstKeptEntryId: user.id }] }
+      })
+    }]
+    const engine = runPiEngine(opts)
+    const events = []
+    for await (const event of engine.events) events.push(event)
+    const result = await engine.done
+    expect(result.finishReason).toBe('stop')
+    expect(provider).toBe('xingchi')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const summaryRequest = new Request(fetchMock.mock.calls[1][0], fetchMock.mock.calls[1][1])
+    expect(summaryRequest.headers.get('authorization')).toBe('Bearer test-only')
+    expect(String(fetchMock.mock.calls[2][1]?.body)).toContain('answer')
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u1' }))
+    expect(JSON.parse(opts.piSession.pending!).compaction.summary).toBe('answer')
+  })
+
+  it('continues after a turn-limit error through an extension boundary compaction', async () => {
+    const { opts } = options()
+    opts.piModel = { ...opts.piModel!, name: 'xingchi' }
+    opts.piSession = { id: 'recover-plugin', history: [] }
+    opts.userMessageIds = ['u1']
+    fetchMock
+      .mockResolvedValueOnce(new Response('{"code":"session_turn_limit_exceeded","message":"limit"}', { status: 400 }))
+      .mockResolvedValueOnce(completion(false))
+    opts.piExtensions = [pi => {
+      pi.on('agent_before_settle', (event, ctx) => {
+        if (event.type !== 'agent_before_settle' || event.outcome !== 'error') return
+        const branch = ctx.sessionManager.getBranch()
+        const user = branch.find(e => e.type === 'message' && e.message.role === 'user')
+        const failed = branch.findLast(e => e.type === 'message' && e.message.role === 'assistant' && e.message.stopReason === 'error')
+        if (!user || !failed) return
+        return { continue: true, entries: [
+          { type: 'context_edit' as const, targetId: failed.id, replacement: null },
+          { type: 'compaction' as const, summary: 'RECOVERED', firstKeptEntryId: user.id }
+        ] }
+      })
+    }]
+    const engine = runPiEngine(opts)
+    const events = []
+    for await (const event of engine.events) events.push(event)
+    const result = await engine.done
+    expect(result.finishReason).toBe('stop')
+    expect(result.error).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[1][1]?.body)).toContain('RECOVERED')
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u1' }))
+    expect(events.some(e => e.type === 'error')).toBe(false)
+  })
 })

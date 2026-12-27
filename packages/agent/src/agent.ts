@@ -1655,7 +1655,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         ...(opts.builtinEngine === 'pi' ? {
           piModel: effectiveModel, piWindow: windowOf(), allowImages: modelSettings.imageInput,
           reasoning: modelSettings.reasoning,
-          piSession, resume: !!retryInput, piExtensions: opts.piExtensions
+          piSession, resume: !!retryInput, piExtensions: opts.piExtensions, userMessageIds
         } : {}),
         model: resolveModel(effectiveModel) as unknown as EngineInput['model'],
         system: setupForModel.instructions,

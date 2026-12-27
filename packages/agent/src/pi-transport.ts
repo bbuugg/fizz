@@ -12,6 +12,27 @@ import { debugHttpFetch } from './resolve-model'
 type Block = TextContent | ImageContent
 const text = (value: string): TextContent => ({ type: 'text', text: value })
 
+// 扩展直接调 runtime.complete 时也使用 Fizz 配置的凭据与 HTTP 策略，但注册表仍只暴露占位 key。
+type PrepareRequest = (model: Model<Api>, options?: Record<string, unknown>) => Promise<unknown>
+const originalPrepare = new WeakMap<ModelRuntime, PrepareRequest>()
+const runtimeConfig = new WeakMap<ModelRuntime, AiModelConfig>()
+function bridgeRequest(runtime: ModelRuntime, config: AiModelConfig) {
+  runtimeConfig.set(runtime, config)
+  const target = runtime as unknown as { prepareRequest?: PrepareRequest }
+  if (typeof target.prepareRequest !== 'function' || originalPrepare.has(runtime)) return
+  const original = target.prepareRequest.bind(runtime)
+  originalPrepare.set(runtime, original)
+  target.prepareRequest = (model, options) => {
+    const current = runtimeConfig.get(runtime) ?? config
+    return original(model, {
+      ...(options ?? {}),
+      apiKey: current.apiKey || 'EMPTY',
+      fetch: debugHttpFetch,
+      maxRetries: 0
+    })
+  }
+}
+
 function provider(config: AiModelConfig) {
   const url = config.baseURL?.trim().replace(/\/+$/, '')
   switch (config.kind) {
@@ -122,13 +143,16 @@ export function piTransport(runtime: ModelRuntime, config: AiModelConfig, option
   const endpoint = provider(config)
   if (!endpoint) return
   const id = config.model
+  bridgeRequest(runtime, config)
+  // 用户配置的展示名是扩展看到的 provider 身份；缺省仍落在内部占位 provider。
+  const providerId = config.name?.trim() || 'fizz-upstream'
   // 实际 key 只随本次请求传递，不放进扩展可见的 provider 注册表。
-  runtime.registerProvider('fizz-upstream', { ...endpoint, apiKey: 'in-process', models: [{
+  runtime.registerProvider(providerId, { ...endpoint, apiKey: 'in-process', models: [{
     id, name: id, reasoning, input: images ? ['text', 'image'] : ['text'], contextWindow: window,
     maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
   }] })
-  const model = runtime.getModel('fizz-upstream', id)
+  const model = runtime.getModel(providerId, id)
   if (!model) throw new Error('Pi: upstream model unavailable')
   const originals = new WeakMap<ModelMessage, AssistantMessage>()
   const effort = options.modelSettings?.reasoningEffort

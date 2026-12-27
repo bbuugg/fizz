@@ -20,7 +20,8 @@ import { piTransport } from './pi-transport'
 import { currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
 import { adaptStreamPart, limitToolConcurrency, type AgentEngine, type AgentEngineOptions, type AgentEngineResult } from './engine'
 import { guardStream, LoopGuard } from './loop-guard'
-import { toToolOutput } from './model-messages'
+import { compactionSummaryMessage, isConversationUserMessage, toToolOutput } from './model-messages'
+import { estimateMessagesTokens } from './context'
 import { withoutLoopHint } from './step-context'
 import { interruptibleStream } from './stream-lifecycle'
 import { normalizeUsage } from './usage'
@@ -33,7 +34,11 @@ interface PiOptions extends AgentEngineOptions {
   piWindow?: number
   allowImages?: boolean
   piExtensions?: readonly ExtensionFactory[]
+  /** 与 Fizz 消息同序的真实用户消息 id，用于把扩展压缩锚点写回持久历史。 */
+  userMessageIds?: readonly string[]
 }
+
+type SavedCompaction = NonNullable<Parameters<ReturnType<typeof piHistory>['finish']>[0]>
 
 export async function resources(system: string, factories?: readonly ExtensionFactory[], extensionDir?: string): Promise<ResourceLoader> {
   let extensions: LoadExtensionsResult = { extensions: [], errors: [], runtime: createExtensionRuntime() }
@@ -118,6 +123,12 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     let compatibleSystem = opts.system
     const outputs = new Map<string, { raw: unknown; content: unknown }>()
     const calls = new Map<string, ToolCall>()
+    // 扩展在 turn_end / agent_before_settle 写回的压缩要折回 Fizz 的持久消息。
+    const fizzIndex = new WeakMap<object, number>()
+    const fizzByToolCall = new Map<string, number>()
+    const processedCompactions = new Set<string>()
+    let compactionCheckpoint: SavedCompaction | undefined
+    let promptFizzIndex: number | undefined
     // 包装本次 AgentSession 的流函数，保留 SDK 的真实模型、请求钩子与工具调度。
     function request(sdkStream: AgentSession['agent']['streamFunction'],
       enabled: string[], context: TranscriptContext, hooks?: SimpleStreamOptions) {
@@ -175,6 +186,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
               result.steps++
               result.finishReason = part.reason === 'length' ? 'length' : calls.size ? 'tool-calls' : 'stop'
               messages = [...messages, transport.checkpoint(answer)]
+              fizzIndex.set(answer, messages.length - 1)
+              result.error = undefined
               bus.push(part)
               return
             }
@@ -228,6 +241,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         result.steps++
         result.finishReason = finish
         messages = [...messages, ...response.messages.filter(m => m.role === 'assistant')]
+        fizzIndex.set(message, messages.length - 1)
+        result.error = undefined
         message.stopReason = finish === 'length' ? 'length' : calls.size ? 'toolUse' : 'stop'
         bus.push({ type: 'done', reason: message.stopReason, message })
       }
@@ -290,6 +305,13 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       const prior = !continuing && messages.at(-1)?.role === 'user' ? messages.slice(0, -1) : messages
       const projected = transport?.project(prior)
       history.seed(prior, projected ?? [])
+      const expanded = prior.flatMap((m, index) => m.role === 'tool' ? m.content.map(() => index) : [index])
+      if (projected && projected.length === expanded.length) {
+        projected.forEach((m, index) => fizzIndex.set(m as object, expanded[index]!))
+      }
+      for (const entry of history.manager.getEntries()) {
+        if (entry.type === 'compaction') processedCompactions.add(entry.id)
+      }
       const resourceLoader = await resources(opts.system, opts.piExtensions, opts.piSession?.extensionDir)
       const effort = opts.modelSettings?.reasoningEffort
       const thinkingLevel = model.reasoning && effort && effort !== 'none' && effort !== 'provider-default' ? effort : 'off'
@@ -312,6 +334,42 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         return request(sdkStream, enabled, context, hooks)
       }
       if (opts.piSession) opts.piSession.active = history.manager
+      const fizzIndexOfEntry = (entryId: string) => {
+        const entry = history.manager.getEntry(entryId)
+        if (!entry || entry.type !== 'message') return undefined
+        const message = entry.message
+        const mapped = fizzIndex.get(message as object)
+        if (mapped !== undefined) return mapped
+        if (message.role === 'toolResult') return fizzByToolCall.get(message.toolCallId)
+        if (message.role === 'user') return promptFizzIndex
+        return undefined
+      }
+      // 扩展（如轮次上限插件）在边界写回 compaction / custom_message；把摘要折回 Fizz 持久消息。
+      const applyExtensionCompactions = () => {
+        for (const entry of history.manager.getBranch()) {
+          if (entry.type !== 'compaction' || processedCompactions.has(entry.id)) continue
+          processedCompactions.add(entry.id)
+          const summary = entry.summary?.trim()
+          if (!summary) continue
+          const keptIndex = entry.firstKeptEntryId ? fizzIndexOfEntry(entry.firstKeptEntryId) : undefined
+          if (keptIndex === undefined) continue
+          let anchor = keptIndex
+          while (anchor >= 0 && !(messages[anchor]?.role === 'user' && isConversationUserMessage(messages[anchor]!))) anchor -= 1
+          if (anchor < 0) continue
+          const kept = messages.slice(anchor)
+          const keptUsers = kept.filter(isConversationUserMessage).length
+          const retainedFrom = opts.userMessageIds?.at(-keptUsers)
+          if (!retainedFrom) continue
+          const before = estimateMessagesTokens(messages)
+          const next = [compactionSummaryMessage(summary), ...kept]
+          messages = next
+          send({ type: 'compaction-delta', delta: '', before })
+          send({ type: 'compaction-delta', delta: summary })
+          send({ type: 'compaction-end', after: estimateMessagesTokens(next), retainedFrom })
+          const { systemMessage: _system, ...checkpoint } = entry
+          compactionCheckpoint = checkpoint as SavedCompaction
+        }
+      }
       const abort = () => { void session.abort() }
       try {
         stream.abortSignal.throwIfAborted()
@@ -341,6 +399,11 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
               output: toToolOutput(output, isError, opts.allowImages) }] })
           }
           messages = [...messages, ...toolMessages]
+          const toolBase = messages.length - toolMessages.length
+          event.toolResults.forEach((item, index) => {
+            fizzIndex.set(item as object, toolBase + index)
+            fizzByToolCall.set(item.toolCallId, toolBase + index)
+          })
           guard.recordStep(parts)
           const total = nativeStep && event.message.usage && calculateContextTokens(event.message.usage)
           const piTokens = total && total > 0 ? total + event.toolResults.reduce((n, m) => n + estimateTokens(m), 0) : undefined
@@ -364,6 +427,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           if (guard.stop && opts.hasPendingSteer?.()) guard.reset()
           skipRequest = result.steps >= opts.maxSteps || !!guard.stop
           if (skipRequest) return []
+          applyExtensionCompactions()
           // 先绑定本轮 input 变换，自动压缩与重试也必须使用同一份输入。
           if (!continuing && !result.steps && userSource?.role === 'user' && runner.hasHandlers('input')) {
             const nativeInput = branch.findLast(m => m.role === 'user')
@@ -405,6 +469,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           const prompt = typeof user === 'string' ? user : user?.map(p => p.type === 'text' ? p.text : '').join('\n')
           const images = typeof user === 'string' ? [] : user?.flatMap(p => p.type === 'file' && p.mediaType.startsWith('image/') && p.data instanceof Uint8Array
             ? [{ type: 'image' as const, mimeType: p.mediaType, data: Buffer.from(p.data).toString('base64') }] : [])
+          promptFizzIndex = messages.findLastIndex(m => m.role === 'user')
           await session.prompt(prompt || '[attachment]', {
             expandPromptTemplates: false, images,
             // 扩展已消费输入，不是空响应；外层重试会重复扩展的副作用。
@@ -427,7 +492,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             opts.piSession.runner = undefined
             opts.piSession.active = undefined
           }
-          history.finish()
+          applyExtensionCompactions()
+          history.finish(compactionCheckpoint)
           session.dispose()
         }
       }
