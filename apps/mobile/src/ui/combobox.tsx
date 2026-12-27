@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Combobox as ComboboxPrimitive } from "@base-ui/react"
 import { cn } from "cn"
+import { resolveCollisionPadding } from "./safe-area"
 
 import { Button } from "./button"
 import {
@@ -93,11 +94,12 @@ function ComboboxContent({
   align = "start",
   alignOffset = 0,
   anchor,
+  collisionPadding,
   ...props
 }: ComboboxPrimitive.Popup.Props &
   Pick<
     ComboboxPrimitive.Positioner.Props,
-    "side" | "align" | "sideOffset" | "alignOffset" | "anchor"
+    "side" | "align" | "sideOffset" | "alignOffset" | "anchor" | "collisionPadding"
   >) {
   return (
     <ComboboxPrimitive.Portal>
@@ -107,6 +109,7 @@ function ComboboxContent({
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
+        collisionPadding={resolveCollisionPadding(collisionPadding)}
         className="isolate z-[200]"
       >
         <ComboboxPrimitive.Popup

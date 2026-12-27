@@ -311,6 +311,7 @@ function MenubarSubContent({
         align="start"
         alignOffset={-3}
         sideOffset={0}
+        collisionPadding={resolveCollisionPadding()}
         className="isolate z-50 outline-none"
       >
         <MenuPrimitive.Popup

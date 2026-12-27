@@ -6,7 +6,7 @@ import { cn } from "cn"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { useGlassPanel } from "./liquid-glass"
-import { resolveCollisionPadding } from "./safe-area"
+import { resolveCollisionPadding, resolveSelectAlignment } from "./safe-area"
 
 type SelectRootProps = Omit<
   SelectPrimitive.Root.Props<any>,
@@ -197,6 +197,7 @@ function SelectContent({
   }) {
   // 液态玻璃外壳与指针追踪（边缘光圈）由 Hook 统一给
   const glass = useGlassPanel(props)
+  const padding = resolveCollisionPadding(collisionPadding)
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner
@@ -204,8 +205,8 @@ function SelectContent({
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
-        alignItemWithTrigger={alignItemWithTrigger}
-        collisionPadding={resolveCollisionPadding(collisionPadding)}
+        alignItemWithTrigger={resolveSelectAlignment(alignItemWithTrigger, padding)}
+        collisionPadding={padding}
         className="isolate z-[200]"
       >
         <SelectPrimitive.Popup

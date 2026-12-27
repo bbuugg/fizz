@@ -4,6 +4,7 @@ import { cn } from "cn"
 import { NavigationMenu as NavigationMenuPrimitive } from "@base-ui/react/navigation-menu"
 import { ChevronDownIcon } from "lucide-react"
 import { asChildSlot } from "./polymorphic"
+import { resolveCollisionPadding } from "./safe-area"
 
 /**
  * 导航菜单。
@@ -123,6 +124,7 @@ function NavigationMenuViewport({
     <NavigationMenuPrimitive.Portal>
       <NavigationMenuPrimitive.Positioner
         sideOffset={6}
+        collisionPadding={resolveCollisionPadding()}
         className="isolate z-50 flex justify-center"
       >
         <NavigationMenuPrimitive.Popup

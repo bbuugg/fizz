@@ -7,7 +7,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { collectSelectItems, markSelectItemComponent } from "./select-label-items"
 import { useGlassPanel } from "./liquid-glass"
-import { resolveCollisionPadding } from "./safe-area"
+import { resolveCollisionPadding, resolveSelectAlignment } from "./safe-area"
 
 export const SELECT_CONTENT_CLASS =
   "relative z-50 flex max-h-[min(var(--available-height,calc(100vh_-_2rem)),calc(100vh_-_2rem))] max-w-[calc(100vw_-_1rem)] min-w-[8rem] origin-(--transform-origin) flex-col overflow-hidden rounded-xl text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95"
@@ -164,6 +164,7 @@ function SelectContent({
   }) {
   // 液态玻璃外壳与指针追踪（边缘光圈）由 Hook 统一给
   const glass = useGlassPanel(props)
+  const padding = resolveCollisionPadding(collisionPadding)
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner
@@ -171,8 +172,8 @@ function SelectContent({
         align={align}
         alignOffset={alignOffset}
         sideOffset={sideOffset}
-        alignItemWithTrigger={alignItemWithTrigger}
-        collisionPadding={resolveCollisionPadding(collisionPadding)}
+        alignItemWithTrigger={resolveSelectAlignment(alignItemWithTrigger, padding)}
+        collisionPadding={padding}
         className="isolate z-50"
       >
         <SelectPrimitive.Popup

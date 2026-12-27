@@ -214,6 +214,7 @@ function ContextMenuSubContent({
         align="start"
         alignOffset={4}
         sideOffset={0}
+        collisionPadding={resolveCollisionPadding()}
         className="isolate z-50 outline-none"
       >
         <ContextMenuPrimitive.Popup
