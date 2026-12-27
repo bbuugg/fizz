@@ -8,26 +8,29 @@ let sherpa
 let engine = null
 let model
 let recognizer
-let session
-let stream
-let lastText = ''
-let chunks = []
-let options = {}
+// 模型复用，录音状态不复用：上一段收尾期间允许下一段开始。
+const sessions = new Map()
 
-function clearSession() {
-  chunks = []
-  try { session?.dispose() } catch {}
-  session = null
-  stream = null
-  lastText = ''
+function clearSession(id) {
+  const state = sessions.get(id)
+  if (!state) return
+  sessions.delete(id)
+  state.chunks = []
+  try { state.session?.dispose() } catch {}
 }
 
 function clearModel() {
-  clearSession()
+  for (const id of sessions.keys()) clearSession(id)
   try { model?.dispose() } catch {}
   model = null
   recognizer = null
   engine = null
+}
+
+function sessionOf(id) {
+  const state = sessions.get(id)
+  if (!state) throw new Error('本地识别会话已结束')
+  return state
 }
 
 async function handle(message) {
@@ -77,38 +80,45 @@ async function handle(message) {
       return { streaming: model.capabilities.supportsStreaming === true, languages: model.capabilities.languages ?? [] }
     }
     case 'begin': {
+      const id = message.sessionId
+      if (!Number.isSafeInteger(id) || id <= 0 || sessions.has(id)) throw new Error('无效的本地识别会话')
+      const state = { session: null, stream: null, lastText: '', chunks: [], options: {} }
       if (engine === 'sherpa-onnx') {
         if (!recognizer) throw new Error('本地模型还没加载')
-        stream = recognizer.createStream()
-        lastText = ''
+        state.stream = recognizer.createStream()
         if (typeof message.language === 'string' && message.language && message.language !== 'auto') {
-          try { stream.setOption('language', message.language) } catch {}
+          try { state.stream.setOption('language', message.language) } catch {}
         }
-        return { streaming: true }
+      } else {
+        if (!model) throw new Error('本地模型还没加载')
+        state.session = model.createSession()
+        state.options = { timestamps: 'none', ...(message.language ? { language: message.language } : {}) }
+        try {
+          state.stream = model.capabilities.supportsStreaming ? await state.session.stream(state.options) : null
+        } catch (error) {
+          try { state.session.dispose() } catch {}
+          throw error
+        }
       }
-      if (!model) throw new Error('本地模型还没加载')
-      session?.dispose()
-      session = model.createSession()
-      options = { timestamps: 'none', ...(message.language ? { language: message.language } : {}) }
-      stream = model.capabilities.supportsStreaming ? await session.stream(options) : null
-      chunks = []
-      return { streaming: Boolean(stream) }
+      sessions.set(id, state)
+      return { streaming: Boolean(state.stream) }
     }
     case 'feed': {
+      const state = sessionOf(message.sessionId)
+      const { stream } = state
       const pcm = message.pcm
       if (!(pcm instanceof Float32Array)) throw new Error('收到无效的 PCM 音频帧')
       if (engine === 'sherpa-onnx') {
-        if (!recognizer || !stream) throw new Error('本地模型还没加载')
         stream.acceptWaveform({ samples: pcm, sampleRate: 16000 })
         while (recognizer.isReady(stream)) recognizer.decode(stream)
         const result = recognizer.getResult(stream)
         const text = String(result?.text ?? '').trim()
-        if (text === lastText) return { preview: null }
-        lastText = text
+        if (text === state.lastText) return { preview: null }
+        state.lastText = text
         return { preview: { committed: '', tentative: text } }
       }
       if (!stream) {
-        chunks.push(pcm)
+        state.chunks.push(pcm)
         return { preview: null }
       }
       const update = await stream.feed(pcm)
@@ -116,51 +126,39 @@ async function handle(message) {
       return { preview: { committed: stream.text.committed, tentative: stream.text.tentative } }
     }
     case 'finish': {
-      let text = ''
-      if (engine === 'sherpa-onnx') {
-        if (recognizer && stream) {
-          try {
-            // 补一小段尾部静音把所有缓冲中的帧推过 chunk 边界，避免最后半句没解码。
-            const tailPadding = new Float32Array(16000 * 0.4)
-            stream.acceptWaveform({ samples: tailPadding, sampleRate: 16000 })
-            stream.inputFinished()
-            while (recognizer.isReady(stream)) recognizer.decode(stream)
-            const result = recognizer.getResult(stream)
-            text = String(result?.text ?? '').trim()
-          } finally {
-            stream = null
-            lastText = ''
+      const state = sessionOf(message.sessionId)
+      const { session, stream, chunks, options } = state
+      try {
+        let text = ''
+        if (engine === 'sherpa-onnx') {
+          // 补一小段尾部静音把所有缓冲中的帧推过 chunk 边界，避免最后半句没解码。
+          stream.acceptWaveform({ samples: new Float32Array(16000 * 0.4), sampleRate: 16000 })
+          stream.inputFinished()
+          while (recognizer.isReady(stream)) recognizer.decode(stream)
+          text = String(recognizer.getResult(stream)?.text ?? '').trim()
+        } else if (stream) {
+          await stream.finalize()
+          text = stream.text.full.trim()
+        } else if (chunks.length) {
+          const length = chunks.reduce((sum, item) => sum + item.length, 0)
+          const pcm = new Float32Array(length)
+          let offset = 0
+          for (const chunk of chunks) { pcm.set(chunk, offset); offset += chunk.length }
+          // Keep each native non-streaming run bounded to a 30-second window.
+          const windowSamples = 30 * 16000
+          const results = []
+          for (let start = 0; start < pcm.length; start += windowSamples) {
+            results.push((await session.run(pcm.subarray(start, Math.min(start + windowSamples, pcm.length)), options)).text)
           }
+          text = results.join(' ').trim()
         }
-        chunks = []
         return { text }
+      } finally {
+        clearSession(message.sessionId)
       }
-      if (stream) {
-        await stream.finalize()
-        text = stream.text.full.trim()
-      } else if (chunks.length) {
-        const length = chunks.reduce((sum, item) => sum + item.length, 0)
-        const pcm = new Float32Array(length)
-        let offset = 0
-        for (const chunk of chunks) { pcm.set(chunk, offset); offset += chunk.length }
-        // Keep non-streaming recognition bounded. Five minutes of Float32 PCM is
-        // ~1.2 GB; run Whisper-style models in 30-second windows instead of
-        // retaining another giant working buffer inside the native library.
-        const windowSamples = 30 * 16000
-        const results = []
-        for (let start = 0; start < pcm.length; start += windowSamples) {
-          results.push((await session.run(pcm.subarray(start, Math.min(start + windowSamples, pcm.length)), options)).text)
-        }
-        text = results.join(' ').trim()
-      }
-      chunks = []
-      session?.dispose()
-      session = null
-      stream = null
-      return { text }
     }
     case 'reset':
-      clearSession()
+      clearSession(message.sessionId)
       return {}
     case 'unload':
       clearModel()
@@ -169,14 +167,16 @@ async function handle(message) {
   throw new Error('未知的本地语音 worker 操作')
 }
 
+// 原生 API 操作串行；不同会话只共享模型，不交叉清理各自状态。
+let queue = Promise.resolve()
 process.on('message', (message) => {
-  void (async () => {
+  queue = queue.then(async () => {
     try {
       const result = await handle(message)
       process.send?.({ id: message.id, ok: true, result })
     } catch (error) {
       process.send?.({ id: message.id, ok: false, error: error instanceof Error ? (error.stack ?? error.message) : String(error) })
     }
-  })()
+  })
 })
 process.on('disconnect', () => process.exit(0))

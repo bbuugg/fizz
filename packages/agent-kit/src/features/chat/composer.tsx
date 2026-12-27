@@ -59,6 +59,7 @@ import {
 } from '@fizz/agent-kit/features/chat/composer-editor'
 import type { Editor } from '@tiptap/react'
 import { Popover, PopoverAnchor, PopoverContent } from '@fizz/ui/popover'
+import { useHeightTransition } from '@fizz/ui/height-transition'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -899,6 +900,9 @@ export function Composer({
   }
   /** 输入卡片本体：没有 `voiceScope` 的宿主靠「焦点在不在卡片里」判断语音广播归谁 */
   const rootRef = useRef<HTMLDivElement>(null)
+  const heightRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const attachHeight = useHeightTransition(heightRef, 160, contentRef)
   /**
    * 这条语音快捷键广播是不是发给本输入框的。
    *
@@ -1132,37 +1136,42 @@ export function Composer({
                 </span>
               </div>
             )}
-            {header}
-            {/*
-              正文：Tiptap 编辑器（见 `composer-editor.tsx` 的文件头）。
-              点名是内联 atom 节点、引用是块级节点 —— 光标进不去、方向键一次跨过、退格整段删，
-              这些都不再靠「镜像层 + 正则」假装。
-            */}
-            <div className="relative">
-              <ComposerEditorProvider
-                onOpenMention={onOpenMention
-                  ? (path) => onOpenMention({
-                      key: `file:${path}`,
-                      kind: 'file',
-                      id: path,
-                      label: mentionNameOf(path),
-                      providerId: 'file'
-                    })
-                  : undefined}
-                onOpenQuote={onOpenQuote}
-              >
-                <ComposerEditor editor={editor} compact={compact} />
-              </ComposerEditorProvider>
-              {mentionPending && <progress className="sr-only" aria-label={tr('搜索中…')} />}
-              {/* 占位符由我们自己画（不用 Placeholder 扩展）：空态才出现，且不吃指针 */}
-              {value.length === 0 && placeholder && (
-                <span className="pointer-events-none absolute inset-x-0 top-0 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
-                  {placeholder}
-                </span>
-              )}
-            </div>
+            {/* 只过渡内容区：正文 / 语音自然撑高，操作行始终贴在卡片底部，不随展开裁切。 */}
+            <div ref={attachHeight} className="overflow-clip">
+              <div ref={contentRef} className="flow-root">
+                {header}
+                {/*
+                  正文：Tiptap 编辑器（见 `composer-editor.tsx` 的文件头）。
+                  点名是内联 atom 节点、引用是块级节点 —— 光标进不去、方向键一次跨过、退格整段删，
+                  这些都不再靠「镜像层 + 正则」假装。
+                */}
+                <div className="relative">
+                  <ComposerEditorProvider
+                    onOpenMention={onOpenMention
+                      ? (path) => onOpenMention({
+                          key: `file:${path}`,
+                          kind: 'file',
+                          id: path,
+                          label: mentionNameOf(path),
+                          providerId: 'file'
+                        })
+                      : undefined}
+                    onOpenQuote={onOpenQuote}
+                  >
+                    <ComposerEditor editor={editor} compact={compact} />
+                  </ComposerEditorProvider>
+                  {mentionPending && <progress className="sr-only" aria-label={tr('搜索中…')} />}
+                  {/* 占位符由我们自己画（不用 Placeholder 扩展）：空态才出现，且不吃指针 */}
+                  {value.length === 0 && placeholder && (
+                    <span className="pointer-events-none absolute inset-x-0 top-0 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
+                      {placeholder}
+                    </span>
+                  )}
+                </div>
 
-            <VoiceStatus voice={voice} disabled={!!disabled} />
+                <VoiceStatus voice={voice} disabled={!!disabled} />
+              </div>
+            </div>
 
             {/*
               操作行：左 `leading`（附件）、右 `trailing`（模型 / ACP 模式）+ 语音 + 发送 / 停止。

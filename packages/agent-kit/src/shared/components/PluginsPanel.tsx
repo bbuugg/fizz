@@ -2550,6 +2550,7 @@ export function PluginsPanel({
       loading={installing && installTask.batch === true}
       spinnerClassName="motion-reduce:animate-none"
       disabled={busy || loading || catalogLoading || !ready || availableUpdates.length === 0}
+      className={mobileHost ? 'h-auto min-h-11 min-w-11 whitespace-normal' : undefined}
       onClick={() => setPendingUpdates(availableUpdates)}
     >
       {installing && installTask.batch ? tr('更新中…') : tr('全部更新（{count}）', { count: availableUpdates.length })}
@@ -3049,8 +3050,6 @@ export function PluginsPanel({
         </SettingsPageHeaderPortal>
       )}
 
-      {mobileHost && <div className="flex justify-end px-1">{updateAllAction}</div>}
-
       {!mobileHost && (
         <div className="flex items-center justify-between gap-2 px-1">
           <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
@@ -3118,7 +3117,7 @@ export function PluginsPanel({
       {mobileHost ? (
         plugins.length > 0 && (
           /* 与技能列表一致：分组标题 + 一张圆角卡片，搜索框和列表行都放在卡片里 */
-          <SettingsGroup title={tr('已安装插件')}>
+          <SettingsGroup title={tr('已安装插件')} action={updateAllAction}>
             <div className="flex items-center gap-2 px-3.5 pt-3">
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />

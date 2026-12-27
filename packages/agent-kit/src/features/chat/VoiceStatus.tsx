@@ -19,7 +19,7 @@ function RecognitionTime({ since }: { since: number }) {
   )
 }
 
-/** 整次语音会话共用固定高度：第一行状态与操作，第二块两行临时文本，超出内部滚动。 */
+/** 反馈区随实际内容撑高，不为临时文本预留空白；高度变化由输入卡片统一过渡。 */
 export function VoiceStatus({ voice, disabled }: { voice: UseVoiceCaptureResult; disabled: boolean }) {
   const tr = useT()
   const interimRef = useRef<HTMLDivElement>(null)
@@ -37,7 +37,7 @@ export function VoiceStatus({ voice, disabled }: { voice: UseVoiceCaptureResult;
     silent: tr('未检测到语音'), empty: tr('未识别到有效语音'), error: '' // 具体错误由 toast 提示
   }[voice.phase]
   return (
-    <div className="flex h-16 shrink-0 flex-col overflow-hidden px-3 pb-1 text-xs text-muted-foreground">
+    <div className="flex flex-col px-3 pb-1 text-xs text-muted-foreground">
       <div className="flex h-7 shrink-0 items-center gap-2 whitespace-nowrap">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           <span role="status" className={voice.phase === 'success' ? 'sr-only' : 'min-w-0 truncate'} title={status}>{status}</span>
@@ -59,9 +59,11 @@ export function VoiceStatus({ voice, disabled }: { voice: UseVoiceCaptureResult;
         )}
       </div>
       {/* 关麦后保留临时文本，最终结果仍由会话队列按序插入，不直接写编辑器。 */}
-      <div ref={interimRef} className="min-h-0 flex-1 overflow-y-auto break-words whitespace-pre-wrap text-xs leading-4 italic">
-        {voice.interim}
-      </div>
+      {voice.interim && (
+        <div ref={interimRef} className="max-h-8 overflow-y-auto break-words whitespace-pre-wrap text-xs leading-4 italic">
+          {voice.interim}
+        </div>
+      )}
     </div>
   )
 }

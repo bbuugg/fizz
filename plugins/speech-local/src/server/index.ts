@@ -196,7 +196,7 @@ export default {
     // 模型与下载源由插件设置面板管理（RPC + 插件存储）。
     ctx.inject(['speech', 'rpc', 'storage', 'stream'], (c) => {
       const tr: Translate = ctx.has?.('i18n') ? (key, vars) => ctx.i18n.t(key, vars) : (key, vars) => {
-        const template = messages.zh[key] ?? key
+        const template = (messages.zh as Record<string, string>)[key] ?? key
         return vars ? template.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : template
       }
       // 先抓住服务实例：下载是长任务，挂载它的 context 可能在完成前被回收（改设置 /
@@ -216,6 +216,10 @@ export default {
       let workerModelId: string | undefined
       let idleTimer: NodeJS.Timeout | undefined
       let nextRequestId = 0
+      let nextSessionId = 0
+      let openingSessions = 0
+      let workerReady: Promise<void> | undefined
+      const activeSessions = new Set<number>()
       let queue: Promise<unknown> = Promise.resolve()
       const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: NodeJS.Timeout }>()
 
@@ -258,15 +262,18 @@ export default {
         child = undefined
         workerPath = undefined
         workerModelId = undefined
+        workerReady = undefined
+        activeSessions.clear()
         for (const entry of pending.values()) {
           clearTimeout(entry.timer)
           entry.reject(new Error('本地推理进程已结束'))
         }
         pending.clear()
       }
-      const request = (message: Record<string, unknown>): Promise<any> => {
+      // 排队时绑定进程，不能让旧会话的迟到请求落到重启后的新 worker。
+      const request = (message: Record<string, unknown>, worker = child): Promise<any> => {
         const run = queue.then(() => new Promise<any>((resolve, reject) => {
-          if (!child?.connected) return reject(new Error('本地推理进程不可用'))
+          if (!worker?.connected || child !== worker) return reject(new Error('本地推理进程不可用'))
           const id = ++nextRequestId
           const timer = setTimeout(() => {
             pending.delete(id)
@@ -275,7 +282,7 @@ export default {
           }, 180_000)
           pending.set(id, { resolve, reject, timer })
           try {
-            child.send({ ...message, id }, (error) => {
+            worker.send({ ...message, id }, (error) => {
               if (!error) return
               const entry = pending.get(id)
               if (!entry) return
@@ -292,7 +299,7 @@ export default {
         queue = run.catch(() => undefined)
         return run
       }
-      const ensureWorker = async (model: LocalSpeechModel, target: string): Promise<void> => {
+      const ensureWorker = async (model: LocalSpeechModel, target: string): Promise<ChildProcess> => {
         if (idleTimer) clearTimeout(idleTimer)
         idleTimer = undefined
         if (!child?.connected || workerPath !== target || workerModelId !== model.id) {
@@ -317,7 +324,7 @@ export default {
           })
           child = spawned
           spawned.on('message', (message: any) => {
-            if (!message || typeof message.id !== 'number') return
+            if (child !== spawned || !message || typeof message.id !== 'number') return
             const entry = pending.get(message.id)
             if (!entry) return
             pending.delete(message.id)
@@ -325,6 +332,7 @@ export default {
             message.ok ? entry.resolve(message.result) : entry.reject(new Error(String(message.error ?? '本地推理失败')))
           })
           spawned.on('exit', () => { if (child === spawned) stopWorker() })
+          spawned.on('error', () => { if (child === spawned) stopWorker() })
           workerPath = target
           workerModelId = model.id
           const load = model.engine === 'sherpa-onnx'
@@ -341,16 +349,23 @@ export default {
                 threads: workerThreads()
               }
             : { kind: 'load', engine: model.engine, path: target }
-          try {
-            await request(load)
-          } catch (error) {
-            stopWorker()
-            throw error
-          }
+          // 相同模型的并发 open 必须等待同一次加载真正完成。
+          workerReady = request(load, spawned).then(() => undefined)
+        }
+        const worker = child!
+        try {
+          await workerReady
+          if (child !== worker || !worker.connected) throw new Error('本地推理进程不可用')
+          return worker
+        } catch (error) {
+          if (child === worker) stopWorker()
+          throw error
         }
       }
       const scheduleIdleUnload = (): void => {
         if (idleTimer) clearTimeout(idleTimer)
+        idleTimer = undefined
+        if (!child || openingSessions > 0 || activeSessions.size > 0) return
         idleTimer = setTimeout(() => {
           idleTimer = undefined
           stopWorker()
@@ -372,32 +387,71 @@ export default {
           if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
           const current = effectiveModel()
           if (!current || !installed(current)) throw new Error(tr('请先下载并选择本地模型'))
-          await ensureWorker(current, modelTarget(storageDir, current))
-          return tr('模型已加载：{name}', { name: current.name })
+          try {
+            await ensureWorker(current, modelTarget(storageDir, current))
+            return tr('模型已加载：{name}', { name: current.name })
+          } finally { scheduleIdleUnload() }
         },
         open: async (options: { language?: string }, host: { signal: AbortSignal; log(level: string, message: string): void }) => {
           if (!nativeSupported()) throw new Error(unsupportedMessage(tr))
           const current = effectiveModel()
           if (!current || !installed(current)) throw new Error(tr('请先下载并选择本地模型'))
-          const target = modelTarget(storageDir, current)
-          await ensureWorker(current, target)
-          const started = await request({ kind: 'begin', language: options.language })
-          const abort = (): void => { void request({ kind: 'reset' }).catch(() => stopWorker()) }
-          host.signal.addEventListener('abort', abort, { once: true })
-          return {
-            streaming: started.streaming === true,
-            async feed(pcm: Float32Array) { const result = await request({ kind: 'feed', pcm }); return result.preview ?? null },
-            async finish() {
-              host.signal.removeEventListener('abort', abort)
-              try { return String((await request({ kind: 'finish' })).text ?? '') }
-              finally { scheduleIdleUnload() }
-            },
-            async cancel() {
-              host.signal.removeEventListener('abort', abort)
-              try { await request({ kind: 'reset' }) }
-              catch { stopWorker() }
-              finally { scheduleIdleUnload() }
+          host.signal.throwIfAborted()
+          const sessionId = ++nextSessionId
+          openingSessions++
+          let worker: ChildProcess | undefined
+          let closed = false
+          let cleanup: Promise<void> | undefined
+          const release = (): void => {
+            host.signal.removeEventListener('abort', abort)
+            activeSessions.delete(sessionId)
+            scheduleIdleUnload()
+          }
+          // abort 与 cancel 通常会先后到达；只清理一次，而且只操作所属进程 / 会话。
+          const cancel = (): Promise<void> => {
+            if (cleanup) return cleanup
+            if (closed) return Promise.resolve()
+            closed = true
+            cleanup = (async () => {
+              try {
+                if (worker && child === worker) await request({ kind: 'reset', sessionId }, worker)
+              } catch {
+                if (child === worker) stopWorker()
+              } finally { release() }
+            })()
+            return cleanup
+          }
+          const abort = (): void => { void cancel() }
+          try {
+            worker = await ensureWorker(current, modelTarget(storageDir, current))
+            host.signal.throwIfAborted()
+            activeSessions.add(sessionId)
+            const started = await request({ kind: 'begin', sessionId, language: options.language }, worker)
+            host.signal.addEventListener('abort', abort, { once: true })
+            // 加载 / begin 期间已经取消时，不能留下一条没有宿主管理的原生流。
+            host.signal.throwIfAborted()
+            return {
+              streaming: started.streaming === true,
+              async feed(pcm: Float32Array) {
+                if (closed) return null
+                const result = await request({ kind: 'feed', sessionId, pcm }, worker)
+                return result.preview ?? null
+              },
+              async finish() {
+                if (closed) return ''
+                closed = true
+                host.signal.removeEventListener('abort', abort)
+                try { return String((await request({ kind: 'finish', sessionId }, worker)).text ?? '') }
+                finally { release() }
+              },
+              cancel
             }
+          } catch (error) {
+            await cancel()
+            throw error
+          } finally {
+            openingSessions--
+            scheduleIdleUnload()
           }
         }
       })

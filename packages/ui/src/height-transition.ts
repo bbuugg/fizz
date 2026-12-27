@@ -2,7 +2,7 @@
  * 「内容变了，高度跟着动」——给**高度由内容撑开**的浮层补一段高度动画。
  *
  * 用在：选择器面板（`picker-panel.tsx` 的 `PickerPanel`）、对话框（`dialog.tsx` 的
- * `DialogContent`）。两处都是「面板高度 = 内容高度」，一改内容就「啪」地跳一截。
+ * `DialogContent`）以及输入卡片（传入独立 `contentRef`）。它们都是「面板高度 = 内容高度」，一改内容就「啪」地跳一截。
  *
  * ## 为什么不能只用 CSS
  *
@@ -42,7 +42,9 @@ export function isClosingHost(el: { hasAttribute(name: string): boolean }): bool
 
 export function useHeightTransition<T extends HTMLElement>(
   ref: React.RefObject<T | null>,
-  duration = DEFAULT_DURATION
+  duration = DEFAULT_DURATION,
+  /** 独立的自然高度内容层：用于编辑器等不一定让外壳重渲染的子组件。 */
+  contentRef?: React.RefObject<HTMLElement | null>
 ): React.RefCallback<T> {
   /** 上一段动画的目标高度：没有动画在跑时它就是当前高度 */
   const lastHeight = React.useRef<number | null>(null)
@@ -147,20 +149,31 @@ export function useHeightTransition<T extends HTMLElement>(
       attributes: true,
       attributeFilter: ['data-closed', 'data-ending-style'],
     })
+    // 内容层不受外壳的过渡高度约束；观察它才能捕获输入换行、语音状态等独立更新。
+    const content = contentRef?.current
+    let contentHeight = content?.offsetHeight
     // 子组件自己的 state、异步内容、窗口缩放不一定让浮层外壳重渲染，也要更新关闭基准。
     // 过渡期间不覆盖目标高度，避免 ResizeObserver 把动画中间帧误记为下一次起点。
     const sizeObserver = new ResizeObserver(() => {
-      if (isClosingHost(el)) update()
+      if (content) {
+        const height = content.offsetHeight
+        if (height === contentHeight) return
+        contentHeight = height
+        update()
+      } else if (isClosingHost(el)) update()
       else if (timer.current === null && !locked.current) lastHeight.current = el.offsetHeight
     })
-    sizeObserver.observe(el)
+    sizeObserver.observe(content ?? el, { box: 'border-box' })
     disconnect.current = () => {
       stateObserver.disconnect()
       sizeObserver.disconnect()
     }
-  }, [ref, update])
+  }, [ref, update, contentRef])
 
-  React.useLayoutEffect(update)
+  React.useLayoutEffect(() => {
+    // 独立内容层由 ResizeObserver 在绘制前驱动；外壳每次重渲染不能重启同一段动画。
+    if (!contentRef) update()
+  })
 
   React.useEffect(
     () => () => {

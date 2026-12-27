@@ -791,7 +791,9 @@ export const ToolHeader = ({
           </Tooltip>
         )}
         {status ? (
-          <span className={cn("min-w-0 truncate", STATUS_SHRINK)}>{status}</span>
+          // 子智能体状态含 inline-flex：外层也用 flex，避免内联基线的下沿留白
+          // 撑高头部，让状态文字、工具名和两侧图标共用同一条垂直中线。
+          <span className={cn("flex min-w-0 items-center truncate", STATUS_SHRINK)}>{status}</span>
         ) : null}
       </TraceLine>
     </TraceCollapsibleTrigger>
