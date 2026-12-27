@@ -41,7 +41,8 @@
       "id": "bucket",
       "title": "Bucket",
       "type": "string",
-      "placeholder": "my-bucket"
+      "placeholder": "my-bucket",
+      "description": "对象存储 Bucket 名称"
     },
     {
       "id": "accessKeyId",
@@ -96,7 +97,8 @@
       "settings.keyPrefix.title": "Object key prefix",
       "settings.keyPrefix.description": "Prefix for uploaded object keys, default fizz/",
       "settings.verifyPublicRead.title": "Verify public read after upload",
-      "settings.verifyPublicRead.description": "Immediately GET the public URL after upload and fail on error, avoiding broken share links"
+      "settings.verifyPublicRead.description": "Immediately GET the public URL after upload and fail on error, avoiding broken share links",
+      "settings.bucket.description": "Object storage bucket name"
     }
   }
 }

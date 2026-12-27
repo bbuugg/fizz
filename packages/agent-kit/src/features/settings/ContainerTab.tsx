@@ -43,6 +43,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings2,
   TriangleAlert,
   X
 } from 'lucide-react'
@@ -969,21 +970,25 @@ export function ContainerTab({ app, subpage }: { app: AgentApp; subpage?: string
           footer={tr('公网入口、Docker 连接与运行环境镜像。')}
         >
           <SettingsRow
+            icon={<Globe className="size-3.5" />}
             title={tr('公网访问')}
             description={tr('项目预览的域名与访问入口')}
             onClick={() => openSubpage('public', { title: tr('公网访问') })}
           />
           <SettingsRow
+            icon={<Plug className="size-3.5" />}
             title={tr('Docker 连接')}
             description={tr('自动检测失败时手动指定 socket 或 TCP 地址')}
             onClick={() => openSubpage('docker', { title: tr('Docker 连接') })}
           />
           <SettingsRow
+            icon={<Settings2 className="size-3.5" />}
             title={tr('运行配置')}
             description={tr('容器启动等待超时与镜像 tag 覆盖')}
             onClick={() => openSubpage('runtime', { title: tr('运行配置') })}
           />
           <SettingsRow
+            icon={<Box className="size-3.5" />}
             title={tr('镜像管理')}
             description={tr('检测、构建与重建运行环境镜像')}
             value={snapshot ? (snapshot.available ? tr('Docker 可用') : tr('Docker 不可用')) : tr('检测中…')}

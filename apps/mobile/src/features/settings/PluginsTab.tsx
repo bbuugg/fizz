@@ -5,6 +5,7 @@
  *
  * 内容本体是 `shared/components/PluginsPanel`，这里在其下方放全局的插件 RPC 超时设置。
  */
+import { Timer } from 'lucide-react'
 import { NumberField } from '@fizz/ui/number-field'
 import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
 import {
@@ -51,8 +52,9 @@ export function PluginsTab({
       {!inDetail && (
       <SettingsGroup title={tr('插件超时')}>
         <SettingsRow
+          icon={<Timer className="size-3.5" />}
           title={tr('插件 RPC 超时')}
-          description={tr('插件 RPC 调用的超时，默认 {n} 秒。', {
+          description={tr('单次插件调用超过该时长即中止，默认 {n} 秒', {
             n: DEFAULT_PLUGIN_RPC_TIMEOUT_SEC
           })}
           trailing={(

@@ -238,12 +238,14 @@ export function BrowserTab({ app, subpage }: { app: AgentApp; subpage?: string }
           footer={tr('约 150MB，不随安装包分发；没装时没有浏览器工具。')}
         >
           <SettingsRow
+            icon={<Globe className="size-3.5" />}
             title={tr('运行时')}
             description={tr('检测、安装或卸载内置浏览器')}
             value={runtimeSummary}
             onClick={() => openSubpage('runtime', { title: tr('运行时') })}
           />
           <SettingsRow
+            icon={<Cookie className="size-3.5" />}
             title={tr('网站数据')}
             description={tr('每个会话各存一份；清除全部是兜底动作')}
             value={dataSummary}

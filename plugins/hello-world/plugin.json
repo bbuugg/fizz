@@ -97,7 +97,8 @@
           "label": "大喊",
           "value": "shouty"
         }
-      ]
+      ],
+      "description": "选择问候语的语气风格"
     },
     {
       "id": "maxDelay",
@@ -154,7 +155,8 @@
       "settings.token.description": "Secret field: encrypted at rest and never sent back to the browser; read via config.token in the plugin",
       "settings.token.placeholder": "Anything works",
       "settings.injectPrompt.title": "Inject sample prompt",
-      "settings.injectPrompt.description": "When enabled, append a Hello World note to the end of the system prompt"
+      "settings.injectPrompt.description": "When enabled, append a Hello World note to the end of the system prompt",
+      "settings.tone.description": "Tone used for greetings"
     }
   }
 }

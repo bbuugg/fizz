@@ -3,7 +3,7 @@
  * 从「通用」拆出，避免把网络 / 认证这类高风险配置混在日常偏好里。
  */
 import { useState, type ReactNode } from 'react'
-import { Copy, ExternalLink } from 'lucide-react'
+import { Copy, ExternalLink, Globe, Loader2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { NumberField } from '@fizz/ui/number-field'
 import { SettingsGroup, SettingsPage, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
@@ -124,27 +124,32 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
       <SettingsGroup title={tr('远程访问（局域网）')}>
         <SettingsSwitchRow
           id="remote-access-enabled"
+          icon={<Globe className="size-3.5" />}
           title={tr('开启端口监听')}
-          description={tr('把本机服务暴露到局域网端口')}
+          description={tr('允许局域网设备访问本机服务')}
           checked={state?.enabled === true}
           disabled={busy}
           onCheckedChange={(v) => void apply(v)}
         />
         <SettingsRow
+          icon={<Globe className="size-3.5" />}
           title={tr('监听端口')}
-          description={busy ? tr('应用中…') : undefined}
+          description={tr('局域网内其他设备连接的端口号')}
           trailing={
-            <NumberField
-              variant="muted"
-              value={portDraft}
-              min={1}
-              max={65535}
-              onValueChange={(next) => setPortDraft(next ?? state?.port ?? 7801)}
-              invalidHint={tr('端口需为 1–65535 的整数，离开输入框会夹到最近的边界')}
-              className="h-7 w-24 tabular-nums"
-              disabled={busy}
-              aria-label={tr('监听端口')}
-            />
+            <span className="flex shrink-0 items-center gap-1.5">
+              {busy && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />}
+              <NumberField
+                variant="muted"
+                value={portDraft}
+                min={1}
+                max={65535}
+                onValueChange={(next) => setPortDraft(next ?? state?.port ?? 7801)}
+                invalidHint={tr('端口需为 1–65535 的整数，离开输入框会夹到最近的边界')}
+                className="h-7 w-24 tabular-nums"
+                disabled={busy}
+                aria-label={tr('监听端口')}
+              />
+            </span>
           }
         />
         {state?.error && (
@@ -159,7 +164,7 @@ function RemoteAccessSection({ app }: { app: AgentApp }) {
           <SettingsGroup title={tr('访问地址')}>
             {urls.map((u) => addressRow(u))}
             {urls.length === 0 && (
-              <SettingsRow title={tr('没找到对外网卡，只能在本机用')} />
+              <SettingsRow icon={<Globe className="size-3.5" />} title={tr('没找到对外网卡，只能在本机用')} />
             )}
             {addressRow(`http://127.0.0.1:${state.port}`, true)}
             {!state.webServed && (

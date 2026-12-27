@@ -263,6 +263,7 @@ export function SettingsSwitchRow({
   id,
   title,
   description,
+  icon,
   checked,
   onCheckedChange,
   disabled = false,
@@ -271,6 +272,7 @@ export function SettingsSwitchRow({
   id: string
   title: ReactNode
   description?: ReactNode
+  icon?: ReactNode
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   disabled?: boolean
@@ -279,7 +281,14 @@ export function SettingsSwitchRow({
   return (
     <div className={cn('flex min-h-11 items-center gap-3 px-3.5 py-3', className)}>
       <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
-        <span className="block text-sm break-words text-foreground">{title}</span>
+        <span className="flex items-center gap-1.5 text-sm break-words text-foreground">
+          {icon && (
+            <span aria-hidden className="shrink-0 text-muted-foreground">
+              {icon}
+            </span>
+          )}
+          <span className="min-w-0">{title}</span>
+        </span>
         {description && (
           <span className="mt-0.5 block text-xs leading-4 break-words text-muted-foreground">
             {description}

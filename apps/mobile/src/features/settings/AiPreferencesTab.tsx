@@ -25,9 +25,11 @@ import {
   Box,
   Brain,
   Footprints,
+  Gauge,
   Layers,
   MessageSquareText,
   RotateCcw,
+  Shield,
   Shrink,
   Timer,
   Wrench
@@ -172,23 +174,27 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           footer={tr('这些设置只作用于 AI 的默认行为，不影响界面外观。')}
         >
           <SettingsRow
+            icon={<Wrench className="size-3.5" />}
             title={tr('执行与工具')}
-            description={tr('命令沙箱、工具调用并发、最大步数与防循环')}
+            description={tr('命令沙箱、工具并发、最大步数与防循环')}
             onClick={() => nav.openSubpage('execution', { title: tr('执行与工具') })}
           />
           <SettingsRow
+            icon={<MessageSquareText className="size-3.5" />}
             title={tr('上下文与显示')}
-            description={tr('消息展开与折叠、过程组显示')}
+            description={tr('消息展开、折叠与过程组显示')}
             onClick={() => nav.openSubpage('context', { title: tr('上下文与显示') })}
           />
           <SettingsRow
+            icon={<Shrink className="size-3.5" />}
             title={tr('上下文压缩')}
-            description={tr('触发阈值、压缩目标与摘要输出上限')}
+            description={tr('触发阈值、压缩目标与摘要长度上限')}
             onClick={() => nav.openSubpage('compaction', { title: tr('上下文压缩') })}
           />
           <SettingsRow
+            icon={<Timer className="size-3.5" />}
             title={tr('超时与重试')}
-            description={tr('命令审批、后台硬上限与模型重试')}
+            description={tr('审批超时、后台硬上限与模型重试')}
             onClick={() => nav.openSubpage('timeout', { title: tr('超时与重试') })}
           />
         </SettingsGroup>
@@ -280,6 +286,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
         <>
           <SettingsGroup title={tr('上下文与显示')}>
             <SettingsRow
+              icon={<Shrink className="size-3.5" />}
               title={tr('上下文压缩')}
               description={tr('达到触发阈值时压缩较早历史')}
               onClick={() => nav.openSubpage('compaction', { title: tr('上下文压缩') })}
@@ -345,7 +352,9 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
           footer={tr('压缩目标不会高于触发阈值；预算包含固定提示开销与估算安全余量。')}
         >
           <SettingsRow
+            icon={<Gauge className="size-3.5" />}
             title={tr('触发阈值（窗口占比）')}
+            description={tr('上下文占比达到该值时开始压缩')}
             trailing={(
               <span className="flex shrink-0 items-center gap-1.5">
                 <NumberField
@@ -368,7 +377,9 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
             )}
           />
           <SettingsRow
+            icon={<Layers className="size-3.5" />}
             title={tr('压缩后目标（窗口占比）')}
+            description={tr('压缩后保留的上下文窗口占比')}
             trailing={(
               <span className="flex shrink-0 items-center gap-1.5">
                 <NumberField
@@ -391,7 +402,9 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
             )}
           />
           <SettingsRow
+            icon={<MessageSquareText className="size-3.5" />}
             title={tr('摘要最大输出 token')}
+            description={tr('压缩摘要允许输出的最大 token 数')}
             trailing={(
               <span className="flex shrink-0 items-center gap-1.5">
                 <NumberField
@@ -414,7 +427,9 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
             )}
           />
           <SettingsRow
+            icon={<Shield className="size-3.5" />}
             title={tr('估算安全余量')}
+            description={tr('预留抵消估算误差的 token 数')}
             trailing={(
               <span className="flex shrink-0 items-center gap-1.5">
                 <NumberField

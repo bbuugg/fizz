@@ -19,13 +19,15 @@
       "id": "bin",
       "title": "rtk 可执行文件",
       "type": "string",
-      "default": "rtk"
+      "default": "rtk",
+      "description": "rtk 命令路径或可执行文件名"
     },
     {
       "id": "timeoutMs",
       "title": "单次重写超时（毫秒）",
       "type": "number",
-      "default": 300
+      "default": 300,
+      "description": "单次命令重写等待超时（毫秒）"
     }
   ],
   "i18n": {
@@ -35,7 +37,9 @@
       "settings.enabled.title": "Enable RTK command rewriting",
       "settings.enabled.description": "When on, commands like git status are rewritten to rtk git status (output filtered inside RTK to save tokens). To bypass for one command, prefix it with rtk bypass <command>. On Windows avoid RTK_DISABLED=1 <command> (POSIX syntax that fails without Git Bash).",
       "settings.bin.title": "rtk executable",
-      "settings.timeoutMs.title": "Rewrite timeout per call (ms)"
+      "settings.timeoutMs.title": "Rewrite timeout per call (ms)",
+      "settings.bin.description": "Path or executable name of the rtk binary",
+      "settings.timeoutMs.description": "Timeout for a single command rewrite (milliseconds)"
     }
   }
 }

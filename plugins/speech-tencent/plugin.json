@@ -175,7 +175,8 @@
           "label": "过滤所有标点",
           "value": "2"
         }
-      ]
+      ],
+      "description": "控制识别结果中标点符号的过滤方式"
     },
     {
       "id": "convertNumMode",
@@ -191,7 +192,8 @@
           "label": "关闭（保留中文数字）",
           "value": "0"
         }
-      ]
+      ],
+      "description": "是否把中文数字转为阿拉伯数字"
     }
   ],
   "i18n": {
@@ -238,7 +240,9 @@
       "settings.filterPunc.options.2": "Filter all punctuation",
       "settings.convertNumMode.title": "Number conversion",
       "settings.convertNumMode.options.1": "On (二零二六 → 2026)",
-      "settings.convertNumMode.options.0": "Off (keep Chinese numerals)"
+      "settings.convertNumMode.options.0": "Off (keep Chinese numerals)",
+      "settings.filterPunc.description": "How punctuation is filtered from recognition results",
+      "settings.convertNumMode.description": "Convert Chinese numerals into Arabic digits"
     }
   }
 }

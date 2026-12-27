@@ -10,18 +10,28 @@
  * 插件的**设置项**（`plugin.json` 的静态 `settings`）由卡片上的「配置」打开。值存在服务端
  * （密钥项加密，且只回 `hasValue`），保存后立刻生效（挂载缓存指纹里含设置值）。
  */
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type InputHTMLAttributes } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type InputHTMLAttributes } from 'react'
 import { unzipSync } from 'fflate'
 import {
   ArrowLeft,
+  Braces,
   CheckCircle2,
   Circle,
+  Clock,
   Copy,
   FileArchive,
+  FileText,
   FolderOpen,
+  Gauge,
   GitBranch,
+  Hash,
+  KeyRound,
+  List,
+  ListChecks,
   Loader2,
+  Mic,
   Package,
+  Palette,
   Play,
   Plus,
   Puzzle,
@@ -29,7 +39,9 @@ import {
   Search,
   SlidersHorizontal,
   Square,
+  ToggleLeft,
   Trash2,
+  Type,
   Upload,
   Volume2,
   X,
@@ -306,6 +318,27 @@ export function PluginSettingsForm({
   )
 }
 
+/** 按设置项类型给一个统一的行内小图标，避免插件没声明图标时名称旁空一块 */
+function settingTypeIcon(item: PluginSettingView) {
+  const cls = 'size-3.5'
+  switch (item.type) {
+    case 'boolean': return <ToggleLeft className={cls} />
+    case 'select': return <List className={cls} />
+    case 'multiselect': return <ListChecks className={cls} />
+    case 'number': return <Hash className={cls} />
+    case 'range': return <Gauge className={cls} />
+    case 'action': return <Play className={cls} />
+    case 'color': return <Palette className={cls} />
+    case 'path': return <FolderOpen className={cls} />
+    case 'datetime': return <Clock className={cls} />
+    case 'json': return <Braces className={cls} />
+    case 'keyvalue': return <List className={cls} />
+    default:
+      if (item.secret) return <KeyRound className={cls} />
+      return item.multiline ? <FileText className={cls} /> : <Type className={cls} />
+  }
+}
+
 function PluginSettingRow({
   item,
   onSave,
@@ -318,6 +351,7 @@ function PluginSettingRow({
   api?: AgentApp['api']
 }) {
   const tr = useT()
+  const typeIcon = settingTypeIcon(item)
   const [busy, setBusy] = useState(false)
   const [actionBusy, setActionBusy] = useState(false)
   const [numberReset, setNumberReset] = useState(0)
@@ -347,7 +381,10 @@ function PluginSettingRow({
 
   const label = (
     <div className="min-w-0">
-      <div className="text-sm leading-5 break-words text-foreground">{item.title}</div>
+      <div className="flex items-center gap-1.5 text-sm leading-5 break-words text-foreground">
+        <span aria-hidden className="shrink-0 text-muted-foreground">{typeIcon}</span>
+        <span className="min-w-0">{item.title}</span>
+      </div>
       {/*
         `break-words` 是这里**必须有**的一行：插件的说明里常带长 URL / 长键名（如 OSS 的
         `https://s3.oss-cn-hangzhou.aliyuncs.com`），它们是「不可断行」的 token。标签盒虽然
@@ -366,6 +403,7 @@ function PluginSettingRow({
     return (
       <SettingsSwitchRow
         id={`plugin-setting-${pluginId ?? 'plugin'}-${item.id}`}
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         checked={settingBoolean(item)}
@@ -380,6 +418,7 @@ function PluginSettingRow({
     const options = item.options ?? []
     return (
       <SettingsChoicePopover
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         value={current}
@@ -447,6 +486,7 @@ function PluginSettingRow({
     }
     return (
       <SettingsRow
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         trailing={(
@@ -484,6 +524,7 @@ function PluginSettingRow({
       : committed
     return (
       <SettingsRow
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         trailing={(
@@ -539,6 +580,7 @@ function PluginSettingRow({
     }
     return (
       <SettingsRow
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         trailing={(
@@ -578,6 +620,7 @@ function PluginSettingRow({
     }
     return (
       <SettingsRow
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         trailing={(
@@ -633,6 +676,7 @@ function PluginSettingRow({
     }
     return (
       <SettingsRow
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         trailing={(
@@ -680,6 +724,7 @@ function PluginSettingRow({
     const value = parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined
     return (
       <SettingsRow
+        icon={typeIcon}
         title={item.title}
         description={item.description}
         trailing={(
@@ -865,6 +910,7 @@ function PluginSettingRow({
 
   return (
     <SettingsRow
+      icon={typeIcon}
       title={item.title}
       description={item.description}
       trailing={(
@@ -944,6 +990,7 @@ function SpeechProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId:
       {providers.map((provider) => (
         <SettingsRow
           key={provider.id}
+          icon={<Mic className="size-3.5" />}
           title={
             <span className="flex flex-wrap items-center gap-1.5">
               <span className="truncate">{provider.name}</span>
@@ -960,7 +1007,9 @@ function SpeechProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId:
             </span>
           }
           description={
-            !provider.configured && provider.missingReason ? tr(provider.missingReason) : undefined
+            !provider.configured && provider.missingReason
+              ? tr(provider.missingReason)
+              : tr('测试当前语音识别服务的连接')
           }
           trailing={
             <Button
@@ -989,9 +1038,7 @@ function TtsProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId: st
   const providers = (result?.providers ?? []).filter((provider) => provider.pluginId === pluginId)
   const [testingId, setTestingId] = useState<string | null>(null)
   const [previewingId, setPreviewingId] = useState<string | null>(null)
-  const [previewError, setPreviewError] = useState<{ id: string; message: string } | null>(null)
   const previewRef = useRef<AbortController | null>(null)
-  const playbackState = useSyncExternalStore(ttsPlayback.subscribe, ttsPlayback.getState, () => 'idle')
 
   useEffect(() => () => {
     previewRef.current?.abort()
@@ -1025,7 +1072,6 @@ function TtsProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId: st
     const controller = new AbortController()
     previewRef.current = controller
     stopAutoReadAloud()
-    setPreviewError(null)
     setPreviewingId(provider.id)
     try {
       await ttsPlayback.speak({
@@ -1038,7 +1084,7 @@ function TtsProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId: st
       })
     } catch (error) {
       if (!controller.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) {
-        setPreviewError({ id: provider.id, message: error instanceof Error ? error.message : String(error) })
+        toast.error(error instanceof Error ? error.message : String(error))
       }
     } finally {
       if (previewRef.current === controller) {
@@ -1056,10 +1102,10 @@ function TtsProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId: st
       {providers.map((provider) => {
         const isPreviewing = previewingId === provider.id
         const missingReason = !provider.configured && provider.missingReason ? tr(provider.missingReason) : undefined
-        const errorText = previewError?.id === provider.id ? previewError.message : null
         return (
           <SettingsRow
             key={provider.id}
+            icon={<Volume2 className="size-3.5" />}
             title={
               <span className="flex flex-wrap items-center gap-1.5">
                 <span className="truncate">{provider.name}</span>
@@ -1075,17 +1121,8 @@ function TtsProviderTest({ api, pluginId }: { api: AgentApp['api']; pluginId: st
                 </span>
               </span>
             }
-            description={
-              missingReason || errorText || isPreviewing ? (
-                <span className="space-y-0.5">
-                  {missingReason ? <span className="block">{missingReason}</span> : null}
-                  {isPreviewing ? (
-                    <span className="block">{tr(playbackState === 'speaking' ? '正在朗读' : '正在准备语音')}</span>
-                  ) : null}
-                  {errorText ? <span className="block text-destructive">{tr(errorText)}</span> : null}
-                </span>
-              ) : undefined
-            }
+            // 说明固定，试听进度只改按钮图标/文字，不把「正在朗读」等临时状态塞进描述撑高行
+            description={missingReason ?? tr('按当前保存的音色与参数朗读示例')}
             trailing={
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button

@@ -50,7 +50,8 @@
       "min": 1,
       "max": 90,
       "integer": true,
-      "section": "追踪采集"
+      "section": "追踪采集",
+      "description": "超过天数的历史追踪记录会自动清理"
     },
     {
       "id": "maxMiB",
@@ -60,7 +61,8 @@
       "min": 8,
       "max": 512,
       "integer": true,
-      "section": "追踪采集"
+      "section": "追踪采集",
+      "description": "追踪数据超过该体积后按最早记录清理"
     },
     {
       "id": "currency",
@@ -102,7 +104,9 @@
       "settings.priceRules.title": "Model price map (per million tokens)",
       "settings.priceRules.section": "Cost estimation",
       "settings.priceRules.placeholder": "Model ID (e.g. deepseek-chat or gpt-*)",
-      "settings.priceRules.description": "Key is the model ID (trailing * wildcard allowed, e.g. deepseek-*); value is \"input price,output price[,cache price]\", e.g. 2,8,0.5. Only configured models get cost estimates; others show —."
+      "settings.priceRules.description": "Key is the model ID (trailing * wildcard allowed, e.g. deepseek-*); value is \"input price,output price[,cache price]\", e.g. 2,8,0.5. Only configured models get cost estimates; others show —.",
+      "settings.retentionDays.description": "Trace records older than this many days are pruned",
+      "settings.maxMiB.description": "Oldest trace data is pruned above this disk size (MiB)"
     }
   }
 }

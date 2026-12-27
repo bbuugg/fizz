@@ -69,40 +69,28 @@ export function TerminalTab({ app }: { app: AgentApp }) {
       <SettingsGroup title={tr('交互')}>
         <SettingsSwitchRow
           id="terminal-copy-on-select"
-          title={(
-            <span className="inline-flex items-center gap-1.5">
-              <Copy className="size-3.5 text-muted-foreground" />
-              {tr('选中即复制')}
-            </span>
-          )}
-          description={tr('选中终端文字后自动复制。')}
+          icon={<Copy className="size-3.5" />}
+          title={tr('选中即复制')}
+          description={tr('选中终端文字后自动复制')}
           checked={copyOnSelect}
           onCheckedChange={setTerminalCopyOnSelect}
         />
         <SettingsSwitchRow
           id="terminal-paste-on-right-click"
-          title={(
-            <span className="inline-flex items-center gap-1.5">
-              <ClipboardPaste className="size-3.5 text-muted-foreground" />
-              {tr('右键粘贴')}
-            </span>
-          )}
-          description={tr('选中文字时仍弹原菜单')}
+          icon={<ClipboardPaste className="size-3.5" />}
+          title={tr('右键粘贴')}
+          description={tr('选中文字时仍弹出右键菜单')}
           checked={pasteOnRightClick}
           onCheckedChange={setTerminalPasteOnRightClick}
         />
         <SettingsSwitchRow
           id="terminal-command-prediction"
-          title={(
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="size-3.5 text-muted-foreground" />
-              {tr('命令预测')}
-            </span>
-          )}
+          icon={<Sparkles className="size-3.5" />}
+          title={tr('命令预测')}
           description={tr(
             isMobile
-              ? '根据历史与常见命令给出补全建议。'
-              : '根据历史与常见命令给出补全建议；→ 接受，Ctrl+↑/↓ 换选。'
+              ? '根据历史与常见命令补全'
+              : '根据历史与常见命令补全；→ 接受，Ctrl+↑/↓ 换选'
           )}
           checked={commandPrediction}
           onCheckedChange={setTerminalCommandPrediction}
@@ -112,20 +100,16 @@ export function TerminalTab({ app }: { app: AgentApp }) {
       <SettingsGroup title={tr('历史与显示')}>
         <SettingsSwitchRow
           id="terminal-command-history"
-          title={(
-            <span className="inline-flex items-center gap-1.5">
-              <History className="size-3.5 text-muted-foreground" />
-              {tr('记录命令历史')}
-            </span>
-          )}
-          description={tr('关闭后不再新增记录')}
+          icon={<History className="size-3.5" />}
+          title={tr('记录命令历史')}
+          description={tr('关闭后不再新增命令历史')}
           checked={commandHistoryEnabled}
           onCheckedChange={setTerminalCommandHistoryEnabled}
         />
         <SettingsChoicePopover
           title={tr('滚动缓冲')}
           icon={<ScrollText className="size-3.5" />}
-          description={tr('每个标签各占一份内存，别开太多')}
+          description={tr('保留的历史输出量，每个标签各占一份内存')}
           valueLabel={tr('{n} 行', { n: scrollback })}
           value={String(scrollback)}
           // 选项只来自 TERMINAL_SCROLLBACK_OPTIONS，回填的值一定合法（prefs 里还有一道校验）
@@ -142,7 +126,8 @@ export function TerminalTab({ app }: { app: AgentApp }) {
           <SettingsRow
             icon={<SquareTerminal className="size-3.5" />}
             title={tr('默认终端')}
-            description={tr('正在检测可用终端…')}
+            description={tr('只影响新开的终端')}
+            value={tr('检测中…')}
           />
         ) : shells.shells.length === 0 ? (
           <SettingsRow

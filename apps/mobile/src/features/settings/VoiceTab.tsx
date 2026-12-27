@@ -13,7 +13,7 @@
  * 自动 / 关闭语音输入 / 浏览器识别 / 某个插件服务 —— 选「关闭语音输入」= 输入框不显示麦克风。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Loader2, Mic, RefreshCw, Waves } from 'lucide-react'
+import { Languages, Layers, Loader2, Mic, RefreshCw, Volume2, Waves } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   SPEECH_AUTO_PROVIDER_ID,
@@ -375,14 +375,16 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
           footer={tr('识别服务的凭据与测试连接在「插件」页对应插件的设置里。')}
         >
           <SettingsRow
+            icon={<Mic className="size-3.5" />}
             title={tr('麦克风')}
-            description={tr('选择输入设备，并试音确认能收到声音。')}
+            description={tr('选择输入设备并试音确认')}
             value={selectedDeviceLabel}
             onClick={() => openSubpage('microphone', { title: tr('麦克风') })}
           />
           <SettingsChoicePopover
             title={tr('识别服务')}
-            description={tr('自动 / 浏览器识别 / 服务端插件。')}
+            icon={<Waves className="size-3.5" />}
+            description={tr('自动选择、浏览器识别或服务端插件')}
             valueLabel={selectedLabel}
             value={providerPref}
             options={providerOptions}
@@ -391,6 +393,8 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
           />
           <SettingsChoicePopover
             title={tr('识别语言')}
+            icon={<Languages className="size-3.5" />}
+            description={tr('语音识别语种；不支持的引擎自动回落')}
             valueLabel={languageLabel}
             value={language}
             options={[
@@ -409,7 +413,7 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
             <SettingsRow
               icon={<Mic className="size-3.5" />}
               title={tr('语音输入静音超时')}
-              description={tr('0 = 不自动停止')}
+              description={tr('静音超过该时长自动停止，0 = 不停止')}
               trailing={
                 <span className="flex shrink-0 items-center gap-1.5">
                   <NumberField
@@ -435,7 +439,8 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
         >
           <SettingsChoicePopover
             title={tr('合成服务')}
-            description={tr('自动 / 关闭 / 浏览器 / 服务端插件。')}
+            icon={<Volume2 className="size-3.5" />}
+            description={tr('自动选择、浏览器合成、关闭或服务端插件')}
             valueLabel={ttsSelectedLabel}
             value={ttsProviderPref}
             options={ttsOptions}
@@ -443,9 +448,10 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
             footer={ttsFooter}
           />
           <SettingsRow
+            icon={<Waves className="size-3.5" />}
             title={tr('自动朗读新消息')}
-            description={tr('AI 回复的每个完整文本段结束后自动朗读；多个文本段会按顺序播放。')}
-            value={(
+            description={tr('回复文本段结束后自动顺序朗读')}
+            trailing={(
               <Switch
                 checked={ttsAutoPlay && ttsProviderPref !== TTS_NONE_PROVIDER_ID}
                 disabled={ttsProviderPref === TTS_NONE_PROVIDER_ID}
@@ -455,8 +461,9 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
             )}
           />
           <SettingsRow
+            icon={<Layers className="size-3.5" />}
             title={tr('自动朗读预取段数')}
-            description={tr('播放当前段时提前合成后续几段，减少段间停顿；0 = 不预取，仅对服务端插件合成生效。')}
+            description={tr('提前合成的后续段数；0 = 不预取')}
             trailing={(
               <span className="flex shrink-0 items-center gap-1.5">
                 <NumberField

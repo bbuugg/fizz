@@ -33,7 +33,7 @@ export function StorageSettingsGroup({ app }: { app: AgentApp }) {
         defaultKey="defaultWorktreeRoot"
         fallbackDefault="<数据目录>/worktrees"
         title="worktree 根目录"
-        help="新工作树按项目分目录存放，已有目录不会移动。留空使用默认目录 {path}"
+        help="新工作树的默认存放位置，不影响已有目录"
         pickTitle="选择服务端上的 worktree 根目录"
         savedMessage="worktree 目录已保存"
       />
@@ -43,7 +43,7 @@ export function StorageSettingsGroup({ app }: { app: AgentApp }) {
         defaultKey="defaultProjectsRoot"
         fallbackDefault="<数据目录>/projects"
         title="默认项目根目录"
-        help="新建项目时默认建在这里，已有项目不会移动。留空使用默认目录 {path}"
+        help="新建项目的默认存放位置，不影响已有项目"
         pickTitle="选择服务端上的项目根目录"
         savedMessage="默认项目根目录已保存"
       />
@@ -107,9 +107,14 @@ function ServerPathSetting({
       <SettingsRow
         icon={<Folder className="size-4" />}
         title={tr(title)}
-        description={saved
-          ? tr('位于 {path}', { path: saved })
-          : tr(help, { path: defaultRoot || tr(fallbackDefault) })}
+        description={(
+          <span className="block space-y-0.5">
+            <span className="block">{tr(help)}</span>
+            <span className="block truncate font-mono text-[11px]" title={saved || defaultRoot}>
+              {saved || defaultRoot || tr(fallbackDefault)}
+            </span>
+          </span>
+        )}
         trailing={(
           <span className="flex shrink-0 items-center gap-1">
             <Button

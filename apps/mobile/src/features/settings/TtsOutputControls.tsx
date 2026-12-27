@@ -1,5 +1,7 @@
 /** 浏览器 TTS 设备设置与统一试听：音色保存在本设备，不同步到其他端。 */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Gauge, Loader2, Music, Volume2 } from 'lucide-react'
+import { toast } from 'sonner'
 import {
   browserTtsSupported, browserTtsVoices, readBrowserTtsSettings,
   saveBrowserTtsSettings, subscribeBrowserTtsVoices, ttsPlayback,
@@ -20,13 +22,13 @@ export function TtsOutputControls({ providerId, providers, synthesize }: {
   const tr = useT()
   const [voices, setVoices] = useState(browserTtsVoices)
   const [settings, setSettings] = useState(readBrowserTtsSettings)
-  const [error, setError] = useState('')
   const [previewing, setPreviewing] = useState(false)
   const preview = useRef<AbortController | null>(null)
   const state = useSyncExternalStore(ttsPlayback.subscribe, ttsPlayback.getState, () => 'idle')
   const browser = providerId === TTS_BROWSER_PROVIDER_ID || (
     providerId === TTS_AUTO_PROVIDER_ID && !providers.some(p => p.configured)
   )
+  const supported = browserTtsSupported()
   useEffect(() => {
     const refresh = () => setVoices(browserTtsVoices())
     const unsubscribe = subscribeBrowserTtsVoices(refresh)
@@ -43,7 +45,6 @@ export function TtsOutputControls({ providerId, providers, synthesize }: {
     preview.current?.abort()
     const controller = new AbortController()
     preview.current = controller
-    setError('')
     setPreviewing(true)
     try {
       await ttsPlayback.speak({
@@ -51,7 +52,9 @@ export function TtsOutputControls({ providerId, providers, synthesize }: {
         browserSettings: settings, signal: controller.signal
       })
     } catch (error) {
-      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : String(error))
+      if (!controller.signal.aborted) {
+        toast.error(error instanceof Error ? error.message : String(error))
+      }
     } finally {
       if (preview.current === controller) { preview.current = null; setPreviewing(false) }
     }
@@ -61,6 +64,8 @@ export function TtsOutputControls({ providerId, providers, synthesize }: {
     {browser && <>
       <SettingsChoicePopover
         title={tr('浏览器音色')}
+        icon={<Music className="size-3.5" />}
+        description={tr('本机系统音色；联网音色由系统服务处理')}
         value={settings.voiceURI || '__system__'}
         valueLabel={voices.find(v => v.voiceURI === settings.voiceURI)?.name || tr('系统默认')}
         options={[
@@ -73,31 +78,45 @@ export function TtsOutputControls({ providerId, providers, synthesize }: {
           const voice = voices.find(v => v.voiceURI === value)
           update({ voiceURI: voice?.voiceURI || '', language: voice?.lang || '' })
         }}
-        description={tr('音色取决于当前设备；部分音色需要联网，文本可能由系统发送给语音服务。')}
       />
       {([
-        ['rate', '朗读语速', 0.1, 10, 0.1],
-        ['pitch', '朗读音调', 0, 2, 0.1],
-        ['volume', '朗读音量', 0, 1, 0.1]
-      ] as const).map(([key, label, min, max, step]) => <SettingsRow key={key} title={tr(label)} value={
-        <Input variant="muted" className="w-24" aria-label={tr(label)} type="number"
-          min={min} max={max} step={step} value={settings[key]}
-          onChange={event => {
-            if (!event.target.value) return
-            const value = Number(event.target.value)
-            if (Number.isFinite(value)) update({ [key]: Math.min(max, Math.max(min, value)) })
-          }} />
-      } />)}
-      {!browserTtsSupported() && <SettingsRow title={tr('当前设备不支持浏览器语音')} />}
+        ['rate', '朗读语速', '语速倍率，范围 0.1–10', <Gauge key="i" className="size-3.5" />, 0.1, 10, 0.1],
+        ['pitch', '朗读音调', '音调高低，范围 0–2', <Music key="i" className="size-3.5" />, 0, 2, 0.1],
+        ['volume', '朗读音量', '播放音量比例，范围 0–1', <Volume2 key="i" className="size-3.5" />, 0, 1, 0.1]
+      ] as const).map(([key, label, desc, icon, min, max, step]) => (
+        <SettingsRow key={key} title={tr(label)} description={tr(desc)} icon={icon} trailing={
+          <Input variant="muted" className="w-24" aria-label={tr(label)} type="number"
+            min={min} max={max} step={step} value={settings[key]}
+            onChange={event => {
+              if (!event.target.value) return
+              const value = Number(event.target.value)
+              if (Number.isFinite(value)) update({ [key]: Math.min(max, Math.max(min, value)) })
+            }} />
+        } />
+      ))}
+      {!supported && (
+        <SettingsRow
+          icon={<Volume2 className="size-3.5" />}
+          title={tr('当前设备不支持浏览器语音')}
+          description={tr('可改用服务端语音合成插件')}
+        />
+      )}
     </>}
-    <SettingsRow title={tr('语音试听')} value={
-      <Button variant="ghost" size="sm" disabled={browser && !browserTtsSupported()}
-        onClick={() => { if (previewing) preview.current?.abort(); else void play() }}>
-        {previewing ? tr('停止试听') : tr('试听')}
-      </Button>
-    } />
-    <div role="status" aria-live="polite" className="px-4 pb-3 text-xs text-muted-foreground">
-      {error ? tr(error) : previewing ? tr(state === 'speaking' ? '正在朗读' : '正在准备语音') : null}
-    </div>
+    <SettingsRow
+      icon={<Volume2 className="size-3.5" />}
+      title={tr('语音试听')}
+      description={tr('用当前音色与参数朗读一句示例')}
+      trailing={
+        <Button variant="ghost" size="sm" disabled={browser && !supported}
+          onClick={() => { if (previewing) preview.current?.abort(); else void play() }}>
+          {previewing && state !== 'speaking' && <Loader2 className="size-3.5 animate-spin" />}
+          {previewing ? tr('停止试听') : tr('试听')}
+        </Button>
+      }
+    />
+    {/* 屏幕阅读器播报走 sr-only：不参与排版，试听过程不改变设置行高度 */}
+    <span role="status" aria-live="polite" className="sr-only">
+      {previewing ? tr(state === 'speaking' ? '正在朗读' : '正在准备语音') : ''}
+    </span>
   </>
 }

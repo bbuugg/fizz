@@ -26,7 +26,7 @@
  * 设置 → 外观 进（手机那套扩展组已删）。
  */
 import { useState, type ReactNode } from 'react'
-import { Check, Copy, Monitor, Moon, Pencil, Plus, RotateCcw, Sun, Trash2 } from 'lucide-react'
+import { Check, Copy, Layers, Monitor, Moon, Pencil, Plus, RotateCcw, Sun, Trash2 } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -202,6 +202,8 @@ export function AppearanceTab() {
       <SettingsGroup title={tr('外观')}>
         <SettingsChoicePopover
           title={tr('明暗')}
+          icon={<Sun className="size-3.5" />}
+          description={tr('浅色、深色或跟随系统')}
           valueLabel={modeLabel}
           value={mode}
           options={THEME_MODES.map((item) => ({ value: item.mode, label: tr(item.label) }))}
@@ -209,6 +211,8 @@ export function AppearanceTab() {
         />
         <SettingsChoicePopover
           title={tr('标签样式')}
+          icon={<Layers className="size-3.5" />}
+          description={tr('主区域标签页的外观样式')}
           valueLabel={tabStyleLabel}
           value={tabStyle}
           options={[

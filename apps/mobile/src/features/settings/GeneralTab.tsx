@@ -42,18 +42,6 @@ export function GeneralTab({ app }: { app: AgentApp }) {
   const wakeMode = useWakeLockMode()
   const wakeDesired = useWakeLockDesired()
   const lockState = useWakeLockState()
-  const wakeStatus =
-    wakeMode === 'off'
-      ? '已关闭'
-      : lockState === 'on'
-        ? wakeMode === 'running'
-          ? '会话进行中，已保持常亮'
-          : '始终保持常亮'
-        : lockState === 'error'
-          ? '没能拿到锁'
-          : wakeDesired
-            ? '正在申请锁…'
-            : '会话进行中时自动开启（当前没有任务）'
 
   const runtimeMode = useMobileRuntimeMode()
   const runtimeOptions = [
@@ -76,6 +64,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         <SettingsChoicePopover
           title={tr('界面语言')}
           icon={<Languages className="size-3.5" />}
+          description={tr('界面显示的语言')}
           valueLabel={app.language === 'en' ? 'English' : tr('中文')}
           value={app.language}
           onSelect={(next) => void app.saveLanguage(next)}
@@ -86,12 +75,8 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         />
         <SettingsSwitchRow
           id="system-monitor-enabled"
-          title={(
-            <span className="inline-flex items-center gap-1.5">
-              <Activity className="size-3.5 text-muted-foreground" />
-              {tr('系统监控')}
-            </span>
-          )}
+          icon={<Activity className="size-3.5" />}
+          title={tr('系统监控')}
           description={tr('关闭后停止采样并隐藏监控')}
           checked={systemMonitor.enabled}
           disabled={monitorSaving}
@@ -105,7 +90,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
             <SettingsChoicePopover
               title={tr('屏幕常亮')}
               icon={<Sun className="size-3.5" />}
-              description={tr(wakeStatus)}
+              description={tr('避免屏幕自动熄屏')}
               valueLabel={tr(WAKE_LOCK_OPTIONS.find((option) => option.value === wakeMode)?.label ?? '关闭')}
               value={wakeMode}
               onSelect={saveWakeLockMode}
@@ -115,18 +100,16 @@ export function GeneralTab({ app }: { app: AgentApp }) {
               }))}
             />
             {wakeDesired && lockState === 'error' && (
-              <div className="space-y-1.5 px-3.5 pb-3">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void retryWakeLock()}
-                >
-                  {tr('再试一次')}
-                </Button>
-                <p className="text-xs leading-4 text-muted-foreground">
-                  {tr('点「再试一次」，或手动锁屏再解锁')}
-                </p>
-              </div>
+              <SettingsRow
+                icon={<Sun className="size-3.5" />}
+                title={tr('常亮未生效')}
+                description={tr('可重试或手动锁屏再解锁')}
+                trailing={(
+                  <Button size="sm" variant="outline" onClick={() => void retryWakeLock()}>
+                    {tr('再试一次')}
+                  </Button>
+                )}
+              />
             )}
           </>
         ) : (

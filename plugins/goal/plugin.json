@@ -22,7 +22,10 @@
       "settings.reportDescription.description": "The goal_report tool description shown to the model; leave empty to fall back to the default. Changes take effect from the next turn.",
       "settings.maxRounds.title": "Maximum rounds",
       "settings.maxMinutes.title": "Active minutes limit (minutes)",
-      "settings.maxTokens.title": "Total token budget"
+      "settings.maxTokens.title": "Total token budget",
+      "settings.maxRounds.description": "Maximum number of turns for a single goal run",
+      "settings.maxMinutes.description": "Maximum run duration in minutes for a single goal",
+      "settings.maxTokens.description": "Total token budget for a single goal run"
     }
   },
   "settings": [
@@ -41,7 +44,8 @@
       "default": 20,
       "min": 1,
       "max": 100,
-      "integer": true
+      "integer": true,
+      "description": "单次目标最多自动续跑的总轮数"
     },
     {
       "id": "maxMinutes",
@@ -50,7 +54,8 @@
       "default": 60,
       "min": 1,
       "max": 1440,
-      "integer": true
+      "integer": true,
+      "description": "单次目标最长运行时间（分钟）"
     },
     {
       "id": "maxTokens",
@@ -59,7 +64,8 @@
       "default": 500000,
       "min": 1,
       "max": 5000000,
-      "integer": true
+      "integer": true,
+      "description": "单次目标累计消耗的 token 上限"
     }
   ],
   "client": {

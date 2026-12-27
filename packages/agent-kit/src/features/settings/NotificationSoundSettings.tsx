@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Clock, Music, Play, Upload } from 'lucide-react'
+import { Clock, Music, Play, Upload, Volume2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DEFAULT_PREFS, NOTIFY_STYLES, NOTIFY_TIMINGS, normalizePref, type PrefKey } from '@fizz/contracts'
 import { Button } from '@fizz/ui/button'
@@ -98,7 +98,9 @@ export function NotificationSoundSettings({ nativeShell }: { nativeShell: boolea
     <div className="text-sm">
       <SettingsSwitchRow
         id="notify-sound"
+        icon={<Music className="size-3.5" />}
         title={tr('通知音效')}
+        description={tr('会话完成、等待或出错时播放提示音')}
         checked={enabled}
         onCheckedChange={(next) => setPreference('fizz.web.notifySound', next ? '1' : '0')}
       />
@@ -106,6 +108,7 @@ export function NotificationSoundSettings({ nativeShell }: { nativeShell: boolea
         <SettingsChoicePopover
           title={tr('音效风格')}
           icon={<Music className="size-3.5" />}
+          description={tr('提示音的音色风格')}
           valueLabel={tr(styles[style])}
           value={style}
           options={NOTIFY_STYLES.map((value) => ({ value, label: tr(styles[value]) }))}
@@ -114,6 +117,7 @@ export function NotificationSoundSettings({ nativeShell }: { nativeShell: boolea
         <SettingsChoicePopover
           title={tr('播放时机')}
           icon={<Clock className="size-3.5" />}
+          description={tr('在什么场景下播放音效')}
           valueLabel={tr(timings[timing as SoundTiming])}
           value={timing}
           options={NOTIFY_TIMINGS.map((value) => ({ value, label: tr(timings[value]) }))}
@@ -122,7 +126,10 @@ export function NotificationSoundSettings({ nativeShell }: { nativeShell: boolea
         <div className="space-y-3 px-3.5 py-3">
           {style === 'custom' && <CustomSound />}
           <div className="flex items-center gap-3">
-            <span>{tr('音量')}</span>
+            <span className="flex items-center gap-1.5">
+              <Volume2 className="size-3.5 text-muted-foreground" />
+              {tr('音量')}
+            </span>
             <Slider className="min-w-0 flex-1" value={[volume]} thumbProps={{ 'aria-label': tr('音量'), 'aria-valuetext': `${volume}%` }}
               onValueChange={([value]) => setPreference('fizz.web.notifyVolume', String(value))} />
             <span className="w-12 text-right tabular-nums text-muted-foreground">{volume}%</span>
