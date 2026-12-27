@@ -203,8 +203,8 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
       return true
     },
 
-    extract: async (archive, to) => {
-      await enqueue([{ op: 'extract', path: archive, to }])
+    extract: async (archive, to, options) => {
+      await enqueue([{ op: 'extract', path: archive, to, ...options }])
       return true
     },
 

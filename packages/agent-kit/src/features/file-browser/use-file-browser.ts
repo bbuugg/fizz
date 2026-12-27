@@ -15,6 +15,7 @@
  *    「谁最后落地谁清 loading」，否则 loading 会永远停在 true。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { FmExtractOptions } from '@fizz/contracts/agent-api'
 import { toast } from 'sonner'
 import { subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 import {
@@ -539,11 +540,11 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
   )
 
   const extract = useCallback(
-    async (archive: string, to: string): Promise<boolean> => {
+    async (archive: string, to: string, options?: FmExtractOptions): Promise<boolean> => {
       const src = sourceRef.current
       if (!src.extract) return false
       try {
-        const ok = await src.extract(archive, to)
+        const ok = await src.extract(archive, to, options)
         if (ok) reload({ silent: true })
         return ok
       } catch (err) {

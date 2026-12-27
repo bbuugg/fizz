@@ -163,7 +163,7 @@ export function ItemMenuItems({
       {onCompress ? (
         <ContextMenuItem onSelect={onCompress}>
           <FileArchive className="size-3.5" />
-          {many ? `压缩 ${targets.length} 项为 zip` : '压缩为 zip'}
+          {t('压缩选中项')}
         </ContextMenuItem>
       ) : null}
       {isArchive && onExtract ? (

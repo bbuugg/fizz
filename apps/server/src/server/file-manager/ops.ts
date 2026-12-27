@@ -12,7 +12,8 @@
 import { promises as fs } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import type { FmOpInput, FmOpResult } from '@fizz/contracts/agent-api'
-import { zipPaths } from '@/lib/server/lib/zip'
+import { compressArchive } from './archive-compress'
+import type { ArchiveContext } from './archive-paths'
 import { extractArchive } from './archive'
 import { assertEntryName, baseNameOf, isInsideTrash, normalizeTarget } from './paths'
 import { deleteTrashItem, emptyTrash, moveToTrash, restoreFromTrash } from './trash'
@@ -102,7 +103,7 @@ async function batchRename(paths: string[], base: string): Promise<string[]> {
 }
 
 /** 执行一条改动动作 */
-export async function runOp(input: FmOpInput): Promise<FmOpResult> {
+export async function runOp(input: FmOpInput, context: ArchiveContext = {}): Promise<FmOpResult> {
   switch (input.op) {
     case 'mkdir': {
       const name = assertEntryName(input.name)
@@ -174,16 +175,14 @@ export async function runOp(input: FmOpInput): Promise<FmOpResult> {
       if (await exists(to)) throw new ConflictError(`「${baseNameOf(to)}」已存在`)
       const sources = input.paths.map((p) => normalizeTarget(p))
       if (!sources.length) throw new Error('没有选中要压缩的东西')
-      const { buffer, skipped } = await zipPaths(sources)
-      await fs.mkdir(dirname(to), { recursive: true })
-      await fs.writeFile(to, buffer)
-      return { paths: [to], ...(skipped ? { skipped } : {}) }
+      await compressArchive(sources, to, context)
+      return { paths: [to] }
     }
     case 'extract': {
       const from = normalizeTarget(input.path)
       const to = normalizeTarget(input.to)
       if (isInside(from, to)) throw new Error('不能解压到压缩包自己里面')
-      const count = await extractArchive(from, to)
+      const count = await extractArchive(from, to, { files: input.files, stripPrefix: input.stripPrefix }, context)
       return { paths: [to], message: `已解出 ${count} 个文件` }
     }
     default: {

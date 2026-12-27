@@ -3677,10 +3677,10 @@ export type FmOpInput =
   | { op: 'emptyTrash' }
   /** 覆盖写一个文本文件（预览里就地编辑） */
   | { op: 'write'; path: string; content: string }
-  /** 把选中的若干项打成一个 zip（`to` 是**目标压缩包的绝对路径**） */
+  /** 按目标扩展名打包（zip / tar / tar.gz / tar.xz / gz / xz） */
   | { op: 'compress'; paths: string[]; to: string }
-  /** 解压到目录 `to`（zip / tar / tar.gz / tgz / gz） */
-  | { op: 'extract'; path: string; to: string };
+  /** 解压，可选择包内文件或目录；xz / bz2 依赖服务端对应命令。 */
+  | ({ op: 'extract'; path: string; to: string } & import('./archive').FmExtractOptions);
 
 /** 耗时文件动作：沿用 op 总线，整批由服务端后台任务托管。 */
 export type FmTaskOperation = Exclude<FmOpInput, { op: 'mkdir' | 'create' | 'rename' | 'write' }>;
@@ -3809,11 +3809,14 @@ export interface FmTrashResult {
   items: FmTrashItem[];
 }
 
+export type { FmArchiveFormat, FmExtractOptions } from './archive'
+export { FM_COMPRESS_FORMATS, fmArchiveFormat, fmArchiveBaseName, fmArchiveFileName } from './archive'
+
 /** 压缩包里的一个条目 */
 export interface FmArchiveEntry {
   /** 归档内的相对路径（`a/b.txt`，目录以 `/` 结尾） */
   name: string;
-  /** 解压后字节数（目录为 0） */
+  /** 解压后字节数（目录为 0，单流格式未知时为 -1） */
   size: number;
   isDir: boolean;
 }
@@ -3821,7 +3824,7 @@ export interface FmArchiveEntry {
 /** `GET /api/files/archive` 的应答 */
 export interface FmArchiveResult {
   path: string;
-  /** `zip` / `tar` / `tar.gz` / `gz` */
+  /** 归一化格式；复合扩展名优先匹配。 */
   format: string;
   entries: FmArchiveEntry[];
   /** 条目过多只列了前 N 条 */

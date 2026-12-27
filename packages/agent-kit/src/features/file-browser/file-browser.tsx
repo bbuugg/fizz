@@ -9,6 +9,8 @@
  * 通用弹窗（新建 / 改名 / 删除确认 / 属性 / 压缩 / 解压 / 远程下载）也在这里，避免两个
  * 面板各写一套文案与按钮。
  */
+import { fmArchiveFormat } from '@fizz/contracts/agent-api'
+import { useBrowserArchives } from './use-browser-archives'
 import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
 import { OpenWithDialog } from '@fizz/agent-kit/features/files/OpenWithDialog'
 import { matchingFileOpeners, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
@@ -31,10 +33,8 @@ import {
 } from 'lucide-react'
 import { DropdownMenuItem } from '@fizz/ui/dropdown-menu'
 import {
-  CompressDialog,
   ConfirmDialog,
   DownloadUrlDialog,
-  ExtractDialog,
   NameDialog,
   PropertiesDialog
 } from '@fizz/agent-kit/features/file-browser/browser-dialogs'
@@ -78,6 +78,7 @@ export interface FileBrowserProps {
   toolbarExtra?: React.ReactNode
   /** 条目菜单额外项（SFTP：复制到… / 移动到…） */
   extraItemMenu?: (entry: BrowserEntry, targets: string[]) => React.ReactNode
+  onPickDirectory?: () => Promise<string | null>
   /** 上传入口禁用（SFTP 连接中 / 已有上传在跑） */
   uploadDisabled?: boolean
 }
@@ -101,6 +102,7 @@ export function FileBrowser({
   placesMenuExtra,
   toolbarExtra,
   extraItemMenu,
+  onPickDirectory,
   uploadDisabled
 }: FileBrowserProps): React.JSX.Element {
   const { source, entries, selected } = browser
@@ -120,8 +122,7 @@ export function FileBrowser({
   const [nameDialog, setNameDialog] = useState<NameDialogState>(null)
   const [confirm, setConfirm] = useState<ConfirmState>(null)
   const [propsEntry, setPropsEntry] = useState<BrowserEntry | null>(null)
-  const [compressOpen, setCompressOpen] = useState(false)
-  const [extractEntry, setExtractEntry] = useState<BrowserEntry | null>(null)
+  const archives = useBrowserArchives(browser, onPickDirectory)
   const [downloadUrlOpen, setDownloadUrlOpen] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -190,15 +191,12 @@ export function FileBrowser({
       onDownload={source.download ? () => void requestDownload(entriesOf(targets)) : undefined}
       onCompress={
         source.compress
-          ? () => {
-              if (targets.length > 1) browser.setSelected(new Set(targets))
-              setCompressOpen(true)
-            }
+          ? () => archives.compress(targets)
           : undefined
       }
       onExtract={
-        !entry.isDir && !entry.isLink && kindOf(entry.name, false) === 'archive' && source.extract
-          ? () => setExtractEntry(entry)
+        !entry.isDir && !entry.isLink && fmArchiveFormat(entry.name) && source.extract
+          ? () => archives.extract(entry)
           : undefined
       }
       onTrash={canTrash ? () => requestDelete(targets) : undefined}
@@ -312,22 +310,22 @@ export function FileBrowser({
     actions.push({
       key: 'compress',
       icon: <FileArchive className="size-3.5" />,
-      label: '压缩为 zip',
+      label: t('压缩选中项'),
       disabled: !count,
       dividerBefore: true,
-      onClick: () => setCompressOpen(true)
+      onClick: () => archives.compress(selectedEntries.map(entry => entry.path))
     })
   }
   if (
     source.extract &&
     singleEntry &&
-    !singleEntry.isLink && kindOf(singleEntry.name, singleEntry.isDir) === 'archive'
+    !singleEntry.isDir && !singleEntry.isLink && fmArchiveFormat(singleEntry.name)
   ) {
     actions.push({
       key: 'extract',
       icon: <FolderInput className="size-3.5" />,
       label: '解压到…',
-      onClick: () => setExtractEntry(singleEntry)
+      onClick: () => archives.extract(singleEntry)
     })
   }
   actions.push({
@@ -495,37 +493,7 @@ export function FileBrowser({
         )}
       </PropertiesDialog>
 
-      {source.compress ? (
-        <CompressDialog
-          open={compressOpen}
-          count={count}
-          defaultName={
-            count === 1 ? `${selectedEntries[0].name.replace(/\.[^.]+$/, '')}.zip` : 'archive.zip'
-          }
-          dirPath={browser.path}
-          onOpenChange={setCompressOpen}
-          onConfirm={(fileName) => {
-            void browser.compress(
-              selectedEntries.map((entry) => entry.path),
-              browser.source.join(browser.path, fileName)
-            )
-          }}
-        />
-      ) : null}
-
-      {source.extract ? (
-        <ExtractDialog
-          open={!!extractEntry}
-          archive={extractEntry}
-          defaultTarget={
-            extractEntry ? extractEntry.path.replace(/\.(zip|tar\.gz|tgz|tar|gz)$/i, '') : ''
-          }
-          onOpenChange={(open) => !open && setExtractEntry(null)}
-          onConfirm={(target) => {
-            if (extractEntry) void browser.extract(extractEntry.path, target)
-          }}
-        />
-      ) : null}
+      {archives.dialogs}
 
       {source.downloadUrl ? (
         <DownloadUrlDialog

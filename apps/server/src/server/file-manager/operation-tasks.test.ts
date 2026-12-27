@@ -90,6 +90,16 @@ describe('文件操作后台任务', () => {
     ])
   })
 
+  it('选择解压选项、取消信号和日志传到执行层，非法路径在登记前拒绝', async () => {
+    const operation = { op: 'extract', path: '/a.tar.gz', to: '/out', files: ['folder/a.txt'], stripPrefix: 'folder' }
+    const controller = new AbortController()
+    const { promise, log } = execute([operation], controller)
+    await promise
+    expect(mocks.runOp).toHaveBeenCalledWith(operation, { signal: controller.signal, log })
+    expect(() => validateFileOperationTask({ taskId: 'x', operations: [{ ...operation, files: ['../secret'] }] })).toThrow()
+    expect(() => validateFileOperationTask({ taskId: 'x', operations: [{ ...operation, files: [] }] })).toThrow()
+  })
+
   it('压缩和解压的补充结果进入日志，不静默丢弃跳过数量', async () => {
     mocks.runOp.mockResolvedValueOnce({ skipped: 3 }).mockResolvedValueOnce({ message: '已解出 4 个文件' })
     const { promise, log } = execute([{ op: 'compress', paths: ['/a'], to: '/a.zip' }, { op: 'extract', path: '/a.zip', to: '/out' }])
