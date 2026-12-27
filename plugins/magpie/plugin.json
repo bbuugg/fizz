@@ -1,0 +1,80 @@
+{
+  "id": "magpie",
+  "name": "Magpie 网关",
+  "version": "1.2.0",
+  "apiVersion": 1,
+  "entry": "index.ts",
+  "runtime": "host",
+  "activationEvents": ["onModelDiscovery", "onRpc"],
+  "requires": { "services": ["rpc"] },
+  "icon": "icon.png",
+  "description": "托管 magpie 网关进程，把 /v1/models 的模型注册为模型提供商；支持检查更新并手动下载、SHA-256 校验安装当前平台二进制。",
+  "settings": [
+    {
+      "id": "enabled",
+      "title": "启动并托管 Magpie 进程",
+      "type": "boolean",
+      "default": true,
+      "description": "启用时由插件启动并托管 magpie 网关；关闭时只连接已运行的网关。"
+    },
+    {
+      "id": "port",
+      "title": "网关端口",
+      "type": "number",
+      "default": 3425,
+      "min": 1024,
+      "max": 65535,
+      "integer": true,
+      "description": "magpie 网关与 Web 界面监听的本地端口。"
+    },
+    {
+      "id": "webUi",
+      "title": "开启 Web 管理界面",
+      "type": "boolean",
+      "default": false,
+      "description": "关闭时以 --gateway 纯网关模式运行；开启时同时提供 magpie 的 Web 管理页面。"
+    },
+    {
+      "id": "webKey",
+      "title": "Web 界面访问密钥",
+      "type": "string",
+      "secret": true,
+      "description": "可选，至少 16 位字母数字或 -._~，固定 Web 登录密钥（MAGPIE_WEB_KEY）。"
+    },
+    {
+      "id": "binaryPath",
+      "title": "自定义二进制路径",
+      "type": "path",
+      "description": "可选。留空时使用插件数据目录 bin/（手动下载安装，更新插件不会删除），或查找系统 PATH。"
+    }
+  ],
+  "client": {
+    "entry": "client.js",
+    "surfaces": [
+      {
+        "kind": "view",
+        "id": "main",
+        "title": "Magpie 网关",
+        "placement": "settings",
+        "order": 0
+      }
+    ]
+  },
+  "i18n": {
+    "en": {
+      "name": "Magpie Gateway",
+      "description": "Hosts the magpie gateway and registers its /v1/models as a model provider; supports update checks and manual download with SHA-256 verification of the binary for this platform.",
+      "surface.main.title": "Magpie Gateway",
+      "settings.enabled.title": "Start and host Magpie",
+      "settings.enabled.description": "When enabled, the plugin launches and supervises the magpie gateway; when disabled, it only connects to an already running gateway.",
+      "settings.port.title": "Gateway port",
+      "settings.port.description": "Local port for the magpie gateway and web UI.",
+      "settings.webUi.title": "Enable web UI",
+      "settings.webUi.description": "Off runs in --gateway-only mode; on also serves the magpie web management page.",
+      "settings.webKey.title": "Web UI access key",
+      "settings.webKey.description": "Optional, 16+ letters, digits or -._~; fixes the web sign-in key (MAGPIE_WEB_KEY).",
+      "settings.binaryPath.title": "Custom binary path",
+      "settings.binaryPath.description": "Optional. When empty, uses bin/ under the plugin data directory (manual download, preserved across plugin updates) or the one in PATH."
+    }
+  }
+}

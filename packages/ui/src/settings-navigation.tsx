@@ -158,21 +158,27 @@ export function SettingsGroup({
   title,
   description,
   footer,
+  action,
   children,
   className
 }: {
   title?: ReactNode
   description?: ReactNode
   footer?: ReactNode
+  /** 标题 / 说明右侧的动作控件（如恢复默认） */
+  action?: ReactNode
   children: ReactNode
   className?: string
 }) {
   return (
     <section data-slot="settings-group" className={cn('space-y-2', className)}>
       {(title || description) && (
-        <div className="space-y-0.5 px-1">
-          {title && <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>}
-          {description && <p className="text-xs leading-4 text-muted-foreground">{description}</p>}
+        <div className="flex items-center justify-between gap-3 px-1">
+          <div className="min-w-0 space-y-0.5">
+            {title && <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>}
+            {description && <p className="text-xs leading-4 text-muted-foreground">{description}</p>}
+          </div>
+          {action && <div className="shrink-0">{action}</div>}
         </div>
       )}
       <div className="overflow-hidden rounded-xl border border-border/60 bg-card">

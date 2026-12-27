@@ -21,15 +21,16 @@ function bootstrapHarness(hostOrigin = 'https://fizz.test', extra: Record<string
     on(name: string, callback: () => void) { emulatorEvents.set(name, callback) }
     startGameError() {}
   }
+  const windowObj: Record<string, any> = {
+    origin: hostOrigin,
+    EmulatorJS: FakeEmulator,
+    addEventListener: (name: string, cb: (event: any) => void) => listeners.set(name, cb),
+    removeEventListener: (name: string) => listeners.delete(name)
+  }
   const context = createContext({
     // about:srcdoc 的 URL origin 是 null，窗口的安全源继承宿主。
     parent, location: { origin: 'null' },
-    window: {
-      origin: hostOrigin,
-      EmulatorJS: FakeEmulator,
-      addEventListener: (name: string, cb: (event: any) => void) => listeners.set(name, cb),
-      removeEventListener: (name: string) => listeners.delete(name)
-    },
+    window: windowObj,
     URL: { createObjectURL: () => 'blob:test' }, Blob, atob,
     setInterval: vi.fn(() => 1), clearInterval: vi.fn(),
     ...extra
@@ -43,7 +44,7 @@ function bootstrapHarness(hostOrigin = 'https://fizz.test', extra: Record<string
       ...extraBoot
     }
   })
-  return { parent, construct, listeners, emulatorEvents, boot }
+  return { parent, construct, listeners, emulatorEvents, boot, window: windowObj }
 }
 
 describe('emulator iframe', () => {
@@ -101,6 +102,42 @@ describe('emulator iframe', () => {
     expect(acceptsEmulatorOrigin('null', 'file://')).toBe(true)
     expect(acceptsEmulatorOrigin('file://', 'null')).toBe(false)
     expect(acceptsEmulatorOrigin('null', 'https://fizz.test')).toBe(false)
+  })
+  it('把 EmulatorJS 设置桥接到宿主存储并在写入时上报快照', () => {
+    const { boot, parent, window } = bootstrapHarness()
+    parent.postMessage.mockClear()
+    boot(undefined, undefined, {
+      storage: { 'ejs-settings': '{"volume":0.4}', 'other': 'ignored' }
+    })
+    expect(window.localStorage.getItem('ejs-settings')).toBe('{"volume":0.4}')
+    expect(window.localStorage.getItem('other')).toBeNull()
+    window.localStorage.setItem('ejs-1-nes-game.nes-settings', '{"controlSettings":{"0":{"0":{"value":88}}}}')
+    expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      source: 'multi-emulator-frame', type: 'storage',
+      entries: expect.objectContaining({ 'ejs-1-nes-game.nes-settings': '{"controlSettings":{"0":{"0":{"value":88}}}}' })
+    }), '*')
+    window.localStorage.removeItem('ejs-settings')
+    expect(parent.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'storage',
+      entries: expect.not.objectContaining({ 'ejs-settings': expect.anything() })
+    }), '*')
+  })
+  it('宿主没有快照时从同源原生 localStorage 迁移 ejs- 设置', () => {
+    const { boot, window } = bootstrapHarness()
+    window.localStorage = {
+      length: 2,
+      key: (index: number) => ['ejs-settings', 'unrelated'][index] ?? null,
+      getItem: (key: string) => key === 'ejs-settings' ? '{"volume":0.2}' : 'keep'
+    }
+    boot()
+    expect(window.localStorage.getItem('ejs-settings')).toBe('{"volume":0.2}')
+    expect(window.localStorage.getItem('unrelated')).toBeNull()
+  })
+  it('把插件级默认控制器作为 EmulatorJS 的 defaultControllers 传入', () => {
+    const { boot, construct } = bootstrapHarness()
+    const defaultControllers = { '0': { '0': { value: 88, value2: 'BUTTON_2' } }, '1': {}, '2': {}, '3': {} }
+    boot(undefined, undefined, { defaultControllers })
+    expect(construct).toHaveBeenCalledWith(expect.objectContaining({ defaultControllers }))
   })
   it('gamepad 被权限策略拒绝时 getGamepads 兜底为空，不阻断模拟器构造', () => {
     const denied = new Error('Access to the feature "gamepad" is disallowed by permissions policy.')

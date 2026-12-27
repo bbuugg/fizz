@@ -10,6 +10,21 @@ import { base64ToBytes } from './rom'
 import { LibrarySidebar } from './library'
 import { loadCurrentRuntime } from './load-current-runtime'
 import { messages, type MessageKey } from './messages'
+import { ControlsSettingsView } from './settings'
+import {
+  prepareBootEntries,
+  readFrameStorage,
+  sanitizeFrameEntries,
+  isFrameStorageCustomized,
+  writeFrameStorage
+} from './frame-storage'
+import {
+  DEFAULT_CONTROL_BINDINGS,
+  normalizeDefaultControls,
+  toEmulatorControllers,
+  type DefaultControlMap,
+  type EmulatorControllers
+} from '../controls'
 import type { StoredRom } from '../library'
 import { DEFAULT_J2ME_SIZE, DEFAULT_SYSTEM, J2ME_SIZES, getSystem, type RuntimeId, type SystemId } from '../systems'
 import './multi-emulator.css'
@@ -22,6 +37,14 @@ type RuntimeData = { system: SystemId; kind: RuntimeId; files: Record<string, Ar
 type LoadedData = CoreData | RuntimeData
 type CoreResponse = { system: SystemId; core: string; report: string; base64: string }
 type RuntimeResponse = { runtime: RuntimeId; files: Record<string, string> }
+
+function hostStorage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
 
 function frameHtml(system: SystemId): string {
   switch (getSystem(system).kind) {
@@ -39,6 +62,8 @@ function GameSurface({ ctx }: { ctx: Context }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const readId = useRef(0)
   const runtimeCache = useRef<Map<SystemId, Promise<LoadedData>>>(new Map())
+  const defaultsRef = useRef<DefaultControlMap | null>(null)
+  const appliedControllersRef = useRef<EmulatorControllers>(toEmulatorControllers(DEFAULT_CONTROL_BINDINGS))
   const gameId = typeof ctx.params?.gameId === 'string' ? ctx.params.gameId : ''
   const [pendingSystem, setPendingSystem] = useState<SystemId>(DEFAULT_SYSTEM)
   const [j2meSize, setJ2meSize] = useState<string>(DEFAULT_J2ME_SIZE)
@@ -70,16 +95,28 @@ function GameSurface({ ctx }: { ctx: Context }) {
       if (data.type === 'frame-ready' && !sent) {
         sent = true
         const hostOrigin = window.location.origin
+        const storageId = rom.id ?? gameId
+        const defaults = defaultsRef.current
+        const controllers = defaults ? toEmulatorControllers(defaults) : undefined
+        appliedControllersRef.current = controllers ?? toEmulatorControllers(DEFAULT_CONTROL_BINDINGS)
+        const record = readFrameStorage(hostStorage(), storageId)
+        const entries = prepareBootEntries(record, appliedControllersRef.current)
         const boot = loaded.kind === 'emulatorjs'
           ? {
               source: 'multi-emulator-parent', type: 'boot', rom: rom.bytes, name: rom.name, system: rom.system,
-              core: loaded.core, report: loaded.report, coreBytes: loaded.bytes, language: ctx.i18n.language
+              core: loaded.core, report: loaded.report, coreBytes: loaded.bytes, language: ctx.i18n.language,
+              storage: entries,
+              ...(controllers ? { defaultControllers: controllers } : {})
             }
           : {
               source: 'multi-emulator-parent', type: 'boot', rom: rom.bytes, name: rom.name, system: rom.system,
               runtime: loaded.kind, files: loaded.files, gameId: rom.id, canvasSize: j2meSize, language: ctx.i18n.language
             }
         frameRef.current?.contentWindow?.postMessage(boot, hostOrigin === 'null' || hostOrigin === 'file://' ? '*' : hostOrigin)
+      } else if (data.type === 'storage') {
+        const entries = sanitizeFrameEntries(data.entries)
+        const customized = isFrameStorageCustomized(entries, appliedControllersRef.current)
+        writeFrameStorage(hostStorage(), rom.id ?? gameId, entries, customized)
       } else if (data.type === 'error') {
         setError(typeof data.message === 'string' ? data.message.slice(0, 1000) : 'Emulator error')
       }
@@ -141,8 +178,12 @@ function GameSurface({ ctx }: { ctx: Context }) {
     }
     void (async () => {
       try {
-        const stored = await ctx.rpc<StoredRom>('rom.load', { id: gameId })
+        const [stored, rawDefaults] = await Promise.all([
+          ctx.rpc<StoredRom>('rom.load', { id: gameId }),
+          ctx.rpc<DefaultControlMap | null>('controls.defaults').catch(() => null)
+        ])
         if (cancelled || id !== readId.current) return
+        defaultsRef.current = rawDefaults ? normalizeDefaultControls(rawDefaults) ?? null : null
         const next: Rom = { id: stored.id, name: stored.name, bytes: base64ToBytes(stored.base64), system: stored.system }
         ctx.setTitle?.(stored.name)
         setLoadingGame(false)
@@ -251,6 +292,7 @@ function GameSurface({ ctx }: { ctx: Context }) {
 }
 
 export function render(surfaceId: string, ctx: Context) {
+  if (surfaceId === 'settings') return <ControlsSettingsView ctx={ctx} />
   if (surfaceId === 'sidebar') return <LibrarySidebar ctx={ctx} />
   if (surfaceId === 'game') return <GameSurface ctx={ctx} />
   return null

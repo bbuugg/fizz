@@ -78,6 +78,68 @@ export function getEmulatorHtml(): string {
     } catch (e) {}
   }
 
+  // srcdoc / 沙箱环境里的 localStorage 可能不持久；改为由宿主页面持久化快照，
+  // 每次启动传入，写入时上报（只接管 EmulatorJS 的 ejs-* 键）。
+  function installStorage(initial) {
+    var data = {};
+    if (initial && typeof initial === 'object') {
+      Object.keys(initial).forEach(function (key) {
+        if (typeof initial[key] === 'string' && key.indexOf('ejs-') === 0) data[key] = initial[key];
+      });
+    }
+    if (!Object.keys(data).length) {
+      try {
+        var native = window.localStorage;
+        if (native) {
+          for (var i = 0; i < native.length; i++) {
+            var key = native.key(i);
+            if (typeof key === 'string' && key.indexOf('ejs-') === 0) {
+              var value = native.getItem(key);
+              if (typeof value === 'string') data[key] = value;
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    function sync() {
+      post('storage', { entries: data });
+    }
+    var shim = {
+      getItem: function (key) {
+        key = String(key);
+        return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
+      },
+      setItem: function (key, value) {
+        key = String(key);
+        data[key] = String(value);
+        sync();
+      },
+      removeItem: function (key) {
+        key = String(key);
+        if (Object.prototype.hasOwnProperty.call(data, key)) {
+          delete data[key];
+          sync();
+        }
+      },
+      clear: function () {
+        Object.keys(data).forEach(function (key) { delete data[key]; });
+        sync();
+      },
+      key: function (index) {
+        var keys = Object.keys(data);
+        return index >= 0 && index < keys.length ? keys[index] : null;
+      }
+    };
+    Object.defineProperty(shim, 'length', {
+      get: function () { return Object.keys(data).length; }
+    });
+    try {
+      Object.defineProperty(window, 'localStorage', { configurable: true, get: function () { return shim; } });
+    } catch (e) {
+      try { window.localStorage = shim; } catch (e2) {}
+    }
+  }
+
   window.addEventListener('error', function (event) {
     post('error', { message: (event && event.message) || 'Unknown error' });
   });
@@ -105,6 +167,7 @@ export function getEmulatorHtml(): string {
 
   function boot(data) {
     try {
+      installStorage(data.storage);
       if (typeof window.EmulatorJS !== 'function') throw new Error('EmulatorJS runtime not loaded');
       var romBytes = data.rom instanceof ArrayBuffer ? new Uint8Array(data.rom) : data.rom;
       if (!romBytes || !romBytes.length) throw new Error('Empty ROM');
@@ -147,6 +210,7 @@ export function getEmulatorHtml(): string {
         language: data.language === 'en' ? 'en-US' : 'zh-CN',
         langJson: data.language === 'en' ? {} : CONFIG.locale,
         filePaths: filePaths,
+        defaultControllers: data.defaultControllers,
         alignStartButton: 'center',
         backgroundColor: '#05070d',
         startBtnName: data.language === 'en' ? 'Start Game' : '开始游戏'
