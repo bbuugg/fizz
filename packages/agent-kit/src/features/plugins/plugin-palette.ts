@@ -64,6 +64,7 @@ export function usePluginPaletteContext(context: PluginContext): Pick<AgentPalet
 }
 export const pluginPaletteModule: AgentPaletteModule = {
   id: 'plugins',
+  order: 100,
   resolve({ app, pluginProviders, executePluginItem }) {
     return { providers: pluginProviders.map(view => pluginPaletteProvider(view, app.api, app.activeWorkspaceId ?? undefined, executePluginItem)) }
   },

@@ -161,18 +161,19 @@ describe('命令面板的公共 Dialog 接入', () => {
     f.props.app.sshHosts = [{ id: 'local', kind: 'local', name: 'Local', createdAt: 0, updatedAt: 0 }]
     f.props.app.scripts = [{ id: 'deploy', name: 'Deploy', content: 'echo ok', createdAt: 0, updatedAt: 0 }]
     const before = f.render()
-    expect(results(before).providers).toHaveLength(4)
+    expect(results(before).providers).toHaveLength(3)
+    expect(results(before).providers.map(provider => provider.definition.title)).toEqual(['主机', '脚本', '工具箱'])
     f.props.registry!.unregister('agent')
     const withoutAgent = f.render()
     expect(results(withoutAgent).providers).toHaveLength(3)
     expect(elements(withoutAgent).some(el => (el.props.keywords as string[] | undefined)?.includes('新消息'))).toBe(false)
     f.props.registry!.unregister('hosts')
     const remaining = f.render()
-    expect(results(remaining).providers.map(provider => provider.definition.title)).toEqual(['工具箱', '脚本'])
+    expect(results(remaining).providers.map(provider => provider.definition.title)).toEqual(['脚本', '工具箱'])
     expect(elements(remaining).some(el => (el.props.keywords as string[] | undefined)?.includes('运行'))).toBe(true)
     expect(elements(remaining).some(el => (el.props.keywords as string[] | undefined)?.includes('workspace'))).toBe(true)
     f.props.registry!.register(agentPaletteModule)
-    expect(results(f.render()).providers).toHaveLength(3)
+    expect(results(f.render()).providers).toHaveLength(2)
   })
 })
 
@@ -189,11 +190,25 @@ function escape(root: ReturnType<typeof CommandPalette>) {
   return event
 }
 describe('插件命令面板导航与搜索', () => {
-  it('内建会话搜索向统一列表提供会话图标', () => {
+  it('会话仅保留专用搜索入口，并与新建工作区归到快捷操作，不再聚合会话结果', () => {
     const f = fixture()
-    f.props.app.api = {} as NonNullable<typeof f.props.app.api>
-    const provider = results(f.render()).providers.find(provider => JSON.parse(provider.key)[2] === 'builtin:conversation-search')!
-    expect(provider.itemIcon?.({ id: 'chat', path: ['chat'], title: '会话', kind: 'action' })).toBe('conversation')
+    f.props.app.activeWorkspaceId = 'workspace'
+    f.props.app.conversations = [{ id: 'chat', title: '不应直接出现', workspaceId: 'workspace' }] as typeof f.props.app.conversations
+    const root = f.render()
+    expect(results(root).providers.some(provider => JSON.parse(provider.key)[2] === 'builtin:conversation-search')).toBe(false)
+    const entries = elements(root).filter(el => el.type === CommandItem)
+    expect(entries.some(el => (el.props.keywords as string[] | undefined)?.includes('不应直接出现'))).toBe(false)
+    const quick = elements(root).find(el => el.props.heading === '快捷操作')!
+    const quickEntries = elements(quick).filter(el => el.type === CommandItem)
+    expect(quickEntries.some(el => (el.props.keywords as string[] | undefined)?.includes('查找会话'))).toBe(true)
+    expect(quickEntries.some(el => (el.props.keywords as string[] | undefined)?.includes('workspace'))).toBe(true)
+  })
+  it('有主机时也不再提供 SSH 隧道入口', () => {
+    const f = fixture()
+    f.props.app.sshHosts = [{ id: 'local', kind: 'local', name: 'Local', createdAt: 0, updatedAt: 0 }]
+    const entries = elements(f.render()).filter(el => el.type === CommandItem)
+    expect(entries.some(el => (el.props.keywords as string[] | undefined)?.includes('隧道'))).toBe(false)
+    expect(entries.some(el => (el.props.keywords as string[] | undefined)?.includes('host'))).toBe(true)
   })
   it('搜索词来自输入框，不会被方向键选择的命令 ID 污染；动态命中跳过二次过滤', () => {
     const f = fixture()
@@ -214,7 +229,7 @@ describe('插件命令面板导航与搜索', () => {
     const first = f.render()
     ;(input(first).onValueChange as (value: string) => void)('全局词')
     const rootResults = results(f.render())
-    const provider = rootResults.providers[0]!
+    const provider = rootResults.providers.find(provider => provider.definition.title === '工具箱')!
     rootResults.onPage(provider, [], '工具箱')
     expect(f.render().props.title).toBe('工具箱')
     ;(input(f.render()).onValueChange as (value: string) => void)('json')
@@ -236,8 +251,9 @@ describe('插件命令面板导航与搜索', () => {
     setPluginPaletteProviders([paletteView])
     const f = fixture()
     const first = results(f.render())
-    first.onPage(first.providers[0]!, [], '工具箱')
-    results(f.render()).onPage(first.providers[0]!, ['text'], '文本工具')
+    const provider = first.providers.find(provider => provider.definition.title === '工具箱')!
+    first.onPage(provider, [], '工具箱')
+    results(f.render()).onPage(provider, ['text'], '文本工具')
     setPluginPaletteProviders([])
     f.render()
     f.commit()
@@ -253,7 +269,7 @@ describe('插件命令动作闸口', () => {
     const f = fixture()
     const rpc = vi.fn(async () => ({ ok: true }))
     f.props.app = { ...f.props.app, api: { pluginRpc: rpc }, permissionMode: 'confirm', sessionId: 'session', activeWorkspaceId: 'workspace' } as unknown as typeof f.props.app
-    return { ...f, rpc, provider: results(f.render()).providers[0]! }
+    return { ...f, rpc, provider: results(f.render()).providers.find(provider => provider.definition.title === '工具箱')! }
   }
   it('确认后走原 RPC，带原工作区且不创建会话', async () => {
     const f = ready()
@@ -293,7 +309,7 @@ describe('插件命令动作闸口', () => {
     const current = f.render()
     await f.provider.execute(item)
     expect(f.rpc).not.toHaveBeenCalled()
-    await results(current).providers[0]!.execute(item)
+    await results(current).providers.find(provider => provider.definition.title === '工具箱')!.execute(item)
     expect(f.rpc).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'another-workspace' }))
   })
   it('旧修订的搜索行不能借用新修订的适配器执行', async () => {
@@ -303,7 +319,7 @@ describe('插件命令动作闸口', () => {
     const current = f.render()
     await f.provider.execute(item)
     expect(f.rpc).not.toHaveBeenCalled()
-    await results(current).providers[0]!.execute(item)
+    await results(current).providers.find(provider => provider.definition.title === '工具箱')!.execute(item)
     expect(f.rpc).toHaveBeenCalledOnce()
   })
   it('确认期间注销再登记插件适配模块，不把旧确认用于新身份', async () => {

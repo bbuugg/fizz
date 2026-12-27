@@ -62,6 +62,8 @@ export interface PaletteContribution {
 }
 export interface PaletteModule<C> {
   id: string
+  /** 展示顺序，默认 0；插件适配模块后置，不依赖注册先后。 */
+  order?: number
   /** 纯解析：每次渲染读取最新上下文，不在这里注册、发请求或调用 hooks。 */
   resolve: (context: C, actions: PaletteActions) => PaletteContribution
 }

@@ -4,6 +4,7 @@
  * key = 中文原文；未翻译的条目自动回落到中文。
  */
 export const COMMON: Record<string, string> = {
+  '快捷操作': 'Quick actions',
   'Windows 目录联接': 'Windows junction',
   '硬链接': 'Hard link',
   '硬链接数': 'Hard link count',

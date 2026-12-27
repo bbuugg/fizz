@@ -18,6 +18,9 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
 }))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (text: string) => text }))
 import { CommandPaletteSearch } from './CommandPaletteSearch'
+import { WorkspaceBadge } from './WorkspaceBadge'
+import { Archive, MessageSquare } from 'lucide-react'
+import { CommandList } from '@fizz/ui/command'
 import type { AgentApi } from '@fizz/agent-client/api'
 import type { ConversationSearchHit, ConversationSummary } from '@fizz/contracts/agent-api'
 function text(node: ReactNode): string {
@@ -30,14 +33,41 @@ function fixture() {
   const search = vi.fn<AgentApi['searchConversations']>()
   const lifetime = new AbortController()
   const props = { active: true, lifetime: lifetime.signal, api: { searchConversations: search } as unknown as AgentApi, keyword: 'needle',
-    conversations: [title('title', 'needle title'), title('next', 'next title')], workspaces: [], onKeywordChange: vi.fn(), onBack: vi.fn(), onOpenHit: vi.fn() }
+    conversations: [title('title', 'needle title'), title('next', 'next title')], workspaces: [] as Parameters<typeof CommandPaletteSearch>[0]['workspaces'], onKeywordChange: vi.fn(), onBack: vi.fn(), onOpenHit: vi.fn() }
   const render = () => { hooks.cursor = 0; hooks.pending = []; return CommandPaletteSearch(props) as ReactElement }
   const commit = () => hooks.pending.forEach(effect => effect())
   return { props, lifetime, search, render, commit }
 }
 beforeEach(() => { hooks.values = []; hooks.effects = []; vi.useFakeTimers() })
 afterEach(() => { hooks.effects.forEach(effect => effect?.cleanup?.()); vi.clearAllTimers(); vi.useRealTimers() })
+function nodes(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+  return Children.toArray(node).flatMap(child => isValidElement<Record<string, unknown>>(child) ? [child, ...nodes(child.props.children as ReactNode)] : [])
+}
 describe('progressive conversation search page', () => {
+  it('归档与未归档会话均复用工作区图标，缺失工作区回退会话图标，归档只保留文字', () => {
+    const f = fixture()
+    f.props.conversations = [title('active', 'needle active'), { ...title('archived', 'needle archived'), archivedAt: 2 }, { ...title('missing', 'needle missing'), workspaceId: 'missing', archivedAt: 2 }]
+    f.props.workspaces = [{ id: 'w', name: 'Project', iconData: 'data:image/png;base64,icon' }] as typeof f.props.workspaces
+    const root = f.render()
+    const elements = nodes(root)
+    expect(elements.filter(el => el.type === WorkspaceBadge).map(el => [el.props.name, el.props.iconData])).toEqual([
+      ['Project', 'data:image/png;base64,icon'], ['Project', 'data:image/png;base64,icon'],
+    ])
+    expect(elements.filter(el => el.type === MessageSquare)).toHaveLength(1)
+    expect(elements.filter(el => el.type === Archive)).toHaveLength(0)
+    expect(text(root).match(/已归档/g)).toHaveLength(2)
+  })
+  it('专用搜索页把宿主滚动引用接到真实列表，换词不靠重挂列表丢失导航现场', () => {
+    const f = fixture()
+    const listRef = { current: null }
+    const props = { ...f.props, listRef }
+    const render = () => { hooks.cursor = 0; hooks.pending = []; return CommandPaletteSearch(props) }
+    const first = nodes(render()).find(el => el.type === CommandList)!
+    expect(first.props.ref).toBe(listRef)
+    props.keyword = 'next'
+    const next = nodes(render()).find(el => el.type === CommandList)!
+    expect(next.key).toBe(first.key)
+  })
   it('防抖前已有标题，正文结果到达后补齐', async () => {
     const f = fixture()
     f.search.mockResolvedValue([body])

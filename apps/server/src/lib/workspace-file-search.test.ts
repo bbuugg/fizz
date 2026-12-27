@@ -5,6 +5,8 @@
  * - 匹配方式退化（区分大小写 / 只认完整文件名 / 不会跨字符）→ 敲一半就没了；
  * - 忽略规则没跟上文件树（`node_modules` 里几万个文件把结果条数占满）；
  * - 排序把深层的先给出来（用户总在找最近的那一个）；
+ * - glob 的单层 / 多层、字符集合与分支匹配不能退化成字面量或绕过忽略 / 工作区边界；
+ * - glob 的末段纯文本支持前缀补全，不能要求文件名输完才有候选；
  * - 清单被截断却不吭声（界面就永远不说「只有前 N 个」）。
  *
  * 用假 backend（内存树）而不是真 fs：这条逻辑只跟 `readDir` / `ignoreChecker` 打交道，
@@ -74,6 +76,100 @@ const TREE: Tree = {
   node_modules: [file('EventRegistration.js'), file('lodash.js')],
   dist: [file('bundle.js')]
 }
+
+describe('searchWorkspaceFiles glob', () => {
+  const tree: Tree = {
+    '': [dir('app'), dir('nested'), dir('node_modules'), file('index.php')],
+    app: [file('index.php'), dir('home'), dir('admin'), dir('.hidden')],
+    'app/home': [file('index.php'), file('index.thp'), dir('deep')],
+    'app/home/deep': [file('index.php')],
+    'app/admin': [file('index.php'), file('index.js')],
+    'app/.hidden': [file('index.php')],
+    nested: [dir('app')],
+    'nested/app': [dir('home')],
+    'nested/app/home': [file('index.php')],
+    node_modules: [file('index.php')]
+  }
+  const paths = async (query: string) =>
+    (await searchWorkspaceFiles(fakeBackend(tree), query, { kind: 'file' })).entries.map(hit => hit.path)
+
+  it('星号只匹配一层，含斜杠的模式锚定工作区根', async () => {
+    expect(await paths('APP/*/INDEX.PHP')).toEqual([
+      'app/home/index.php', 'app/admin/index.php', 'app/.hidden/index.php'
+    ])
+  })
+
+  it('末段文件名未输完时仍返回候选，不跨过单星号限定的层级', async () => {
+    const backend = fakeBackend({
+      '': [dir('apps')],
+      apps: [dir('web'), dir('server'), file('index.ts')],
+      'apps/web': [file('index.html'), file('other.ts'), dir('deep')],
+      'apps/server': [file('index.ts')],
+      'apps/web/deep': [file('index.ts')]
+    })
+    const result = await searchWorkspaceFiles(backend, 'apps/*/inde')
+    expect(result.entries.map(hit => hit.path)).toEqual([
+      'apps/web/index.html', 'apps/server/index.ts'
+    ])
+  })
+
+  it('glob 后的目录名也支持前缀补全和目录筛选', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(tree), 'app/*/de', { kind: 'dir' })
+    expect(result.entries).toEqual([{ path: 'app/home/deep', name: 'deep', kind: 'dir' }])
+  })
+
+  it('显式写出的问号仍只匹配一个字符，不隐式拓宽模式', async () => {
+    expect(await paths('app/home/index.?')).toEqual([])
+  })
+
+  it('双星号匹配零层和多层，兼容 Windows 路径分隔符', async () => {
+    expect(await paths('app\\**\\index.php')).toEqual([
+      'app/index.php', 'app/home/index.php', 'app/admin/index.php',
+      'app/.hidden/index.php', 'app/home/deep/index.php'
+    ])
+  })
+
+  it('不带斜杠的 glob 在任意目录匹配文件名，不破坏已有忽略规则', async () => {
+    expect(await paths('*.php')).toEqual(await paths('**/*.php'))
+    expect(await paths('*.php')).toContain('index.php')
+    expect(await paths('*.php')).not.toContain('node_modules/index.php')
+  })
+
+  it('支持问号、字符集合与花括号分支', async () => {
+    expect(await paths('app/{home,admin}/index.[pt]h?')).toEqual([
+      'app/home/index.php', 'app/home/index.thp', 'app/admin/index.php'
+    ])
+    expect(await paths('app/home/index.[!p]hp')).toEqual(['app/home/index.thp'])
+  })
+
+  it('glob 同样支持目录筛选与分页提示', async () => {
+    const result = await searchWorkspaceFiles(fakeBackend(tree), 'app/*', { kind: 'dir', limit: 1 })
+    expect(result.entries).toEqual([{ path: 'app/home', name: 'home', kind: 'dir' }])
+    expect(result.truncated).toBe(true)
+  })
+
+  it('远端工作区复用相同的 glob 语义', async () => {
+    const backend = fakeBackend(tree)
+    const result = await searchWorkspaceFiles({ ...backend, kind: 'remote' }, 'app/*/index.php')
+    expect(result.entries.map(hit => hit.path)).toEqual([
+      'app/home/index.php', 'app/admin/index.php', 'app/.hidden/index.php'
+    ])
+  })
+
+  it('模式不作为真实路径直查，不能绕过工作区边界', async () => {
+    const backend = fakeBackend(tree)
+    backend.stat = vi.fn(async () => ({ type: 'file' as const, size: 10 }))
+    expect((await searchWorkspaceFiles(backend, 'app/*/missing.php')).entries).toEqual([])
+    expect((await searchWorkspaceFiles(backend, '../**/*.php')).entries).toEqual([])
+    expect(backend.stat).not.toHaveBeenCalled()
+  })
+
+  it('未闭合模式不抛异常，复杂分支超限时安全返回空结果', async () => {
+    expect(await paths('app/[')).toEqual([])
+    expect(await paths('app/{home,admin')).toEqual([])
+    expect(await paths('app/{home,admin,a,b,c,d,e,f,g,h}{,0,1,2,3,4,5,6,7,8}/*.php')).toEqual([])
+  })
+})
 
 describe('searchWorkspaceFiles', () => {
   it('类型筛选在分页前生效，精确路径也不能绕过筛选', async () => {

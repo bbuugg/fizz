@@ -7,8 +7,8 @@
  * （Esc 拦截必须挂在 Radix 的 onEscapeKeyDown 上，所以搜索词的状态提升到那里）。
  */
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { useEffect, useState } from 'react'
-import { ArrowLeft, Archive, Loader2, MessageSquare } from 'lucide-react'
+import { useEffect, useState, type RefObject } from 'react'
+import { ArrowLeft, Loader2, MessageSquare } from 'lucide-react'
 import type { ConversationSearchHit } from '@fizz/contracts/agent-api'
 import {
   CommandGroup,
@@ -18,6 +18,7 @@ import {
 } from '@fizz/ui/command'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { conversationTitleHits, mergeConversationSearchHits } from '@fizz/agent-kit/shared/lib/conversation-search'
+import { WorkspaceBadge } from './WorkspaceBadge'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 
 /** 输入停顿多久才真的发请求（与侧栏搜索一致） */
@@ -32,6 +33,7 @@ export function CommandPaletteSearch({
   workspaces,
   onKeywordChange,
   onBack,
+  listRef,
   onOpenHit
 }: {
   /** 可能为 null（尚未连上服务端）；此时只显示已有摘要的标题命中。 */
@@ -43,11 +45,12 @@ export function CommandPaletteSearch({
   conversations: AgentApp['conversations']
   /** 搜索词：真源在 CommandPalette（Esc「先清词再返回」要读它） */
   keyword: string
-  /** 工作区清单：结果行右侧标注会话属于哪个项目 */
+  /** 工作区清单：结果图标与紧随标题的项目名称。 */
   workspaces: AgentApp['workspaces']
   onKeywordChange: (next: string) => void
   /** 返回根级命令列表（输入行左侧的返回按钮） */
   onBack: () => void
+  listRef?: RefObject<HTMLDivElement | null>
   /** 点一条结果：打开那个会话（调用方负责关面板） */
   onOpenHit: (hit: ConversationSearchHit) => void
 }) {
@@ -93,6 +96,7 @@ export function CommandPaletteSearch({
             <ArrowLeft className="size-4" />
           </button>
         }
+        aria-label={t('搜索会话…')}
         placeholder={t("搜索会话…")}
         value={keyword}
         onValueChange={onKeywordChange}
@@ -104,7 +108,7 @@ export function CommandPaletteSearch({
           ) : undefined
         }
       />
-      <CommandList className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
+      <CommandList ref={listRef} style={{ overflowAnchor: 'none' }} className="min-h-0 max-h-[min(24rem,calc(85dvh_-_7rem))] flex-1">
         {/* cmdk 不再按标题二次过滤；先展示当前词的标题，再补正文，不沿用旧词结果。 */}
         {!trimmed ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
@@ -114,7 +118,8 @@ export function CommandPaletteSearch({
           <CommandGroup heading={t('会话')}>
             {results.map((hit) => {
               const key = hit.conversationId
-              const workspaceName = workspaces.find((w) => w.id === hit.workspaceId)?.name
+              const workspace = workspaces.find((w) => w.id === hit.workspaceId)
+              const workspaceName = workspace?.name
               return (
                 <CommandItem
                   key={key}
@@ -122,21 +127,16 @@ export function CommandPaletteSearch({
                   keywords={[hit.title, workspaceName].filter((s): s is string => !!s)}
                   onSelect={() => onOpenHit(hit)}
                 >
-                  {/* 归档会话仍然能被搜到 —— 给个标记，否则点开一个侧栏里看不见的会话会以为搜错了 */}
-                  {hit.archived ? (
-                    <Archive aria-label={t('已归档')} />
-                  ) : (
-                    <MessageSquare />
-                  )}
+                  {workspace ? <WorkspaceBadge name={workspace.name} iconData={workspace.iconData} className="size-4 shrink-0" /> : <MessageSquare aria-hidden="true" />}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate">{hit.title || t('未命名会话')}</span>
+                      {workspaceName && <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">
+                        {workspaceName}
+                      </span>}
                       {hit.archived && (
                         <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{t('已归档')}</span>
                       )}
-                      <span className="ml-auto max-w-32 shrink-0 truncate text-xs text-muted-foreground">
-                        {workspaceName}
-                      </span>
                     </div>
                     {hit.where === 'message' && (
                       <p className="truncate text-xs text-muted-foreground">

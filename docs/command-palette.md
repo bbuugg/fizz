@@ -11,8 +11,8 @@
 | `packages/agent-kit/src/shell/PaletteProviderResults.tsx` | 同步预览、异步防抖、分页、取消、错误隔离与结果缓存 |
 | `packages/agent-kit/src/shared/lib/agent-palette.ts` | Agent 工作台上下文及默认注册表 |
 | `packages/agent-kit/src/shell/AgentCommandPalette.tsx` | 三端共用装配点与最新上下文注入 |
-| `features/chat/agent-palette.tsx` | 会话命令、即时标题 / 异步正文搜索、专用会话搜索页 |
-| `features/hosts/host-palette.tsx` | 主机入口、搜索、分组页、SSH 隧道动作 |
+| `features/chat/agent-palette.tsx` | 快捷操作组的新建 / 搜索会话入口；标题即时、正文异步的专用搜索页（根页不列会话） |
+| `features/hosts/host-palette.tsx` | 主机入口、搜索、分组页（不含 SSH 隧道入口） |
 | `features/scripts/script-palette.tsx` | 脚本入口、搜索、分组页与既有运行对话框入口 |
 | `features/chat/workspace-palette.tsx` | 新建工作区、本地 / 远端目录选择流程 |
 | `features/plugins/plugin-palette.ts` | 插件声明适配、动态上下文与插件动作安全校验 |
@@ -46,6 +46,7 @@ const unregister = registerPaletteModule({
 unregister()
 ```
 
+- 模块可声明 `order`（默认 `0`，升序，同值保持注册顺序）；插件适配模块为 `100`，内置数据源在插件前。根级先显示快捷命令，再显示数据源；匹配只决定是否显示，不用模糊分数打乱分组顺序。
 - 在装配时注册一次，**不要在渲染或随 token 变化的 effect 中反复注册**。`resolve(context, actions)` 是纯函数，每次渲染读取最新业务状态和本地化文案；其中不要调用 hooks、发请求或注册其他模块。
 - 同一注册表内重复 ID 会明确报错，避免悄悄覆盖另一个模块。注销函数幂等，不会误删之后登记的同名模块。
 - 同名模块注销再登记会获得新身份，不能继承旧页面、旧回调或旧搜索缓存。
@@ -85,6 +86,7 @@ unregister()
 
 - `render` 返回 React 组件节点，不直接调用 hooks；真正需要 hooks 的逻辑放进组件。
 - 页面通过 `props.actions.push/back/run` 导航或执行；输入绑定 `query/onQueryChange`，列表使用 `listRef`，返回按钮使用 `leading`。
+- 修改搜索词（含 Esc 清空）会清除旧选中并将列表归顶；普通重渲染和异步结果补齐不强制归顶，返回上一层仍恢复该层现场。专用会话搜索使用工作区图标与紧随标题的工作区名；找不到工作区才回退会话图标，归档仅保留原文字标记。
 - 异步页面应遵循 `props.active`，在关闭 / 离开时清理请求。`actions.signal` 表示模块生命周期，适用于系统目录选择器等跨越面板关闭的异步流程。
 - 参数只在面板这次生命周期内存活，不进 URL 或持久化。远端目录源可作为参数保存，不需要往外壳增加 `remote-dir` 业务分支。
 - 祖先页面失效会撤回其所有后代，并恢复最近可用父页的搜索词、选中项及滚动现场。没有有效父页则回根级。

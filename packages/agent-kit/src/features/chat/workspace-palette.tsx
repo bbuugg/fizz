@@ -13,7 +13,7 @@ export const workspacePaletteModule: AgentPaletteModule = {
   id: 'workspaces',
   resolve({ app, t, workspaceAdd }, actions) {
     return {
-      commands: [{ id: 'add', group: t('工作区'), title: t('新建工作区'), icon: <FolderPlus aria-hidden="true" />, page: true,
+      commands: [{ id: 'add', group: t('快捷操作'), title: t('新建工作区'), icon: <FolderPlus aria-hidden="true" />, page: true,
         keywords: ['workspace', 'project', 'new', 'add', 'import', '工作区', '项目', '新建', '添加', '导入'], execute: () => actions.push('add') }],
       page: (id, params) => {
         if (id === 'add') return { id, title: t('新建工作区'), description: t('选择文件夹、从 Git 导入、连接远端服务器或新建容器型项目'),

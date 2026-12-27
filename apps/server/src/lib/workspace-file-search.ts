@@ -5,11 +5,15 @@
  * 直查，模糊搜索没有结果时再限频刷新清单。
  *
  * 匹配口径（与文件树的忽略规则一致，`node_modules` / `dist` 里的东西不会挤满结果）：
- * - 查询里带 `/` → 按**相对路径**子串匹配（`src/api/` 就是精确到目录）；
+ * - 查询含 `*` / `?` / `[` / `{` → glob：带 `/` 锚定工作区相对路径，否则匹配任意层级文件名；
+ *   `*` 不跨目录，`**` 跨零层或多层，支持字符集合与花括号分支；
+ *   末段为纯文本时按前缀补全（例如末段 `inde` 自动补成 `inde*`）；
+ * - 普通查询里带 `/` → 按**相对路径**子串匹配（`src/api/` 就是精确到目录）；
  * - 否则 → 按**文件名**做子序列匹配（`evreg` 能命中 `EventRegistration.php`），
  *   分数照顾「匹配起点靠前 + 跳字少 + 文件名短」；
  * - 查询为空 = 列最浅的一批文件（刚敲下 `@` 时给一片可选的东西）。
  */
+import { Minimatch } from 'minimatch'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
 import { buildWorkspaceFileIndex, getWorkspaceFileIndex, refreshOnMiss } from './workspace-file-index'
@@ -75,6 +79,31 @@ export function scoreHit(hit: FsSearchHit, needle: string): number | null {
   return scoreSubsequence(hit.name.toLowerCase(), needle)
 }
 
+const hasGlob = (query: string): boolean => /[*?\[{]/.test(query)
+
+/** 每次查询只编译一次；不开 extglob / 顶层否定，避免普通路径意外变成高级表达式。 */
+function globMatcher(query: string): Minimatch | null {
+  // 查询来自不可信输入，限制长度与分支展开量，不能让交互搜索放大成巨量分支。
+  if (query.length > 4096) return null
+  try {
+    const matcher = new Minimatch(query, {
+      dot: true,
+      nocase: true,
+      matchBase: !query.includes('/'),
+      nocomment: true,
+      nonegate: true,
+      noext: true,
+      braceExpandMax: 64,
+      maxGlobstarRecursion: 64
+    })
+    // 库在展开上限处截断；不能把截断后的部分模式冒充完整查询结果。
+    return matcher.globSet.length >= 64 ? null : matcher
+  } catch {
+    // 输入中间态或超出复杂度限制的模式都不能把搜索接口打成 500。
+    return null
+  }
+}
+
 interface Scored {
   hit: FsSearchHit
   score: number
@@ -94,12 +123,20 @@ export function rankWorkspaceFiles(
 ): FsSearchResult {
   const max = Math.max(1, Math.min(FILE_SEARCH_LIMIT, limit))
   const needle = query.trim().toLowerCase()
+  const glob = hasGlob(needle)
+  // 这是输入补全而非命令行过滤：中间目录可用 glob，末段纯文本不必输完整。
+  // 末段已有通配符时尊重显式规则，不能把 `index.?` 扩成 `index.?*`。
+  const tail = needle.slice(needle.lastIndexOf('/') + 1)
+  const pattern = glob && !hasGlob(tail) ? `${needle}*` : needle
+  const matcher = glob ? globMatcher(pattern) : null
   const scored: Scored[] = []
   if (!needle) {
     for (const hit of entries) scored.push({ hit, score: 0, depth: depthOf(hit.path) })
   } else {
     for (const hit of entries) {
-      const score = scoreHit(hit, needle)
+      const score = glob
+        ? (matcher?.match(hit.path) ? hit.path.length : null)
+        : scoreHit(hit, needle)
       if (score !== null) scored.push({ hit, score, depth: depthOf(hit.path) })
     }
   }
@@ -182,9 +219,10 @@ export async function searchWorkspaceFiles(
   const index = cached ?? await buildWorkspaceFileIndex(backend)
   // 先按类型筛选再取前 N 条，避免大量同名文件挤掉目录（反之亦然）。
   // 补全到已知目录后限定搜索范围，避免同名嵌套目录挤占结果。
+  const glob = hasGlob(needle)
   const prefix = needle.slice(0, needle.lastIndexOf('/'))
   const rank = (snapshot: typeof index) => {
-    const scoped = needle.includes('/') && snapshot.entries.some(hit => hit.kind === 'dir' && hit.path === prefix)
+    const scoped = !glob && needle.includes('/') && snapshot.entries.some(hit => hit.kind === 'dir' && hit.path === prefix)
     const entries = snapshot.entries.filter(hit =>
       (!options.kind || hit.kind === options.kind) && (!scoped || hit.path.startsWith(`${prefix}/`))
     )
@@ -195,7 +233,7 @@ export async function searchWorkspaceFiles(
 
   // 普通模糊词命中时不为每个字符增加 SSH 往返。显式路径应优先于同名后缀或相似结果。
   const explicit = /[\\/]/.test(query) || needle.includes('.')
-  if (!needle.endsWith('/') && (explicit || !result.entries.length) &&
+  if (!glob && !needle.endsWith('/') && (explicit || !result.entries.length) &&
       !result.entries.some(hit => hit.path === needle)) {
     const exact = await lookupPath(backend, needle)
     if (exact && (!options.kind || exact.kind === options.kind)) {

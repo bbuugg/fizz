@@ -41,6 +41,7 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
   const [selection, setSelection] = useState('')
   const listRef = useRef<HTMLDivElement | null>(null)
   const pendingRestore = useRef<Saved | undefined>(undefined)
+  const pendingQueryReset = useRef(false)
   const resultCache = useRef<PaletteResultCache>(new Map())
   const resolved = useRef<Array<{ registration: PaletteRegistration<C>; contribution: PaletteContribution }>>([])
   const currentFrame = useRef<Frame>(ROOT)
@@ -52,13 +53,22 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
   useEffect(() => {
     if (open && !wasOpen.current) {
       setStack(initialStack()); setKeyword(''); setRootQuery(''); setSelection('')
-      pendingRestore.current = undefined; resultCache.current.clear()
+      pendingRestore.current = undefined; pendingQueryReset.current = false; resultCache.current.clear()
     }
     wasOpen.current = open
     // 初始入口只在打开时使用，业务上下文变化不重置导航。
   }, [open, initialPage, registry])
 
+  const changeQuery = (value: string, root = false) => {
+    pendingRestore.current = undefined
+    pendingQueryReset.current = true
+    setSelection('')
+    if (listRef.current) listRef.current.scrollTop = 0
+    if (root) setRootQuery(value)
+    else setKeyword(value)
+  }
   const restore = (previous: Frame) => {
+    pendingQueryReset.current = false
     const saved = previous.saved ?? { query: '', selection: '', scrollTop: 0 }
     pendingRestore.current = saved
     setKeyword(previous.kind === 'root' ? '' : saved.query)
@@ -68,6 +78,7 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
   const push = (next: Frame, query = '') => {
     const page = currentFrame.current
     const saved = { query: page.kind === 'root' ? rootQuery : keyword, selection, scrollTop: listRef.current?.scrollTop ?? 0 }
+    pendingQueryReset.current = false
     pendingRestore.current = undefined; setKeyword(query); setSelection('')
     setStack(previous => [...previous.slice(0, -1), { ...previous[previous.length - 1]!, saved }, next])
   }
@@ -95,7 +106,8 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
       run: action => { if (available()) { onOpenChange(false); void perform(action) } },
     }
   }
-  resolved.current = registrations.map(registration => ({ registration, contribution: registration.module.resolve(context, actionsFor(registration)) }))
+  resolved.current = [...registrations].sort((a, b) => (a.module.order ?? 0) - (b.module.order ?? 0))
+    .map(registration => ({ registration, contribution: registration.module.resolve(context, actionsFor(registration)) }))
   const providers: PaletteProvider[] = resolved.current.flatMap(({ registration, contribution }) => (contribution.providers ?? []).map(provider => {
     const key = scopedPaletteProviderKey(registration, provider)
     const latest = () => currentRegistry.current === registry && !registration.signal.aborted
@@ -141,6 +153,12 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
       scopedPaletteProviderKey(entry.registration, raw) === provider.key))
     if (current) push({ kind: 'provider', providerKey: provider.key, path, title, owner: current.registration.token })
   }
+  // 仅用户改词时在新内容上归顶；子级先完成返回恢复，也不能被父级 effect 再清零。
+  useEffect(() => {
+    if (!pendingQueryReset.current) return
+    pendingQueryReset.current = false
+    if (listRef.current) listRef.current.scrollTop = 0
+  }, [rootQuery, keyword])
   const restorePosition = (values: string[]) => {
     const saved = pendingRestore.current
     if (!saved || (saved.selection && !values.includes(saved.selection))) return
@@ -167,7 +185,7 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
   const description = customPage?.description ?? (page.kind === 'provider' ? t('搜索当前模块及其下级命令') : t('搜索并执行命令'))
   const leading = <Button variant="ghost" size="icon-sm" className="-ml-1 shrink-0" aria-label={t('返回')} onClick={back}><ArrowLeft className="size-4" /></Button>
   const pageProps: PalettePageProps | undefined = custom && page.kind === 'page' ? {
-    active: open && !invalid, params: page.params, query: keyword, onQueryChange: setKeyword, leading,
+    active: open && !invalid, params: page.params, query: keyword, onQueryChange: value => changeQuery(value), leading,
     actions: actionsFor(custom.registration), listRef,
   } : undefined
   const commands = resolved.current.flatMap(({ registration, contribution }) => (contribution.commands ?? []).map(command => ({
@@ -180,6 +198,15 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
     else groups.set(command.command.group, [command])
   }
   const alwaysVisible = new Set(commands.filter(entry => entry.command.alwaysVisible).map(entry => entry.value))
+  // cmdk 会按分数重排分组。异步挂载的内置组也必须排在已挂载的插件组前，不能只调整 JSX 顺序。
+  const providerRanks = providers.map((provider, index) => ({
+    itemPrefix: `palette:${JSON.stringify([provider.key]).slice(0, -1)},`,
+    controlPrefix: `palette:${provider.key}:`, score: 1 / (index + 2),
+  }))
+  const rootFilter = (value: string, search: string, keywords?: string[]) => {
+    if (value.startsWith('palette:')) return providerRanks.find(rank => value.startsWith(rank.itemPrefix) || value.startsWith(rank.controlPrefix))?.score ?? 1
+    return alwaysVisible.has(value) || defaultFilter('', search, keywords) > 0 ? 1 : 0
+  }
   const execute = (registration: PaletteRegistration<C>, id: string) => {
     if (!alive.current || !openRef.current || currentRegistry.current !== registry || registration.signal.aborted) return
     const command = resolved.current.find(entry => entry.registration.token === registration.token)?.contribution.commands?.find(entry => entry.id === id)
@@ -193,24 +220,23 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
   ]
   return <CommandDialog open={open} onOpenChange={onOpenChange} title={title} description={description}
     showCloseButton={false} className="sm:max-w-[480px]" commandProps={{
-      ...(page.kind === 'root' ? { filter: (value, search, keywords) => value.startsWith('palette:') || alwaysVisible.has(value) ? 1 : defaultFilter('', search, keywords) } : {}),
+      ...(page.kind === 'root' ? { filter: rootFilter } : {}),
       ...((page.kind === 'provider' || customPage?.shouldFilter === false) ? { shouldFilter: false } : {}),
       value: selection, onValueChange: setSelection,
       onKeyDown: event => { if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) pendingRestore.current = undefined },
       onPointerMove: () => { pendingRestore.current = undefined },
     }} onEscapeKeyDown={event => {
       if (page.kind === 'root') {
-        if (rootQuery.trim()) { event.preventDefault(); setRootQuery(''); pendingRestore.current = undefined }
+        if (rootQuery.trim()) { event.preventDefault(); changeQuery('', true) }
       } else {
         event.preventDefault()
-        if (keyword.trim()) setKeyword('')
+        if (keyword.trim()) changeQuery('')
         else back()
       }
     }}>
     {page.kind === 'root' ? <>
-      <CommandInput placeholder={t('输入命令名称…')} aria-label={t('搜索并执行命令')} value={rootQuery} onValueChange={value => { pendingRestore.current = undefined; setRootQuery(value) }} maxLength={256} autoFocus />
-      <CommandList ref={listRef} className={LIST_CLASS}>
-        <PaletteProviderResults providers={providers} cache={resultCache.current} query={rootQuery} root active={open} onPage={onPage} onReady={restorePosition} />
+      <CommandInput placeholder={t('输入命令名称…')} aria-label={t('搜索并执行命令')} value={rootQuery} onValueChange={value => changeQuery(value, true)} maxLength={256} autoFocus />
+      <CommandList ref={listRef} className={LIST_CLASS} style={{ overflowAnchor: 'none' }}>
         <CommandEmpty>{t('没有匹配的命令。')}</CommandEmpty>
         {[...groups].map(([group, entries]) => <CommandGroup key={group} heading={group}>{entries.map(({ registration, command, value }) =>
           <CommandItem key={value} value={value} keywords={[command.title, ...(command.keywords ?? [])]} onSelect={() => execute(registration, command.id)}>
@@ -218,10 +244,11 @@ export function CommandPalette<C>({ registry, context, open, onOpenChange, initi
             {command.detail != null && <span className="max-w-40 truncate text-xs text-muted-foreground">{command.detail}</span>}
             {command.shortcut && <CommandShortcut>{command.shortcut}</CommandShortcut>}{command.page && <ChevronRight />}
           </CommandItem>)}</CommandGroup>)}
+        <PaletteProviderResults providers={providers} cache={resultCache.current} query={rootQuery} root active={open} onPage={onPage} onReady={restorePosition} />
       </CommandList>
     </> : page.kind === 'provider' ? <>
-      <CommandInput leading={leading} aria-label={t('搜索当前模块及其下级命令')} placeholder={t('搜索当前模块…')} value={keyword} onValueChange={setKeyword} maxLength={256} autoFocus />
-      <CommandList ref={listRef} className={LIST_CLASS}>
+      <CommandInput leading={leading} aria-label={t('搜索当前模块及其下级命令')} placeholder={t('搜索当前模块…')} value={keyword} onValueChange={value => changeQuery(value)} maxLength={256} autoFocus />
+      <CommandList ref={listRef} className={LIST_CLASS} style={{ overflowAnchor: 'none' }}>
         {currentProvider && <PaletteProviderResults providers={[currentProvider]} cache={resultCache.current} scopeTitle={title} path={page.path} query={keyword} active={open} onPage={onPage} onReady={restorePosition} />}
       </CommandList>
     </> : customPage && pageProps ? <div key={JSON.stringify([page.moduleId, page.pageId, stack.length])} className="contents">{customPage.render(pageProps)}</div> : null}
