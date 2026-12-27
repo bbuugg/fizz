@@ -87,8 +87,9 @@ export function DesktopSettingsPanel({
       ])
     },
     back: () => setStack((prev) => prev.slice(0, -1)),
-    stacked: false
-  }), [selectTab, stackTab, tab])
+    stacked: false,
+    platform
+  }), [platform, selectTab, stackTab, tab])
 
   return (
     <div className={cn('flex min-h-0 flex-1 gap-2 pr-2', className)}>

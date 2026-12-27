@@ -156,8 +156,9 @@ export function MobileSettingsPanel({
     },
     back: () => setStack((prev) => prev.slice(0, -1)),
     // 面板自己画当前层级的标题栏（子页标题 / 返回由它统一提供），内容里不再重复画
-    stacked: true
-  }), [selectTab, stackTab, tab])
+    stacked: true,
+    platform
+  }), [platform, selectTab, stackTab, tab])
   /**
    * 是否停在「菜单」这一层。选中项 `tab` **不跟着重置** —— 从某项退回来再进去，
    * 还停在原来那一项上。

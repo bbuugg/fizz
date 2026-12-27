@@ -109,7 +109,8 @@ export function MobileSettingsDetailPage({
     openSubpage: (nextSubpage, target) =>
       onPushPage(tab, target.title, { subpage: nextSubpage, params: target.params }),
     back: onBack,
-    stacked: true
+    stacked: true,
+    platform: 'mobile'
   }
   return (
     <div className="flex h-full min-h-0 w-full flex-col bg-muted text-foreground">

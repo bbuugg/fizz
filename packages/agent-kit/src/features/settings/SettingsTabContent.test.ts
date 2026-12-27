@@ -13,4 +13,12 @@ describe('PC 设置内容区留白', () => {
   it('两栏布局的内容卡左右和底部留 16px，顶部保持 8px', () => {
     expect(source('DesktopSettingsPanel')).toContain('rounded-lg bg-background p-4 pt-2')
   })
+
+  it('两级布局把宿主 platform 原样带进导航上下文，窄屏 web 不能冒充手机宿主', () => {
+    // `stacked` 只表示两级导航形态，窄屏 web 也会走它；手机专属按钮 / 布局看 platform。
+    for (const file of ['MobileSettingsPanel', 'DesktopSettingsPanel']) {
+      const content = source(file)
+      expect(content).toContain('platform\n  }), [platform, selectTab, stackTab, tab])')
+    }
+  })
 })

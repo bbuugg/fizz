@@ -1424,8 +1424,14 @@ export function PluginsPanel({
     description: string | undefined
   ): string | undefined => localizePluginText(i18n, language, 'description', description) || undefined
   const navigation = useSettingsNavigation()
-  /** 手机页面栈：顶栏自带返回键，安装 / 刷新入口挂到公共顶栏右侧 */
-  const stacked = navigation.stacked
+  /**
+   * 是否手机宿主：手机页面栈顶栏自带返回键，安装 / 刷新入口挂到公共顶栏右侧，
+   * 列表用手机单列卡片布局。
+   *
+   * ⚠️ 不能拿 `navigation.stacked` 判断：窄屏 web / desktop 的两级布局同样是 stacked，
+   * 但按钮要继续用组名右侧的普通图标按钮、列表保持桌面栅格。手机专属分支只看 platform。
+   */
+  const mobileHost = navigation.platform === 'mobile'
   const [data, setData] = useState<PluginsResponse | null>(null)
   const [loading, setLoading] = useState(false)
   /** 最近一次读取失败的原因：用来区分「还在加载」与「加载完了但失败」 */
@@ -2486,7 +2492,7 @@ export function PluginsPanel({
                 >
                   <Copy className="size-3.5" />
                 </button>
-                {!stacked && (
+                {!mobileHost && (
                   <button
                     type="button"
                     aria-label={tr('在文件管理器中打开插件目录 {dir}', { dir: configPlugin.dir })}
@@ -2689,7 +2695,7 @@ export function PluginsPanel({
         }}
       />
 
-      {stacked && (
+      {mobileHost && (
         <SettingsPageHeaderPortal side="right">
           <LiquidGlassButton
             tone="contrast"
@@ -2718,7 +2724,7 @@ export function PluginsPanel({
         </SettingsPageHeaderPortal>
       )}
 
-      {!stacked && (
+      {!mobileHost && (
         <div className="flex items-center justify-between gap-2 px-1">
           <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
           <div className="flex shrink-0 items-center gap-1">
@@ -2807,7 +2813,7 @@ export function PluginsPanel({
         </div>
       )}
 
-      {stacked ? (
+      {mobileHost ? (
         plugins.length > 0 && (
           /* 与技能列表一致：分组标题 + 一张圆角卡片，搜索框和列表行都放在卡片里 */
           <SettingsGroup

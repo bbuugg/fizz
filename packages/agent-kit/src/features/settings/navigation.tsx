@@ -8,6 +8,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { SettingsSubpageHeader } from '@fizz/ui/settings-navigation'
+import type { SettingsPlatform } from '@fizz/agent-kit/features/settings/types'
 
 export interface SettingsSubpageTarget {
   /** 子页顶栏标题（手机栈页头 / 桌面内联页头都用它） */
@@ -26,8 +27,16 @@ export interface SettingsNavigationValue {
   /**
    * 当前宿主用外层页面栈承载每一级（手机）：每个子页已经是独立栈页并带公共顶栏
    * `MobileSubpageHeader`，内容里不再重复画 `SettingsSubpageHeader`。
+   *
+   * ⚠️ 窄屏 web / desktop 的两级布局也是 `stacked: true`（由面板自己画标题栏），
+   * 所以**不能用它判断「手机专属」**，那要看 `platform`。
    */
   stacked: boolean
+  /**
+   * 当前宿主平台。与导航形态 `stacked` 正交：窄屏 web 同样是 stacked 两级布局，
+   * 但不是手机宿主要用普通按钮 / 桌面列表形态；手机专属操作据此区分。
+   */
+  platform: SettingsPlatform
 }
 
 const SettingsNavigationContext = createContext<SettingsNavigationValue | null>(null)
@@ -50,7 +59,8 @@ const NOOP_NAVIGATION: SettingsNavigationValue = {
   openTab: () => {},
   openSubpage: () => {},
   back: () => {},
-  stacked: false
+  stacked: false,
+  platform: 'desktop'
 }
 
 /** 子页里取跳转动作；没有宿主（单测 / 独立渲染）时给一个空实现。 */

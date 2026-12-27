@@ -38,7 +38,8 @@ vi.mock('./navigation', () => ({
     back: () => {
       navigation.stack.pop()
     },
-    stacked: false
+    stacked: false,
+    platform: 'desktop'
   })
 }))
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
