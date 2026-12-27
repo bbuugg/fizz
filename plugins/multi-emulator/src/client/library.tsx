@@ -10,7 +10,7 @@ import { downloadSavedRom } from './download'
 import type { MessageKey } from './messages'
 
 export function RomLibrary({ ctx, busy, onLoad }: {
-  ctx: Context; busy: boolean; onLoad: (rom: { name: string; bytes: ArrayBuffer; system: SystemId }) => void
+  ctx: Context; busy: boolean; onLoad: (rom: { id?: string; name: string; bytes: ArrayBuffer; system: SystemId }) => void
 }) {
   const tr = ctx.i18n.t as (key: MessageKey) => string
   const [entries, setEntries] = useState<SavedRom[]>([])
@@ -56,7 +56,7 @@ export function RomLibrary({ ctx, busy, onLoad }: {
         if (action === 'download') {
           downloadSavedRom(stored, triggerBlobDownload)
           ctx.notify.success(tr('已发起 ROM 下载'))
-        } else onLoad({ name: stored.name, bytes: base64ToBytes(stored.base64), system: stored.system })
+        } else onLoad({ id: stored.id, name: stored.name, bytes: base64ToBytes(stored.base64), system: stored.system })
       }
     } catch {
       if (alive.current) setError(tr('游戏库操作失败，请刷新后重试'))

@@ -7,15 +7,17 @@ import { acceptsEmulatorOrigin, getEmulatorHtml } from './emulator-html'
 import { getDosHtml } from './dos-html'
 import { getFlashHtml } from './flash-html'
 import { getJ2meHtml } from './j2me-html'
-import { base64ToBytes, bytesToBase64, validateRomFile } from './rom'
+import { base64ToBytes, validateRomFile } from './rom'
+import { saveRom } from './upload-rom'
 import { RomLibrary } from './library'
+import { loadCurrentRuntime } from './load-current-runtime'
 import { messages, type MessageKey } from './messages'
 import { ALL_ROM_EXTENSIONS, DEFAULT_J2ME_SIZE, DEFAULT_SYSTEM, J2ME_SIZES, SYSTEMS, getSystem, isSystemId, resolveRomSystem, type RuntimeId, type SystemId } from '../systems'
 import './multi-emulator.css'
 
 export { messages }
 type Translate = (key: MessageKey) => string
-type Rom = { name: string; bytes: ArrayBuffer; system: SystemId }
+type Rom = { id?: string; name: string; bytes: ArrayBuffer; system: SystemId }
 type CoreData = { system: SystemId; kind: 'emulatorjs'; core: string; report: string; bytes: ArrayBuffer }
 type RuntimeData = { system: SystemId; kind: RuntimeId; files: Record<string, ArrayBuffer> }
 type LoadedData = CoreData | RuntimeData
@@ -83,7 +85,7 @@ function NesEmulator({ ctx }: { ctx: Context }) {
             }
           : {
               source: 'multi-emulator-parent', type: 'boot', rom: rom.bytes, name: rom.name, system: rom.system,
-              runtime: loaded.kind, files: loaded.files, canvasSize: j2meSize, language: ctx.i18n.language
+              runtime: loaded.kind, files: loaded.files, gameId: rom.id, canvasSize: j2meSize, language: ctx.i18n.language
             }
         frameRef.current?.contentWindow?.postMessage(boot, hostOrigin === 'null' || hostOrigin === 'file://' ? '*' : hostOrigin)
       } else if (data.type === 'error') {
@@ -117,20 +119,17 @@ function NesEmulator({ ctx }: { ctx: Context }) {
   async function openRom(next: Rom, id: number) {
     setError('')
     setLoadingCore(true)
-    try {
-      const nextLoaded = await loadRuntime(next.system)
-      if (id !== readId.current) return
-      setSelectedSystem(next.system)
-      setLoaded(nextLoaded)
-      setRom(next)
-      setReplay(value => value + 1)
-    } catch {
-      if (id !== readId.current) {
-        ctx.notify.error(tr(getSystem(next.system).kind === 'emulatorjs' ? '加载模拟器核心失败，请重试' : '加载运行时失败，请重试'))
-      }
-    } finally {
-      if (id === readId.current) setLoadingCore(false)
+    const result = await loadCurrentRuntime(() => loadRuntime(next.system), () => id === readId.current)
+    if (result.status === 'stale') return
+    setLoadingCore(false)
+    if (result.status === 'error') {
+      ctx.notify.error(tr(getSystem(next.system).kind === 'emulatorjs' ? '加载模拟器核心失败，请重试' : '加载运行时失败，请重试'))
+      return
     }
+    setSelectedSystem(next.system)
+    setLoaded(result.data)
+    setRom(next)
+    setReplay(value => value + 1)
   }
 
   const loadFile = async (file: File) => {
@@ -144,14 +143,16 @@ function NesEmulator({ ctx }: { ctx: Context }) {
     try {
       const bytes = await file.arrayBuffer()
       if (id !== readId.current) return
+      let gameId: string | undefined
       try {
-        await ctx.rpc('rom.save', { name: file.name, base64: bytesToBase64(bytes), system })
+        const saved = await saveRom(ctx.rpc, { name: file.name, bytes, system }, () => id === readId.current)
+        gameId = saved.id
         if (id === readId.current) ctx.notify.success(tr('ROM 已保存到游戏库'))
       } catch {
         if (id === readId.current) ctx.notify.error(tr('ROM 保存失败（库满或网络异常），本次仍可游玩；请稍后重新导入。'))
       }
       if (id !== readId.current) return
-      await openRom({ name: file.name, bytes, system }, id)
+      await openRom({ id: gameId, name: file.name, bytes, system }, id)
     } catch {
       if (id === readId.current) ctx.notify.error(tr('读取 ROM 失败'))
     } finally {

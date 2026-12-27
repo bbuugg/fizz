@@ -17,6 +17,13 @@ function romPath(id: unknown) {
   return `roms/${id}.json`
 }
 
+export function parseRomIdentity(name: unknown, selectedSystem: unknown) {
+  if (typeof name !== 'string' || name.length > 255 || /[\\/\x00-\x1f]/.test(name)) throw new Error('无效的 ROM 文件名')
+  if (selectedSystem !== undefined && selectedSystem !== null && !isSystemId(selectedSystem)) throw new Error('不支持的模拟器平台')
+  const fallback = isSystemId(selectedSystem) ? selectedSystem : DEFAULT_SYSTEM
+  return { name, system: resolveRomSystem(name, fallback) }
+}
+
 export function createRomLibrary(storage: Storage) {
   // 一个插件实例内串行读写，避免并发上传绕过配额或同文件临时路径冲突。
   let pending: Promise<unknown> = Promise.resolve()
@@ -41,15 +48,12 @@ export function createRomLibrary(storage: Storage) {
     list: () => serial(list),
     save: (payload: unknown) => serial(async () => {
       const input = payload as { name?: unknown; base64?: unknown; system?: unknown } | null
-      if (!input || typeof input.name !== 'string' || input.name.length > 255 || /[\\/\x00-\x1f]/.test(input.name)) throw new Error('无效的 ROM 文件名')
-      if (input.system !== undefined && input.system !== null && !isSystemId(input.system)) throw new Error('不支持的模拟器平台')
-      const fallback = isSystemId(input.system) ? input.system : DEFAULT_SYSTEM
-      const system = resolveRomSystem(input.name, fallback)
-      const base64 = input.base64
+      const { name, system } = parseRomIdentity(input?.name, input?.system)
+      const base64 = input?.base64
       if (typeof base64 !== 'string' || base64.length > 4 * Math.ceil(MAX_ROM_BYTES / 3)) throw new Error('ROM 文件过大')
       if (!base64 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw new Error('无效的 ROM 数据')
       const bytes = Buffer.from(base64, 'base64')
-      const problem = validateRomFile({ name: input.name, size: bytes.length }, system)
+      const problem = validateRomFile({ name, size: bytes.length }, system)
       if (problem) throw new Error(problem)
       const id = createHash('sha256').update(bytes).digest('hex')
       const entries = await list()
@@ -64,7 +68,7 @@ export function createRomLibrary(storage: Storage) {
         return existing
       }
       if (entries.length >= 128 || entries.reduce((sum, entry) => sum + entry.size, 0) + bytes.length > MAX_LIBRARY_BYTES) throw new Error('ROM 库已满，请删除不需要的游戏')
-      const rom: StoredRom = { id, name: input.name, size: bytes.length, savedAt: new Date().toISOString(), system, base64 }
+      const rom: StoredRom = { id, name, size: bytes.length, savedAt: new Date().toISOString(), system, base64 }
       await storage.writeJson(romPath(id), rom)
       await storage.writeJson(`roms/${id}.meta.json`, metadata(rom))
       return metadata(rom)

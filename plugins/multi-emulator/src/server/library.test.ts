@@ -1,7 +1,9 @@
 /** 防止 ROM 库退回浏览器临时存储、路径穿越、并发写入丢失、平台丢失和无界上传。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRomLibrary } from './library'
-import { MAX_LIBRARY_BYTES, MAX_ROM_BYTES, type StoredRom } from '../library'
+import { createRomUploads } from './rom-uploads'
+import { saveRom } from '../client/upload-rom'
+import { MAX_LIBRARY_BYTES, MAX_ROM_BYTES, ROM_CHUNK_BYTES, type StoredRom } from '../library'
 
 const state = vi.hoisted(() => ({ files: new Map<string, unknown>() }))
 vi.mock('node:fs/promises', () => ({
@@ -24,6 +26,40 @@ const upload = (value = 'test ROM', extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => { state.files.clear() })
 describe('server ROM library', () => {
+  it('round-trips client chunks through upload sessions and the library without changing bytes or identity', async () => {
+    const library = createRomLibrary(mockStorage())
+    const uploads = createRomUploads(library.save)
+    const rpc = async (method: string, payload?: unknown) => {
+      switch (method) {
+        case 'rom.upload.begin': return uploads.begin(payload)
+        case 'rom.upload.chunk': return uploads.chunk(payload)
+        case 'rom.upload.finish': return uploads.finish(payload)
+        case 'rom.upload.cancel': return uploads.cancel(payload)
+        default: throw new Error(`Unexpected RPC: ${method}`)
+      }
+    }
+    // 跨过一片边界，且不能被 3 整除，覆盖每片 base64 各自补位后的重组。
+    const bytes = Uint8Array.from({ length: ROM_CHUNK_BYTES + 7 }, (_, index) => index % 251)
+    const rom = { name: 'game.jar', system: 'j2me' as const, bytes: bytes.buffer }
+    try {
+      const saved = await saveRom(rpc, rom, () => true)
+      const repeated = await saveRom(rpc, rom, () => true)
+      expect(repeated.id).toBe(saved.id)
+      expect(await library.list()).toEqual([saved])
+      expect(saved).toMatchObject({ name: rom.name, system: 'j2me', size: bytes.length })
+      expect(saved).not.toHaveProperty('base64')
+      const stored = await library.load(saved.id)
+      expect(Buffer.compare(Buffer.from(stored.base64, 'base64'), Buffer.from(bytes))).toBe(0)
+      // 完整收齐也不能绕过持久库配额，失败后仍能建立新会话。
+      const fullId = 'f'.repeat(64)
+      state.files.set(`/data/roms/${fullId}.meta.json`, {
+        id: fullId, name: 'full.nes', size: MAX_LIBRARY_BYTES, savedAt: '2026-01-01', system: 'nes'
+      })
+      await expect(saveRom(rpc, { ...rom, bytes: new Uint8Array([1, 2, 3]).buffer }, () => true)).rejects.toThrow('ROM 库已满')
+      const next = uploads.begin({ name: rom.name, system: rom.system, size: 3 })
+      expect(uploads.cancel(next)).toEqual({ ok: true })
+    } finally { uploads.dispose() }
+  })
   it('persists ROMs across library instances and lists metadata without loading ROM bytes', async () => {
     const storage = mockStorage()
     const saved = await createRomLibrary(storage).save(upload())

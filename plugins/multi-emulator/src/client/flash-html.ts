@@ -5,6 +5,8 @@
  * iframe 内解压 WASM 并把 Ruffle 的 WASM 请求重定向到 Blob URL，
  * SWF 作为 Blob URL 交给 player.load，CSP 禁止外部网络访问。
  */
+import { runtimeControlsHtml, runtimeControlsCss, runtimeControlsScript } from './runtime-controls'
+
 const SCRIPT_CLOSE = /<\/script/gi
 
 function escapeForScript(source: string): string {
@@ -63,7 +65,7 @@ export function getFlashHtml(): string {
           var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
           // Ruffle 先按 publicPath 解析出 wasm 文件名，再全局 fetch；这里按文件名命中并返回本地 WASM。
           window.fetch = function (input, init) {
-            var url = typeof input === 'string' ? input : (input && input.url) || '';
+            var url = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';
             var base = url.split(/[?#]/)[0].split('/').pop();
             if (/^ruffle_web.*\\.wasm$/i.test(base)) {
               return Promise.resolve(new Response(wasmBlob, {
@@ -96,6 +98,14 @@ export function getFlashHtml(): string {
           player.style.width = '100%';
           player.style.height = '100%';
           container.appendChild(player);
+          player.tabIndex = 0;
+          window.__setEmulatorKeySink(function (key, pressed) {
+            if (pressed && key.focus) player.focus();
+            player.dispatchEvent(new KeyboardEvent(pressed ? 'keydown' : 'keyup', {
+              key: key.key, code: key.code, keyCode: key.keyCode, which: key.keyCode,
+              bubbles: true, composed: true, cancelable: true
+            }));
+          });
           try {
             player.addEventListener('FSCommand:navigate', function (event) {
               event.preventDefault();
@@ -116,7 +126,7 @@ export function getFlashHtml(): string {
             autoplay: 'on',
             unmuteOverlay: 'hidden',
             allowNetworking: 'internal',
-            allowScriptAccess: 'sameDomain',
+            allowScriptAccess: false,
             allowFullscreen: true,
             fullscreenEnabled: true
           }).then(function () {
@@ -154,10 +164,12 @@ export function getFlashHtml(): string {
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
 #ruffle-container { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 #ruffle-container ruffle-player { width: 100% !important; height: 100% !important; display: block; }
+${runtimeControlsCss}
 </style>
 </head>
 <body>
-<div id="ruffle-container"></div>
+<div id="runtime-stage"><div id="runtime-screen"><div id="ruffle-container"></div></div>${runtimeControlsHtml}</div>
+<script>${escapeForScript(runtimeControlsScript)}</script>
 <script>${escapeForScript(bootstrap)}</script>
 </body>
 </html>`

@@ -29,10 +29,10 @@
 - 打开插件，在首页选择平台（仅压缩包需要），选择或拖入 ROM 文件。
 - EmulatorJS 平台点击模拟器里的「开始游戏」；DOS / Flash / J2ME 导入后自动启动。
 - 键盘方向键移动，Z / X / Enter 等常用映射由 EmulatorJS 按平台自动配置，可在模拟器菜单里调整；DOS / Flash / J2ME 主要使用方向键、Enter / 空格与数字键，触屏设备提供对应虚拟按键。
-- 工具栏支持返回游戏库、更换 ROM、重新开始和全屏。导入的文件会通过 JSON + base64 上传，并持久化到宿主分配的插件数据目录中的 `roms/`；相同内容自动去重（同一内容按不同平台重新上传会更新平台记录）。
+- 工具栏支持返回游戏库、更换 ROM、重新开始和全屏。导入的文件会通过 JSON + base64 上传（每片 1 MiB，逐片等待确认），并持久化到宿主分配的插件数据目录中的 `roms/`；相同内容自动去重（同一内容按不同平台重新上传会更新平台记录）。
 - 首页优先展示已保存的游戏卡片（带平台标识），每款游戏提供「开始游戏」「下载 ROM」「删除」。下载保留上传时的文件名和原始二进制内容；ZIP 不会重新压缩。点击「游戏库」可从游戏返回首页选择其它游戏。
 - 首页游戏库可刷新，并提供 itch.io NES 分类和 Morphcat Games 官方发布页入口。换设备连接**同一个 Fizz 服务端**即可载入或下载，无需重复上传；独立部署之间不会自动同步。旧版仅在浏览器临时打开、未保存到服务端的 ROM，需要重新导入一次。
-- 服务端限制单文件 32 MiB，整个库最多 128 个文件、256 MiB 原始 ROM 数据（base64 落盘有约 1/3 的额外空间开销）。同一服务端的使用者共享此库，不按客户端或会话隔离；请仅上传有权使用的 ROM。保存失败会提示，本次仍可在当前浏览器游玩，但不会获得跨设备能力。
+- 服务端限制单文件 32 MiB，整个库最多 128 个文件、256 MiB 原始 ROM 数据（base64 落盘有约 1/3 的额外空间开销）。分片暂存同时最多 2 个文件，每个文件闲置 5 分钟后回收；上传失败会尝试显式取消，完整收齐才交给游戏库保存。同一服务端的使用者共享此库，不按客户端或会话隔离；请仅上传有权使用的 ROM。保存失败会提示，本次仍可在当前浏览器游玩，但不会获得跨设备能力。
 - **ROM 文件跨设备可用不代表游戏进度同步**：存档、按键设置等仍由各运行时在浏览器本地管理，是否可用取决于浏览器存储权限。删除服务端 ROM 不会删除浏览器进度存档。
 
 ## 实现
@@ -40,8 +40,8 @@
 - EmulatorJS 的脚本、样式、解压 worker、语言包内联到 `client.js`，无 CDN 运行依赖；各平台压缩 WASM 核心（`vendor/emulatorjs/cores/<core>-legacy-wasm.data`）与构建报告（`vendor/emulatorjs/reports/<core>.json`）由插件服务端通过 `core.load` RPC 按需返回，不内联进客户端 bundle。
 - DOS / Flash / J2ME 的运行时文件随插件放在 `vendor/jsdos`、`vendor/ruffle`、`vendor/j2me`，由插件服务端通过 `runtime.load` RPC 返回；平台白名单集中在 `src/systems.ts`，服务端只接受白名单里的 id，文件名和路径不来自请求。
   - DOS：`js-dos.js` + `wdosbox.js` 与同一版本的 `wdosbox.wasm.gz`（启动时在 iframe 内解压并把 `wdosbox.js` / `wdosbox.wasm.js` 的 XHR 映射到 Blob URL）。
-  - Flash：`ruffle.js` + `ruffle_web_bg.wasm.gz`（启动时解压并把 Ruffle 的 WASM `fetch` 映射到 Blob URL；MVP 版 WASM 同样映射到标准版）。
-  - J2ME：运行时文件含哈希校验清单，iframe 内为每个文件建立 Blob URL 并拦截 XHR / fetch / script / link / worker / AudioWorklet 的相对路径加载；LibAdlMidi 的 `import.meta.url` 与 `document.currentScript` 路径在生成 Blob 前改写。清单里的 SRI 不会用于 Blob 脚本。
+  - Flash：`ruffle.js` + `ruffle_web_bg.wasm.gz`（启动时解压并把 Ruffle 的 WASM `fetch` 映射到 Blob URL，兼容字符串、URL 与 Request；MVP 版 WASM 同样映射到标准版）。禁用 SWF 脚本访问，DOS / Flash 共用触屏方向、动作与数字按键，失焦或取消手势时释放按键。
+  - J2ME：运行时文件含哈希校验清单，iframe 内为每个文件建立 Blob URL 并拦截 XHR / fetch / script / link / worker / AudioWorklet 的相对路径加载；LibAdlMidi 的 `import.meta.url` 与 `document.currentScript` 路径在生成 Blob 前改写。清单里的 SRI 不会用于 Blob 脚本。JAR 使用无冒号的稳定虚拟路径映射到 Blob，以兼容上游的 JAR 列表解析与本地存档标识。
 - 游戏在 `srcdoc` iframe 中运行。为了支持 Blob worker 和 IndexedDB，iframe 允许同源；这不是执行不可信 JS 的安全隔离。仅加载固定的模拟器与运行时代码，ROM 作为字节数据传入。
 - 父子窗口通信校验具体窗口与同源身份；`srcdoc` 用 `window.origin` 读取继承的安全源，不能用值为 `"null"` 的 `location.origin`。桌面端 `file://` 下宿主与消息事件的来源可能分别为 `file://` / `null`（与 office-viewer 同一口径），按宿主来源兼容这两种不透明来源。ROM 与核心/运行时在父页面通过插件 RPC 保存或载入，再作为字节数据发送至游戏 iframe。所有 iframe 的 CSP 均阻止外部网络连接，自动更新检查由插件适配层禁用。
 - 游戏运行中若浏览器拒绝保持屏幕常亮等权限，只记录警告，不会遮住正常游戏；其它运行错误仍报告失败。

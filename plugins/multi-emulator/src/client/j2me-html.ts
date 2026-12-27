@@ -111,11 +111,11 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #download-screen { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.72); }
 .loading-overlay-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 20px; border-radius: 10px; background: #1c1c1e; color: #fff; font-size: 13px; }
 .loading-progress-bar { width: 180px; height: 6px; accent-color: #0a84ff; }
-#splash-screen, #midlet-selector-screen { position: absolute; inset: 0; z-index: 25; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #000; color: #fff; }
+#splash-screen, #midlet-selector-screen { position: absolute; inset: 0; z-index: 25; display: none; flex-direction: column; align-items: center; justify-content: center; background: #000; color: #fff; }
 #main2 { position: absolute; left: 0; right: 0; bottom: 0; z-index: 35; padding: 6px; background: #111; }
 .text-editor { width: 100%; box-sizing: border-box; min-height: 32px; padding: 6px 8px; border: 1px solid #444; border-radius: 6px; background: #222; color: #fff; font-size: 14px; }
 #background-screen { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
-#exit-screen { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.86); color: #fff; font-size: 14px; }
+#exit-screen { position: absolute; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.86); color: #fff; font-size: 14px; }
 #lcdui-overlay-container { position: absolute; z-index: 20; overflow: hidden; pointer-events: none; }
 #lcdui-overlay-container > .visible { pointer-events: auto; }
 #lcdui-overlay-container > form, #lcdui-overlay-container > .lcdui-textbox, #lcdui-overlay-container > .lcdui-list, #lcdui-overlay-container > .lcdui-alert { position: absolute; inset: 0; margin: 0; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg-card, #1c1c1e); color: var(--text-primary, #fff); font-size: 14px; }
@@ -148,6 +148,9 @@ export function getJ2meHtml(): string {
   const bootstrap = String.raw`
 (function () {
   var runtimePaths = {};
+  // 上游只在真正退出 / 选择 MIDlet 时显式显示这些节点，初始不能被 ID 规则顶开。
+  document.getElementById('exit-screen').style.display = 'none';
+  document.getElementById('midlet-selector-screen').style.display = 'none';
   function post(type, payload) {
     try { parent.postMessage(Object.assign({ source: 'multi-emulator-frame', type: type }, payload || {}), '*'); } catch (e) {}
   }
@@ -370,8 +373,12 @@ export function getJ2meHtml(): string {
       installUrlMapping();
       var canvasSize = String(data.canvasSize || 'size-240x320');
       var romUrl = blobUrl(data.rom, 'application/java-archive');
+      // 上游用冒号分隔 JAR 列表；Blob URL 只能放在映射表，不能直接作为配置值。
+      // 稳定的游戏路径也让 RMS 存档在重启后仍能找到（不用随机 Blob UUID 做身份）。
+      var jarPath = 'games/' + encodeURIComponent(String(data.gameId || data.name || 'game.jar'));
+      runtimePaths[jarPath] = romUrl;
       window.javaGameConfig = {
-        jars: romUrl,
+        jars: jarPath,
         jad: '',
         canvasSize: canvasSize,
         gameresize: 'resize-auto',

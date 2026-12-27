@@ -2,12 +2,19 @@ import type { Context } from '@fizz/plugin-sdk/server'
 import { loadCoreAssets } from './src/server/core-assets'
 import { loadRuntimeAssets } from './src/server/runtime-assets'
 import { createRomLibrary } from './src/server/library'
+import { createRomUploads } from './src/server/rom-uploads'
 
 export default {
   name: '多平台模拟器',
   apply(ctx: Context) {
     ctx.inject(['rpc', 'storage'], c => {
       const library = createRomLibrary(c.storage)
+      const uploads = createRomUploads(library.save)
+      c.on('dispose', () => uploads.dispose())
+      c.rpc.handle('rom.upload.begin', payload => uploads.begin(payload))
+      c.rpc.handle('rom.upload.chunk', payload => uploads.chunk(payload))
+      c.rpc.handle('rom.upload.finish', payload => uploads.finish(payload))
+      c.rpc.handle('rom.upload.cancel', payload => uploads.cancel(payload))
       c.rpc.handle('rom.list', () => library.list())
       c.rpc.handle('rom.save', payload => library.save(payload))
       c.rpc.handle('rom.load', payload => library.load((payload as { id?: unknown } | null)?.id))

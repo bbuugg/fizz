@@ -1,0 +1,118 @@
+/** 防回归：分片上传不能乱序、越界、绕过配额，未完成/失败/过期的上传不能留下无界内存。 */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createRomUploads } from './rom-uploads'
+import { MAX_ROM_BYTES } from '../library'
+
+const input = { name: 'game.nes', system: 'nes', size: 3 }
+afterEach(() => vi.useRealTimers())
+
+describe('ROM upload sessions', () => {
+  it('按完整字节调用原游戏库保存，继续复用去重和总库配额', async () => {
+    const save = vi.fn(async (value: unknown) => value)
+    const uploads = createRomUploads(save)
+    const { id } = uploads.begin(input)
+    uploads.chunk({ id, offset: 0, base64: 'AQI=' })
+    uploads.chunk({ id, offset: 2, base64: 'Aw==' })
+    expect(await uploads.finish({ id })).toEqual({ name: 'game.nes', system: 'nes', base64: 'AQID' })
+    expect(save).toHaveBeenCalledOnce()
+    expect(() => uploads.chunk({ id, offset: 0, base64: 'AQ==' })).toThrow()
+    uploads.dispose()
+  })
+  it('拒绝乱序、重复和超出声明大小的片段，不允许提前提交', async () => {
+    const save = vi.fn()
+    const uploads = createRomUploads(save)
+    const { id } = uploads.begin(input)
+    expect(() => uploads.chunk({ id, offset: 1, base64: 'AQ==' })).toThrow()
+    uploads.chunk({ id, offset: 0, base64: 'AQI=' })
+    expect(() => uploads.chunk({ id, offset: 0, base64: 'AQI=' })).toThrow()
+    expect(() => uploads.chunk({ id, offset: 2, base64: 'AQI=' })).toThrow()
+    await expect(uploads.finish({ id })).rejects.toThrow()
+    expect(save).not.toHaveBeenCalled()
+    uploads.dispose()
+  })
+  it('限制文件大小、并发暂存量和单片体积，并允许显式取消后重试', () => {
+    const uploads = createRomUploads(vi.fn())
+    expect(() => uploads.begin({ ...input, size: MAX_ROM_BYTES + 1 })).toThrow()
+    expect(() => uploads.begin({ ...input, name: '../a.nes' })).toThrow()
+    expect(() => uploads.begin({ ...input, size: -1 })).toThrow()
+    const first = uploads.begin(input)
+    uploads.begin(input)
+    expect(() => uploads.begin(input)).toThrow()
+    expect(() => uploads.chunk({ id: first.id, offset: 0, base64: 'AAAA'.repeat(1024 * 1024) })).toThrow()
+    uploads.cancel(first)
+    expect(() => uploads.begin(input)).not.toThrow()
+    uploads.dispose()
+  })
+  it('校验 base64、上传标识，并在过期或卸载时回收', () => {
+    vi.useFakeTimers()
+    const uploads = createRomUploads(vi.fn())
+    const { id } = uploads.begin(input)
+    expect(() => uploads.chunk({ id, offset: 0, base64: '!!!!' })).toThrow()
+    expect(() => uploads.chunk({ id: '../x', offset: 0, base64: 'AQ==' })).toThrow()
+    vi.advanceTimersByTime(6 * 60 * 1000)
+    expect(() => uploads.chunk({ id, offset: 0, base64: 'AQ==' })).toThrow()
+    const next = uploads.begin(input)
+    uploads.dispose()
+    expect(() => uploads.chunk({ id: next.id, offset: 0, base64: 'AQ==' })).toThrow()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('有效分片刷新闲置期限，原来的到期时间不能删除活跃上传', async () => {
+    vi.useFakeTimers()
+    const save = vi.fn(async (payload: unknown) => payload)
+    const uploads = createRomUploads(save)
+    try {
+      const upload = uploads.begin(input)
+      vi.advanceTimersByTime(4 * 60 * 1000)
+      uploads.chunk({ ...upload, offset: 0, base64: 'AQI=' })
+      vi.advanceTimersByTime(2 * 60 * 1000)
+      uploads.chunk({ ...upload, offset: 2, base64: 'Aw==' })
+      await expect(uploads.finish(upload)).resolves.toMatchObject({ base64: 'AQID' })
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { uploads.dispose() }
+  })
+  it('提交过程中取消不能提前释放名额或中断已开始的保存', async () => {
+    let complete!: (value: string) => void
+    const save = vi.fn(() => new Promise<string>(resolve => { complete = resolve }))
+    const uploads = createRomUploads(save)
+    try {
+      const upload = uploads.begin(input)
+      uploads.chunk({ ...upload, offset: 0, base64: 'AQID' })
+      const pending = uploads.finish(upload)
+      uploads.begin(input)
+      expect(uploads.cancel(upload)).toEqual({ ok: true })
+      expect(() => uploads.begin(input)).toThrow('过多')
+      complete('saved')
+      await expect(pending).resolves.toBe('saved')
+      expect(save).toHaveBeenCalledOnce()
+      expect(() => uploads.begin(input)).not.toThrow()
+    } finally { uploads.dispose() }
+  })
+  it('卸载后拒绝迟到的上传请求，不能重新分配暂存和定时器', async () => {
+    vi.useFakeTimers()
+    const save = vi.fn()
+    const uploads = createRomUploads(save)
+    const pending = uploads.begin(input)
+    uploads.dispose()
+    uploads.dispose()
+    expect(() => uploads.begin(input)).toThrow('卸载')
+    expect(() => uploads.chunk({ ...pending, offset: 0, base64: 'AQID' })).toThrow()
+    await expect(uploads.finish(pending)).rejects.toThrow()
+    expect(uploads.cancel(pending)).toEqual({ ok: true })
+    expect(save).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('最终保存失败仍释放会话，也不能并发重复提交', async () => {
+    let reject!: (error: Error) => void
+    const save = vi.fn(() => new Promise((_resolve, fail) => { reject = fail }))
+    const uploads = createRomUploads(save)
+    const { id } = uploads.begin(input)
+    uploads.chunk({ id, offset: 0, base64: 'AQID' })
+    const pending = uploads.finish({ id })
+    await expect(uploads.finish({ id })).rejects.toThrow()
+    reject(new Error('library full'))
+    await expect(pending).rejects.toThrow('library full')
+    expect(save).toHaveBeenCalledOnce()
+    expect(() => uploads.chunk({ id, offset: 0, base64: 'AQ==' })).toThrow()
+    uploads.dispose()
+  })
+})

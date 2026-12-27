@@ -5,6 +5,8 @@
  * iframe 内把运行时文件映射为 Blob URL，并拦截 XMLHttpRequest 的相对路径请求，
  * 游戏压缩包则作为 Blob URL 交给 js-dos 的 DosFS.extract 解压。
  */
+import { runtimeControlsHtml, runtimeControlsCss, runtimeControlsScript } from './runtime-controls'
+
 const SCRIPT_CLOSE = /<\/script/gi
 
 function escapeForScript(source: string): string {
@@ -173,8 +175,10 @@ export function getDosHtml(): string {
               URL.revokeObjectURL(romUrl);
               var args = launchArgs(fs, data.name);
               if (!args.length) throw new Error('未找到可执行的 DOS 程序（.exe / .com / .bat）');
-              main(args);
-              post('started');
+              return Promise.resolve(main(args)).then(function (ci) {
+                window.__setEmulatorKeySink(function (key, pressed) { ci.simulateKeyEvent(key.keyCode, pressed); });
+                post('started');
+              });
             }).catch(function (error) {
               post('error', { message: error && error.message ? error.message : String(error) });
             });
@@ -209,10 +213,12 @@ export function getDosHtml(): string {
 <style>
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
 #dos { width: 100%; height: 100%; display: block; }
+${runtimeControlsCss}
 </style>
 </head>
 <body>
-<canvas id="dos"></canvas>
+<div id="runtime-stage"><div id="runtime-screen"><canvas id="dos"></canvas></div>${runtimeControlsHtml}</div>
+<script>${escapeForScript(runtimeControlsScript)}</script>
 <script>${escapeForScript(bootstrap)}</script>
 </body>
 </html>`
