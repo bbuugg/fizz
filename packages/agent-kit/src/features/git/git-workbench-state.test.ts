@@ -1,7 +1,23 @@
 /** 防回归：工作台选择在文件消失时自动落到相邻文件，提交图跨页保留父节点 lane；折叠状态下点搜索要先展开分区。 */
 import { describe, expect, it } from 'vitest'
 import type { GitCommit } from '@fizz/git'
-import { gitGraphRows, nextGitHistorySearchToggle, reconcileGitPreview } from './git-workbench-state'
+import { gitHistoryFrom, gitGraphRows, nextGitHistorySearchToggle, reconcileGitPreview } from './git-workbench-state'
+
+describe('gitHistoryFrom', () => {
+  it('未指定范围时使用当前分支，并随分支切换更新', () => {
+    expect(gitHistoryFrom(null, 'main')).toBe('main')
+    expect(gitHistoryFrom(null, 'feature/work')).toBe('feature/work')
+  })
+  it('尚未加载分支或处于分离头指针时回落 HEAD，而不是全部分支', () => {
+    expect(gitHistoryFrom(null, undefined)).toBe('HEAD')
+    expect(gitHistoryFrom(null, null)).toBe('HEAD')
+  })
+  it('保留显式选择的分支、HEAD 和全部分支范围', () => {
+    expect(gitHistoryFrom('release', 'main')).toBe('release')
+    expect(gitHistoryFrom('HEAD', 'main')).toBe('HEAD')
+    expect(gitHistoryFrom('', 'main')).toBe('')
+  })
+})
 
 describe('reconcileGitPreview', () => {
   const changes = [

@@ -5,6 +5,11 @@ export type GitPreviewTarget =
   | { kind: 'compare'; path: string; from: string; to: string; deleted?: boolean }
   | { kind: 'conflict'; path: string }
 
+/** null 跟随当前分支；空串是显式的全部分支，不能当作缺省值。 */
+export function gitHistoryFrom(selected: string | null, current: string | null | undefined): string {
+  return selected ?? current ?? 'HEAD'
+}
+
 export function gitPreviewKey(target: GitPreviewTarget): string {
   return JSON.stringify(target)
 }

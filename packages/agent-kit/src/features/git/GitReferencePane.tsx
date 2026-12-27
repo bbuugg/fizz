@@ -23,7 +23,7 @@ import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { CommitHoverCard } from './CommitHoverCard'
-import { gitGraphRows, nextGitHistorySearchToggle } from './git-workbench-state'
+import { gitHistoryFrom, gitGraphRows, nextGitHistorySearchToggle } from './git-workbench-state'
 import { readCommitMessage } from './commit-message-text'
 
 export type GitPage = 'changes' | 'history' | 'stashes'
@@ -98,13 +98,17 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
   apiRef.current = api
   const apiReady = Boolean(api)
   const [commits, setCommits] = useState<GitCommit[]>([])
-  const [query, setQuery] = useState({ search: '', author: '', since: '', path: '', from: '' })
-  const [filter, setFilter] = useState(query)
+  // null 跟随当前分支，空串保留给用户显式选择的「全部分支」。只存组件状态，无落盘默认值。
+  const [query, setQuery] = useState({ search: '', author: '', since: '', path: '', from: null as string | null })
+  const [selectedFilter, setFilter] = useState(query)
+  const currentBranch = branches?.current
+  const defaultFrom = gitHistoryFrom(null, currentBranch)
+  const filter = useMemo(() => ({ ...selectedFilter, from: gitHistoryFrom(selectedFilter.from, currentBranch) }), [selectedFilter, currentBranch])
   /** 高级筛选默认折叠，只留搜索 + 筛选；展开后显示作者 / 日期 / 路径 / 分支范围 */
   const [filtersOpen, setFiltersOpen] = useState(false)
   /** 搜索 / 筛选栏默认收起，点标题右侧的搜索按钮展开 */
   const [searchOpen, setSearchOpen] = useState(false)
-  const advancedCount = [filter.author.trim(), filter.since, filter.path.trim(), filter.from && filter.from !== 'HEAD' ? filter.from : ''].filter(Boolean).length
+  const advancedCount = [filter.author.trim(), filter.since, filter.path.trim(), filter.from && filter.from !== defaultFrom ? filter.from : ''].filter(Boolean).length
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -186,8 +190,10 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
     }
   }
   const graph = useMemo(() => gitGraphRows(commits), [commits])
-  const references = [...(branches?.branches ?? []), ...(branches?.remotes ?? []), ...(branches?.tags.map(tag => tag.name) ?? [])]
-  const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value} onValueChange={value => { if (value) change(value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7! min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent>{['HEAD', ...new Set(references)].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
+  // 冒号不是合法 Git 引用字符，用作「全部分支」的 UI 值，不会与真实分支冲突。
+  const allBranchesValue = ':all'
+  const references = [defaultFrom, ...(branches?.branches ?? []), ...(branches?.remotes ?? []), ...(branches?.tags.map(tag => tag.name) ?? [])]
+  const referenceSelect = (value: string, change: (value: string) => void, label: string) => <Select value={value || allBranchesValue} onValueChange={value => { if (value) change(value === allBranchesValue ? '' : value) }}><SelectTrigger variant="muted" aria-label={label} className="h-7! min-w-0 flex-1 text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value={allBranchesValue}>{t('全部分支')}</SelectItem>{[...new Set(['HEAD', ...references])].map(item => <SelectItem key={item} value={item}>{item}</SelectItem>)}</SelectContent></Select>
   /** 搜索栏要分区展开 + searchOpen 才真的看得见；按钮的文案 / 高亮 / 点击都按它走 */
   const searchVisible = open && searchOpen
 
@@ -238,7 +244,7 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
               <DatePicker ariaLabel={t('起始日期')} placeholder={t('起始日期')} value={query.since ? new Date(`${query.since}T00:00:00`) : null} onChange={day => setQuery({ ...query, since: day ? `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}` : '' })} className="h-7 min-w-0 gap-1 px-2! text-xs" />
               <Input variant="muted" aria-label={t('文件路径')} placeholder={t('文件路径')} value={query.path} onChange={event => setQuery({ ...query, path: event.target.value })} className="col-span-2 h-7 text-xs" />
               <div className="col-span-2 flex gap-1">
-                {referenceSelect(query.from || 'HEAD', value => setQuery({ ...query, from: value }), t('历史分支范围'))}
+                {referenceSelect(gitHistoryFrom(query.from, currentBranch), value => setQuery({ ...query, from: value }), t('历史分支范围'))}
                 <Button type="button" variant="outline" className="h-7 shrink-0 px-2 text-xs" onClick={() => { const empty = { search: '', author: '', since: '', path: '', from: '' }; setQuery(empty); setFilter(empty) }}>{t('全部分支')}</Button>
               </div>
             </div>

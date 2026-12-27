@@ -78,7 +78,7 @@ export function StackedSections({
 }) {
   return (
     <div
-      className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", className)}
+      className={cn("no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto", className)}
     >
       {children}
     </div>

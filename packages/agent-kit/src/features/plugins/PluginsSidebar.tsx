@@ -96,7 +96,7 @@ export function PluginsSidebar({
           <Blocks aria-hidden className="size-3.5 shrink-0 [@media(hover:none)]:size-4" />
         </button>
       </div>
-      <div aria-busy={loading} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-1.5">
+      <div aria-busy={loading} className="no-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto px-2 pb-1.5">
         {loading ? (
           <SidebarRowsSkeleton rows={5} variant="plugin" />
         ) : visible.length === 0 ? (
