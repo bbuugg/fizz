@@ -23,7 +23,7 @@
 import type { ModelsService } from '@fizz/plugin'
 import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { activates, discoverServerPlugins, pluginFingerprint } from './plugin-roots'
-import { domain } from './state'
+import { domain, markDirty } from './state'
 import type { PluginModelEntry } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 import { getPluginRuntime } from './plugin-runtime'
@@ -37,6 +37,7 @@ const ID_PREFIX = 'plugin:'
 
 let appliedFingerprint: string | null = null
 let pending: Promise<void> | null = null
+let refreshAgain = false
 
 /** 插件声明 → 领域层的只读配置（补时间戳与来源；apiKey 保持明文，解析时不再解密） */
 function toEntry(
@@ -73,40 +74,54 @@ function toEntry(
 export async function refreshPluginModels(): Promise<void> {
   if (pending) return pending
   const task = (async () => {
-    const descriptors = await discoverServerPlugins()
-    const enabled = descriptors.filter((d) => activates(d, 'onModelDiscovery'))
-    const fingerprint = await pluginFingerprint(enabled)
-    if (fingerprint === appliedFingerprint) return
+    while (true) {
+      // 本轮读取期间若配置 / 运行时有变更（invalidatePluginModels），结束前再按新指纹跑一轮，
+      // 否则保存设置恰好撞上在途刷新时会返回旧快照，调用方也没有下一次重跑机会。
+      refreshAgain = false
+      const descriptors = await discoverServerPlugins()
+      const enabled = descriptors.filter((d) => activates(d, 'onModelDiscovery'))
+      const fingerprint = await pluginFingerprint(enabled)
+      if (fingerprint === appliedFingerprint) return
 
-    const entries: PluginModelEntry[] = []
-    try {
-      for (const descriptor of enabled) {
-        try {
-          const runtime = await getPluginRuntime(descriptor)
-          for (const reg of runtime.models.list()) {
-            entries.push(toEntry(descriptor.id, descriptor.name, reg))
+      const entries: PluginModelEntry[] = []
+      try {
+        for (const descriptor of enabled) {
+          try {
+            const runtime = await getPluginRuntime(descriptor)
+            for (const reg of runtime.models.list()) {
+              entries.push(toEntry(descriptor.id, descriptor.name, reg))
+            }
+          } catch (err) {
+            console.warn(`[models] 插件挂载失败（已跳过）：${descriptor.id}`, err)
+            appLog.warn(
+              'plugin',
+              `插件挂载失败（已跳过）：${descriptor.id}`,
+              err instanceof Error ? (err.stack ?? err.message) : String(err)
+            )
           }
-        } catch (err) {
-          console.warn(`[models] 插件挂载失败（已跳过）：${descriptor.id}`, err)
-          appLog.warn(
-            'plugin',
-            `插件挂载失败（已跳过）：${descriptor.id}`,
-            err instanceof Error ? (err.stack ?? err.message) : String(err)
-          )
         }
+        domain.setExternalModels(entries)
+        appliedFingerprint = fingerprint
+        // 插件模型不进 JsonStore，不会触发 makeLiveStore 的自动标脏；不推快照前端会一直停在旧清单。
+        markDirty(['models', 'health'])
+      } catch (err) {
+        console.warn('[models] 刷新插件模型配置失败（保留上一次的清单）：', err)
+        appLog.warn(
+          'plugin',
+          '刷新插件模型配置失败（保留上一次的清单）',
+          err instanceof Error ? (err.stack ?? err.message) : String(err)
+        )
       }
-      domain.setExternalModels(entries)
-      appliedFingerprint = fingerprint
-    } catch (err) {
-      console.warn('[models] 刷新插件模型配置失败（保留上一次的清单）：', err)
-      appLog.warn(
-        'plugin',
-        '刷新插件模型配置失败（保留上一次的清单）',
-        err instanceof Error ? (err.stack ?? err.message) : String(err)
-      )
+      if (!refreshAgain) return
     }
   })().finally(() => {
     pending = null
+    if (refreshAgain) {
+      refreshAgain = false
+      void refreshPluginModels().catch((err) => {
+        console.warn('[models] 再次刷新插件模型配置失败：', err)
+      })
+    }
   })
   pending = task
   return task
@@ -120,4 +135,5 @@ export async function refreshPluginModels(): Promise<void> {
  */
 export function invalidatePluginModels(): void {
   appliedFingerprint = null
+  if (pending) refreshAgain = true
 }

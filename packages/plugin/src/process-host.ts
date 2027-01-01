@@ -56,6 +56,23 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
       const listenOwnerToken = `child-run-${process.pid}-${++listenOwnerSeq}`
       // 子进程经 hostBridge 建立的宿主侧订阅：进程退出 / 崩溃 / 被停用时必须就地回收，不能残留成孤儿订阅。
       const bridgeCleanups = new Set<() => void>()
+      const modelDisposers: Array<() => void> = []
+      const syncModels = (models: unknown): void => {
+        for (const dispose of modelDisposers.splice(0)) {
+          try { dispose() } catch { /* 回收失败不影响后续同步 */ }
+        }
+        if (!ctx.has('models') || !Array.isArray(models)) return
+        for (const model of models) {
+          if (!model || typeof model !== 'object') continue
+          const source = typeof (model as { source?: unknown }).source === 'string'
+            ? (model as { source: string }).source : undefined
+          try {
+            modelDisposers.push(ctx.models.register(model as any, source ? { source } : {}))
+          } catch (error) {
+            ctx.logger.warn(`插件 ${descriptor.id} 模型快照无效：`, error)
+          }
+        }
+      }
       const stop = (): void => {
         if (stopped) return
         stopped = true
@@ -121,7 +138,11 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
           } else if (event.kind === 'stream' && ctx.has('stream')) ctx.stream.emit(event.event, event.data)
           else if (event.kind === 'speech-refresh' && ctx.has('speech')) ctx.speech.refresh()
           else if (event.kind === 'tts-refresh' && ctx.has('tts')) ctx.tts.refresh()
-          else if (event.kind === 'models-refresh' && ctx.has('models')) ctx.models.refresh()
+          else if (event.kind === 'models-refresh') {
+            // 子进程里的注册表只随快照同步；仅通知宿主 refresh 会一直拿到挂载时的旧清单。
+            if (Array.isArray(event.models)) syncModels(event.models)
+            if (ctx.has('models')) ctx.models.refresh()
+          }
           else if (event.kind === 'listen-socket') handleChildListenEvent(listenOwnerToken, descriptor.id, descriptor.name, event.data)
         }
         const available = SERVICES.filter(name => ctx.has(name))
@@ -161,7 +182,7 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
           if (Date.now() - lastHeartbeat > HEARTBEAT_TIMEOUT_MS) fail(new Error(`插件 ${descriptor.id} 心跳超时（主线程阻塞），已终止`))
         }, 1_000)
         heartbeat.unref()
-        withContext(ctx, () => installSnapshot(ctx, snapshot, fail, wire))
+        withContext(ctx, () => installSnapshot(ctx, snapshot, fail, wire, syncModels))
         ctx._pushEffect(async () => {
           // stop() 已经关闭 wire 并杀进程（如显式停用 / 卸载先调 stopPluginProcesses），
           // 这时再发 dispose RPC 必然以「插件进程已关闭」失败，只会在日志里刷 effect 回收失败。
@@ -179,8 +200,14 @@ export function isolatedPlugin(descriptor: PluginDescriptor, version: string): P
   }
 }
 
-function installSnapshot(ctx: Context, snapshot: any, fail: (error: Error) => void, wire: ProcessWire): void {
-  for (const model of snapshot.models) ctx.models.register(model, { source: model.source })
+function installSnapshot(
+  ctx: Context,
+  snapshot: any,
+  fail: (error: Error) => void,
+  wire: ProcessWire,
+  syncModels: (models: unknown) => void
+): void {
+  syncModels(snapshot.models)
   for (const section of snapshot.prompt) ctx.prompt.section(section.id, typeof section.text === 'function'
     ? () => withDeadline(`插件 ${ctx.name} 提示词`, () => section.text(), 15_000,
       () => fail(new Error('插件提示词渲染超时'))) : section.text, section)

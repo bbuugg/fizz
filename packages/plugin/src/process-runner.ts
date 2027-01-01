@@ -67,7 +67,12 @@ wire.expose(async (input: any) => {
     switch (name) {
       case 'tools': ctx.set(name, new ToolsService(ctx)); break
       case 'prompt': ctx.set(name, new PromptService(ctx)); break
-      case 'models': ctx.set(name, new ModelsService(ctx, () => wire.event({ kind: 'models-refresh' }))); break
+      case 'models': {
+        let service: ModelsService | undefined
+        service = new ModelsService(ctx, () => wire.event({ kind: 'models-refresh', models: service?.list() ?? [] }))
+        ctx.set(name, service)
+        break
+      }
       case 'rpc': ctx.set(name, new RpcService(ctx)); break
       case 'speech': ctx.set(name, new SpeechService(ctx, () => wire.event({ kind: 'speech-refresh' }))); break
       case 'tts': ctx.set(name, new TtsService(ctx, () => wire.event({ kind: 'tts-refresh' }))); break

@@ -14,7 +14,7 @@ vi.mock('./plugin-tasks', () => ({ cancelPluginTasks: vi.fn(), createPluginTasks
 vi.mock('./plugin-turns', () => ({ createPluginTurnsService: vi.fn() }))
 vi.mock('./speech/providers', () => ({ invalidateSpeechProviders: vi.fn() }))
 vi.mock('./tts/providers', () => ({ invalidateTtsProviders: vi.fn() }))
-vi.mock('./plugin-models', () => ({ invalidatePluginModels: vi.fn() }))
+vi.mock('./plugin-models', () => ({ invalidatePluginModels: vi.fn(), refreshPluginModels: vi.fn(async () => {}) }))
 import { getPluginRuntime } from './plugin-runtime'
 
 const descriptor = { id: 'test', dir: '/plugins/test', file: '/plugins/test/index.ts', enabled: true,

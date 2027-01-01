@@ -2,6 +2,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppContext } from './context'
+import { ModelsService } from './services/models'
 import { RpcService } from './services/rpc'
 import { PluginDataTransferService } from './services/data-transfer'
 import { ProcessWire } from './process-wire'
@@ -10,7 +11,7 @@ import type { PluginDescriptor } from './types'
 const state = vi.hoisted(() => ({
   children: [] as any[],
   killers: [] as Array<{ command: string; args: string[] }>,
-  rpc: false, hangMount: false, transfer: false
+  rpc: false, hangMount: false, transfer: false, models: [] as any[]
 }))
 vi.mock('node:child_process', () => ({
   fork: vi.fn(() => {
@@ -20,7 +21,7 @@ vi.mock('node:child_process', () => ({
     child.kill = vi.fn()
     const remote = new ProcessWire(message => { queueMicrotask(() => child.emit('message', message)) }, vi.fn())
     remote.expose(() => state.hangMount ? new Promise(() => {}) : ({
-      tools: [], hooks: [], speech: [], prompt: [], models: [], rpc: state.rpc ? [{ method: 'wait', timeoutMs: 0, invoke: (payload: unknown, call: { signal: AbortSignal }) =>
+      tools: [], hooks: [], speech: [], prompt: [], models: state.models, rpc: state.rpc ? [{ method: 'wait', timeoutMs: 0, invoke: (payload: unknown, call: { signal: AbortSignal }) =>
         payload === 'fast' ? 'ok' : new Promise(resolve => call.signal.addEventListener('abort', () => resolve('cancelled'))) }] : [], ws: null,
       dataTransfer: state.transfer ? [{
         id: 'items',
@@ -47,7 +48,7 @@ import { pluginBreaker } from './resilience'
 const descriptor = (id: string) => ({ id, name: id, file: '/fake/index.ts', source: 'user' }) as PluginDescriptor
 
 beforeEach(() => {
-  state.children = []; state.killers = []; state.rpc = false; state.hangMount = false; state.transfer = false; pluginBreaker.reset()
+  state.children = []; state.killers = []; state.rpc = false; state.hangMount = false; state.transfer = false; state.models = []; pluginBreaker.reset()
   vi.spyOn(process, 'kill').mockReturnValue(true)
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -149,6 +150,23 @@ describe('plugin process supervisor', () => {
     for (let i = 0; i < 20; i++) await Promise.resolve()
     expect(pluginBreaker.status()).toEqual([])
     expect(second.ctx.disposed).toBe(false)
+    await root.dispose()
+  })
+  it('隔离插件刷新模型时把子进程注册表同步回宿主并通知刷新', async () => {
+    const root = createAppContext()
+    const changed = vi.fn()
+    root.set('models', new ModelsService(root, changed))
+    state.models = [{ id: 'old', kind: 'openai-compatible', models: [{ id: 'a' }], source: 'child' }]
+    const fork = root.plugin(isolatedPlugin(descriptor('models'), 'v1'))
+    await fork.ready
+    expect(root.models.list().map(m => m.id)).toEqual(['old'])
+    state.children[0].remote.event({
+      kind: 'models-refresh',
+      models: [{ id: 'new', kind: 'openai-compatible', models: [{ id: 'b' }], source: 'child' }]
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(root.models.list().map(m => m.id)).toEqual(['new'])
+    expect(changed).toHaveBeenCalledOnce()
     await root.dispose()
   })
   it('隔离插件的数据集处理器经 ProcessWire 代理回宿主并保留导入上下文', async () => {

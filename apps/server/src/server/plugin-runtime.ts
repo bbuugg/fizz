@@ -47,7 +47,7 @@ import { cancelPluginTasks, createPluginTasksService } from './plugin-tasks'
 import { createPluginTurnsService } from './plugin-turns'
 import { invalidateSpeechProviders } from './speech/providers'
 import { invalidateTtsProviders } from './tts/providers'
-import { invalidatePluginModels } from './plugin-models'
+import { invalidatePluginModels, refreshPluginModels } from './plugin-models'
 
 export interface PluginRuntime {
   diagnostics: ReturnType<typeof createPluginDiagnostics>
@@ -186,6 +186,11 @@ async function mountRuntime(
   ctx.set('hooks', hooks)
   const models = new ModelsService(ctx, () => {
     invalidatePluginModels()
+    // 插件运行时自己刷新模型（下载完成 / 网关起停等）：立刻重建全局清单并推送给前端，
+    // 不等下一次 GET / 对话。挂载期间的调用会复用当前 pending，待其收尾后按新指纹重跑。
+    void refreshPluginModels().catch((error) => {
+      console.warn(`[plugin] 刷新插件模型配置失败：${descriptor.id}`, error)
+    })
   })
   ctx.set('models', models)
   // 插件调 `ctx.speech.refresh()`（如本地模型下载完成）时作废全局清单，下一次读取重建。
