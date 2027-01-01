@@ -76,7 +76,9 @@ RUN npm run build:server && npm run build:web
 # 产物里真正会 import 的第三方包（hono、@hono/node-server、ws、node-pty、ai、
 # @ai-sdk/*、@agentclientprotocol/sdk、@modelcontextprotocol/sdk、zod）
 # 都在各包的 dependencies 里，不会被剪掉。
-RUN npm prune --omit=dev
+RUN npm prune --omit=dev \
+    && mkdir -p apps/server/node_modules \
+    && rm -rf apps/server/node_modules/.vite-temp
 
 # -----------------------------------------------------------------------------
 # 2. 运行
@@ -106,9 +108,12 @@ ENV PUID=0 \
 # ⚠️ 目录层级不能改：app.ts 用 `import.meta.dirname` 算 WEB_DIR
 #    （../../web/dist），dist 的位置一变就找不到 web 产物，只剩 API。
 COPY --from=builder /app/node_modules ./node_modules
+# 部分生产依赖因与根目录依赖版本冲突而落在 workspace 内（server 的 tar-stream / yauzl）
+COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
+RUN node -e "const { createRequire } = require('node:module'); const r = createRequire('/app/apps/server/dist/index.js'); for (const name of ['tar-stream', 'yauzl']) r(name)"
 # 容器型项目的**镜像构建上下文**：服务端要 `docker build -f docker/container-project/<env>.Dockerfile .`
 # 才能把各运行环境的镜像做出来（构建上下文 = 仓库根，所以这些得在 /app 下按原层级存在）。
 # 默认不生效 —— 这个镜像里没装 docker CLI，也没挂 docker socket，

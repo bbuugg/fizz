@@ -7,7 +7,9 @@ ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm_config_audit=false npm_config_fund=false
 COPY . .
 RUN npm ci \
     && npm run build:server \
-    && npm prune --omit=dev
+    && npm prune --omit=dev \
+    && mkdir -p apps/server/node_modules \
+    && rm -rf apps/server/node_modules/.vite-temp
 RUN node -p 'process.version' > /src/engine-node-version
 
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS system
@@ -38,11 +40,14 @@ RUN node prepare-launcher.mjs "$TARGETARCH"
 FROM system AS engine-archive
 WORKDIR /engine
 COPY --from=engine-build /src/node_modules ./node_modules
+# 部分生产依赖因与根目录依赖版本冲突而落在 workspace 内（server 的 tar-stream / yauzl）
+COPY --from=engine-build /src/apps/server/node_modules ./apps/server/node_modules
 COPY --from=engine-build /src/package.json /src/engine-node-version ./
 RUN test "$(node -p 'process.version')" = "$(cat engine-node-version)" \
     && node -e "for (const name of ['node-pty', 'ssh2', 'koffi']) require(name)" \
     && rm engine-node-version
 COPY --from=engine-build /src/apps/server/dist ./apps/server/dist
+RUN node -e "const { createRequire } = require('node:module'); const r = createRequire('/engine/apps/server/dist/index.js'); for (const name of ['tar-stream', 'yauzl']) r(name)"
 COPY --from=engine-build /src/plugins ./plugins
 COPY --from=engine-build /src/skills ./skills
 COPY apps/mobile/runtime/entry.mjs /engine/mobile-entry.mjs
