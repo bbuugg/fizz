@@ -4,14 +4,18 @@
  * 标签是清单静态声明（`plugin.json` 的 `tags`），不依赖插件运行时；分组只在前端做。
  * 一个插件可以有多个标签，按标签分组时它会同时出现在每个所属标签的分组里；
  * 没有任何标签的插件归到末尾的「未分组」（`tag: null`）。
+ *
+ * 两种数据形状：已安装插件把清单挂在 `manifest.tags` 下，插件库条目（`PluginCatalogItem`）
+ * 则直接把清单标签摊平在顶层 `tags`。
  */
 export interface TaggedPlugin {
   manifest?: { tags?: unknown }
+  tags?: unknown
 }
 
 /** 取插件清单里合法的标签列表（防御旧数据 / 手写异常值） */
 export function pluginTagsOf(plugin: TaggedPlugin): string[] {
-  const raw = plugin.manifest?.tags
+  const raw = plugin.manifest?.tags ?? plugin.tags
   if (!Array.isArray(raw)) return []
   const out: string[] = []
   const seen = new Set<string>()

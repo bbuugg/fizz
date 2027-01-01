@@ -2332,6 +2332,23 @@ export function PluginsPanel({
   const hasTags = plugins.some((p) => pluginTagsOf(p).length > 0)
   const groupByTag = groupByTagPref && hasTags
   const tagGroups = groupByTag ? groupPluginsByTag(shown) : []
+  /** 插件库列表：搜索 + 按标签分组，沿用同一份本地分组偏好 */
+  const catalogQuery = catalogKeyword.trim().toLowerCase()
+  const catalogFiltered = catalogItems
+    ? catalogQuery
+      ? catalogItems.filter((item) =>
+          [
+            pluginNameOf(item.i18n, item.name),
+            item.id,
+            pluginDescOf(item.i18n, item.description) ?? '',
+            ...pluginTagsOf(item)
+          ].some((field) => field.toLowerCase().includes(catalogQuery))
+        )
+      : catalogItems
+    : []
+  const catalogHasTags = (catalogItems ?? []).some((item) => pluginTagsOf(item).length > 0)
+  const catalogGroupByTag = groupByTagPref && catalogHasTags
+  const catalogTagGroups = catalogGroupByTag ? groupPluginsByTag(catalogFiltered) : []
   /** 安装落盘目录（用户级可写根），供组名右侧「打开安装位置」打开 */
   const installDir = roots[0]?.dir
   /**
@@ -3240,6 +3257,57 @@ export function PluginsPanel({
     )
   }
 
+  /** 插件库条目卡片（平铺与分组共用） */
+  const renderCatalogCard = (item: PluginCatalogItem): React.ReactNode => (
+    <li
+      key={item.id}
+      className="flex min-w-0 items-start gap-3 rounded-lg border border-border/60 bg-card p-3"
+    >
+      {item.icon ? (
+        <img
+          src={item.icon}
+          alt=""
+          className="size-10 shrink-0 rounded-lg object-contain"
+        />
+      ) : (
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
+          <Puzzle className="size-5 text-muted-foreground" />
+        </span>
+      )}
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className="min-w-0 truncate text-sm font-medium text-foreground"
+            title={pluginNameOf(item.i18n, item.name)}
+          >
+            {pluginNameOf(item.i18n, item.name)}
+          </span>
+          {item.version && (
+            <span className="shrink-0 text-[0.625rem] text-muted-foreground">{item.updateAvailable && item.installedVersion ? `v${item.installedVersion} → ` : ''}v{item.version}</span>
+          )}
+        </div>
+        {/* 标题 20px + 间距 4px + 一行描述 16px = 40px，与图标等高 */}
+        <p
+          className="line-clamp-1 text-xs text-muted-foreground"
+          title={pluginDescOf(item.i18n, item.description) || item.id}
+        >
+          {pluginDescOf(item.i18n, item.description) || item.id}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          size="sm"
+          variant={item.installed ? 'outline' : 'secondary'}
+          className="shrink-0"
+          disabled={(item.installed && !item.updateAvailable) || busy || !ready}
+          onClick={() => setPendingInstall({ kind: 'catalog', item })}
+        >
+          {item.updateAvailable ? tr('更新') : item.installed ? tr('已安装') : tr('安装')}
+        </Button>
+      </div>
+    </li>
+  )
+
   return (
     /* `@container`：下面插件列表的列数按**这个面板自己的宽度**算，不看视口（理由见列表那段） */
     <div ref={listRef} className={cn('@container space-y-3', className)}>
@@ -3616,6 +3684,18 @@ export function PluginsPanel({
                 </button>
               )}
             </div>
+            {catalogHasTags && (
+              <Button
+                type="button"
+                size="sm"
+                variant={groupByTagPref ? 'secondary' : 'outline'}
+                aria-pressed={groupByTagPref}
+                onClick={() => setGroupByTag(!groupByTagPref)}
+              >
+                <Tags className="size-3.5" />
+                {tr('按标签分组')}
+              </Button>
+            )}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {catalogLoading && !catalogItems ? (
@@ -3636,79 +3716,33 @@ export function PluginsPanel({
               <p className="py-10 text-center text-xs text-muted-foreground">
                 {tr('插件库中没有可安装的插件')}
               </p>
-            ) : (() => {
-                const query = catalogKeyword.trim().toLowerCase()
-                const filtered = query
-                  ? catalogItems.filter((item) =>
-                      [
-                        pluginNameOf(item.i18n, item.name),
-                        item.id,
-                        pluginDescOf(item.i18n, item.description) ?? '',
-                        ...(item.tags ?? [])
-                      ].some((field) => field.toLowerCase().includes(query))
-                    )
-                  : catalogItems
-                if (filtered.length === 0) {
-                  return (
-                    <p className="py-10 text-center text-xs text-muted-foreground">
-                      {tr('没有匹配「{keyword}」的插件。', { keyword: catalogKeyword.trim() })}
-                    </p>
-                  )
-                }
-                return (
-                  <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-                    {filtered.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex min-w-0 items-start gap-3 rounded-lg border border-border/60 bg-card p-3"
-                      >
-                        {item.icon ? (
-                          <img
-                            src={item.icon}
-                            alt=""
-                            className="size-10 shrink-0 rounded-lg object-contain"
-                          />
-                        ) : (
-                          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
-                            <Puzzle className="size-5 text-muted-foreground" />
-                          </span>
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className="min-w-0 truncate text-sm font-medium text-foreground"
-                              title={pluginNameOf(item.i18n, item.name)}
-                            >
-                              {pluginNameOf(item.i18n, item.name)}
-                            </span>
-                            {item.version && (
-                              <span className="shrink-0 text-[0.625rem] text-muted-foreground">{item.updateAvailable && item.installedVersion ? `v${item.installedVersion} → ` : ''}v{item.version}</span>
-                            )}
-                          </div>
-                          {/* 标题 20px + 间距 4px + 一行描述 16px = 40px，与图标等高 */}
-                          <p
-                            className="line-clamp-1 text-xs text-muted-foreground"
-                            title={pluginDescOf(item.i18n, item.description) || item.id}
-                          >
-                            {pluginDescOf(item.i18n, item.description) || item.id}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            size="sm"
-                            variant={item.installed ? 'outline' : 'secondary'}
-                            className="shrink-0"
-                            disabled={(item.installed && !item.updateAvailable) || busy || !ready}
-                            onClick={() => setPendingInstall({ kind: 'catalog', item })}
-                          >
-                            {item.updateAvailable ? tr('更新') : item.installed ? tr('已安装') : tr('安装')}
-                          </Button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              })()}
+            ) : catalogFiltered.length === 0 ? (
+              <p className="py-10 text-center text-xs text-muted-foreground">
+                {tr('没有匹配「{keyword}」的插件。', { keyword: catalogKeyword.trim() })}
+              </p>
+            ) : catalogGroupByTag ? (
+              <div className="space-y-4">
+                {catalogTagGroups.map((group) => (
+                  <section key={group.tag ?? '__untagged__'} className="space-y-2">
+                    <div className="flex items-center gap-1.5 px-1">
+                      <h4 className="text-xs font-medium text-muted-foreground">
+                        {group.tag ?? tr('未分组')}
+                      </h4>
+                      <span className="text-[0.625rem] text-muted-foreground">
+                        {tr('{count} 个', { count: group.plugins.length })}
+                      </span>
+                    </div>
+                    <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+                      {group.plugins.map(renderCatalogCard)}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            ) : (
+              <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+                {catalogFiltered.map(renderCatalogCard)}
+              </ul>
+            )}
           </div>
         </DialogContent>
         {/* 安装确认 / 安装过程弹窗挂在选择弹窗的 Root 里（Base UI 的嵌套弹窗）：Esc / 遮罩只关最上层，

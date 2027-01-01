@@ -2,12 +2,15 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 
+export type DaemonLogLevel = 'info' | 'warn'
+export type DaemonLog = (level: DaemonLogLevel, line: string) => void
+
 export class FrpDaemon {
   private child: ChildProcess | null = null
   private stopping = false
   lastError: string | null = null
   binaryPath: string | null = null
-  constructor(private readonly log: (text: string) => void, private readonly safe: (text: string) => string) {}
+  constructor(private readonly log: DaemonLog, private readonly safe: (text: string) => string) {}
   get running(): boolean { return this.child !== null }
   get pid(): number | null { return this.child?.pid ?? null }
 
@@ -16,7 +19,7 @@ export class FrpDaemon {
     this.lastError = null
     this.stopping = false
     const args = ['-c', config]
-    this.log(`$ ${JSON.stringify(binary)} ${args.map(arg => JSON.stringify(arg)).join(' ')}`)
+    this.log('info', `$ ${JSON.stringify(binary)} ${args.map(arg => JSON.stringify(arg)).join(' ')}`)
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     this.child = child
     this.binaryPath = binary
@@ -35,17 +38,17 @@ export class FrpDaemon {
         pending += text
         let newline: number
         while ((newline = pending.indexOf('\n')) >= 0) {
-          if (newline <= 32 * 1024) this.log(pending.slice(0, newline))
+          if (newline <= 32 * 1024) this.log('info', pending.slice(0, newline))
           pending = pending.slice(newline + 1)
         }
         // 不拆开尚未换行的 token；超长行整行丢弃，避免分片后绕过脱敏。
         if (pending.length > 32 * 1024) { pending = ''; dropping = true }
       })
-      stream?.on('end', () => { pending += decoder.end(); if (!dropping && pending) this.log(pending) })
+      stream?.on('end', () => { pending += decoder.end(); if (!dropping && pending) this.log('info', pending) })
     }
     child.on('error', error => {
       this.lastError = this.safe(error.message)
-      this.log(this.lastError)
+      this.log('warn', this.lastError)
     })
     child.once('close', (code, signal) => {
       if (this.child !== child) return
@@ -53,7 +56,7 @@ export class FrpDaemon {
       this.binaryPath = null
       if (!this.stopping && !this.lastError) {
         this.lastError = `FRP 退出（code=${code}, signal=${signal}）`
-        this.log(this.lastError)
+        this.log('warn', this.lastError)
       }
     })
     await new Promise<void>((resolve, reject) => {

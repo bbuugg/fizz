@@ -29,7 +29,7 @@ function host() {
     tasks.set(input.id, { controller, done })
   })
   const ctx = {
-    has: () => false, disposed: false, storage: { dir: '/plugin' }, logger: { info: vi.fn() }, stream: { emit: vi.fn() },
+    has: () => false, disposed: false, storage: { dir: '/plugin' }, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, stream: { emit: vi.fn() },
     rpc: { handle: (method: string, handler: RpcHandler) => handlers.set(method, handler) },
     tasks: { start, cancel: vi.fn(async (id: string) => { const task = tasks.get(id); task?.controller.abort(); await task?.done }) },
     inject: (_deps: string[], callback: (ctx: unknown) => void) => callback(ctx)
@@ -155,9 +155,10 @@ describe('FRP plugin host', () => {
     const serverFile = f.write.mock.calls[0]![0]
     f.exec.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error('client-private\nserver-private'), '', ''))
     await expect(h.call('start', { role: 'frpc' })).rejects.toThrow('[REDACTED]')
-    const logs = await h.call('logs') as string[]
-    expect(logs.slice(-2)).toEqual(['[frpc] [REDACTED]', '[frpc] [REDACTED]'])
-    expect(JSON.stringify([logs, await h.call('status'), h.ctx.logger.info.mock.calls, h.ctx.stream.emit.mock.calls]))
+    expect(h.ctx.logger.warn.mock.calls.map(args => args[0]).slice(-2))
+      .toEqual(['[frp] [frpc] [REDACTED]', '[frp] [frpc] [REDACTED]'])
+    expect(h.ctx.stream.emit).not.toHaveBeenCalledWith('log', expect.anything())
+    expect(JSON.stringify([await h.call('status'), h.ctx.logger.info.mock.calls, h.ctx.logger.warn.mock.calls, h.ctx.stream.emit.mock.calls]))
       .not.toMatch(/client-private|server-private/)
     expect(f.rm).toHaveBeenCalledWith(f.write.mock.calls[1]![0], { force: true })
     expect(f.rm).not.toHaveBeenCalledWith(serverFile, expect.anything())

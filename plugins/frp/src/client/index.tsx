@@ -26,7 +26,6 @@ function Main({ rpc, notify, i18n, subscribe, pluginSettings, confirm }: PluginC
   const [busy, setBusy] = useState(false)
   const onControlError = useCallback((err: unknown) => notify.error(t(err instanceof Error ? err.message : String(err))), [notify, t])
   const { status, setStatus, error, busy: processBusy, reload, control } = useFrpStatus(call, onControlError, 5_000)
-  const [logs, setLogs] = useState<string[]>([])
   const [editing, setEditing] = useState<{ index: number | null; rule: ProxyRule; baseline: ProxyRule[] } | null>(null)
 
   const run = useCallback(async (action: () => Promise<void>) => {
@@ -37,12 +36,6 @@ function Main({ rpc, notify, i18n, subscribe, pluginSettings, confirm }: PluginC
   }, [notify, t])
 
   useEffect(() => { setProgress(status?.installProgress ?? null) }, [status?.installProgress])
-  useEffect(() => {
-    let active = true
-    void call('logs').then(lines => { if (active) setLogs(lines) }).catch(() => {})
-    const unsubscribe = subscribe('log', line => { if (typeof line === 'string') setLogs(previous => [...previous, line].slice(-400)) })
-    return () => { active = false; unsubscribe() }
-  }, [call, subscribe])
   useEffect(() => subscribe('download', value => {
     const next = value as InstallProgress
     setProgress(next)
@@ -157,9 +150,6 @@ function Main({ rpc, notify, i18n, subscribe, pluginSettings, confirm }: PluginC
         </span>} />)}
         <div className="px-3.5 py-3"><Button variant="outline" size="sm" disabled={disabled || anyProcessBusy || !pluginSettings} onClick={() => setEditing({ index: null, baseline: client.proxies, rule: { name: '', type: 'tcp', localIP: '127.0.0.1', localPort: 8080, remotePort: 6000 } })}><Plus className="size-3.5" />{t('添加映射')}</Button></div>
       </SettingsGroup>}
-      <SettingsGroup title={t('进程日志')} footer={t('最多保留 400 行；认证 Token 已脱敏。')}>
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-3.5 py-3 font-mono text-xs text-muted-foreground" aria-label={t('进程日志')}>{logs.length ? logs.join('\n') : t('暂无日志')}</pre>
-      </SettingsGroup>
       {editing && status && <ProxyEditor rule={editing.rule} t={t} onClose={() => setEditing(null)} onSave={async rule => {
         const next = [...editing.baseline]
         if (editing.index === null) next.push(rule)

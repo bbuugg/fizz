@@ -8,7 +8,7 @@
 2. 分别填写要运行的客户端 / 服务端的认证 Token 和连接 / 监听地址。`frpcToken` 与它连接的远端 frps 一致，`frpsToken` 则用于本机服务端；两端可以连接不同部署，不必使用同一 Token。
 3. 点击 **安装 / 更新 FRP**，或分别指定 `frpcBinaryPath` / `frpsBinaryPath` 本机二进制绝对路径。也可以使用系统 PATH 中的 `frpc` / `frps`。
 4. 客户端点击 **添加映射**，配置 TCP / UDP 的远端端口，或 HTTP / HTTPS 的域名。本机可以是 Fizz 服务器所在的机器，不一定是打开网页的机器。
-5. 在对应进程卡片点击 **启动**；两个卡片的启动、停止、重启互不影响，可以同时启动。结合带 `[frpc]` / `[frps]` 前缀的进程日志检查登录、代理注册和错误。**运行中只表示进程存活，不代表隧道已连通。**
+5. 在对应进程卡片点击 **启动**；两个卡片的启动、停止、重启互不影响，可以同时启动。登录、代理注册和错误等进程输出写入宿主应用日志（日志面板的「插件」分页及插件详情的运行日志），带 `[frpc]` / `[frps]` 前缀。**运行中只表示进程存活，不代表隧道已连通。**
 
 HTTP / HTTPS 映射需要在 frps 设置对应的虚拟主机端口；HTTPS 为透传，本地目标服务负责 TLS。插件为 frpc 启用 TLS，为 frps 强制要求 TLS。自行配置防火墙、DNS、证书及服务器端口访问限制；公开本地服务前确认服务自身的访问认证。
 
@@ -26,7 +26,7 @@ HTTP / HTTPS 映射需要在 frps 设置对应的虚拟主机端口；HTTPS 为�
 - 解包需要系统 PATH 中的 `tar`（Windows 使用系统自带 bsdtar，兼容 zip）。不满足时可自行安装 FRP 后指定路径。
 - 下载是宿主的全局后台任务（前端生成任务 ID），可从面板或宿主任务列表取消，取消会等待临时文件清理完毕。关闭面板不取消任务；插件停用 / 重载会取消任务并清理。
 - Token 作为 `secret` 设置由宿主 SecretBox 加密保存，浏览器不读取明文。FRP 原生进程启动必须读取凭据，因此运行期会在私有 `runtime/` 下生成含 Token 的临时 JSON（POSIX 目录 0700 / 文件 0600，Windows 继承数据目录权限），停止 / 卸载时删除。异常断电可能留下文件，保护好数据目录；不要把它提交到 Git。
-- 两端日志按 `[frpc]` / `[frps]` 标记，共用最多 400 行、单行 2000 字符的缓冲区，两端 Token 均先脱敏再进入宿主与面板。插件不启用 FRP 的 HTTP 管理面，也不新增管理 HTTP 端口；只有各进程本身的业务监听。
+- 两端日志按 `[frpc]` / `[frps]` 标记，单行最多 2000 字符，两端 Token 均先脱敏再交给宿主日志；错误与异常退出记为警告。插件不启用 FRP 的 HTTP 管理面，也不新增管理 HTTP 端口；只有各进程本身的业务监听。
 
 ## 旧版配置兼容
 
@@ -46,4 +46,4 @@ node scripts/build-plugin-client.mjs plugins/frp
 ./node_modules/.bin/vitest run plugins/frp/src
 ```
 
-发布 / 安装时保留 `plugin.json`、`index.ts`、`src/server`、`src/shared`、`src/locales`、`client.js` 和 `icon.svg`；客户端源文件不会在宿主中现场编译。插件和包版本均为 `1.1.0`。
+发布 / 安装时保留 `plugin.json`、`index.ts`、`src/server`、`src/shared`、`src/locales`、`client.js` 和 `icon.svg`；客户端源文件不会在宿主中现场编译。插件和包版本均为 `1.1.3`。

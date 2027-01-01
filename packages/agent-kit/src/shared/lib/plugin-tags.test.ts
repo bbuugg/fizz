@@ -13,6 +13,11 @@ describe('pluginTagsOf', () => {
     expect(pluginTagsOf(p('a', 'not-array'))).toEqual([])
     expect(pluginTagsOf(p('a'))).toEqual([])
   })
+
+  it('插件库条目直接读顶层 tags', () => {
+    expect(pluginTagsOf({ tags: [' 工具 ', '工具', '效率'] })).toEqual(['工具', '效率'])
+    expect(pluginTagsOf({ tags: 'not-array' })).toEqual([])
+  })
 })
 
 describe('groupPluginsByTag', () => {
@@ -29,5 +34,15 @@ describe('groupPluginsByTag', () => {
     const groups = groupPluginsByTag([p('a', ['x']), p('b', ['x'])])
     expect(groups).toHaveLength(1)
     expect(groups[0].plugins.map((x) => x.id)).toEqual(['a', 'b'])
+  })
+
+  it('插件库条目可按顶层 tags 分组', () => {
+    const groups = groupPluginsByTag([
+      { id: 'a', tags: ['效率'] },
+      { id: 'b', tags: ['工具', '效率'] },
+      { id: 'c' }
+    ])
+    expect(groups.map((g) => g.tag)).toEqual(['工具', '效率', null])
+    expect(groups[1].plugins.map((x) => x.id)).toEqual(['a', 'b'])
   })
 })

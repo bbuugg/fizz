@@ -42,7 +42,6 @@ export const en = {
   "刷新模型": "Refresh models",
   "日志": "Logs",
   "暂无日志": "No logs yet",
-  "未找到 magpie 二进制，点击下方按钮手动下载当前平台最新版。": "No magpie binary found; click the button below to download the latest build for this platform manually.",
   "取消": "Cancel",
   "{percent}% · 取消": "{percent}% · Cancel",
   "校验中… · 取消": "Verifying… · Cancel",

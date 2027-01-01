@@ -1,7 +1,7 @@
 {
   "id": "frp",
   "name": "FRP 面板",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -16,7 +16,7 @@
     ]
   },
   "icon": "icon.svg",
-  "description": "同时或独立管理 frpc / frps 进程、端口映射和日志，支持手动下载并校验官方二进制。",
+  "description": "同时或独立管理 frpc / frps 进程和端口映射，支持手动下载并校验官方二进制。",
   "tags": ["网络"],
   "settings": [
     {
@@ -172,7 +172,7 @@
   "i18n": {
     "en": {
       "name": "FRP Panel",
-      "description": "Manage frpc and frps simultaneously or independently, with proxy rules, process logs and verified official binary downloads.",
+      "description": "Manage frpc and frps simultaneously or independently, with proxy rules and verified official binary downloads.",
       "surface.status.title": "FRP Status",
       "surface.main.title": "FRP Panel",
       "settings.serverAddr.title": "FRP server address",

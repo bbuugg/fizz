@@ -315,13 +315,6 @@ function Main({ rpc, notify, i18n, subscribe, openPluginSettings }: PluginClient
           )}
         </SettingsGroup>
 
-      {!status?.binaryPath && (
-        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-foreground">
-          {t('未找到 magpie 二进制，点击下方按钮手动下载当前平台最新版。')}
-        </div>
-      )}
-
-
       </SettingsPage>
     </TooltipProvider>
   )

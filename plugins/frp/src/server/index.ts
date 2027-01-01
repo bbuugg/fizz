@@ -11,7 +11,7 @@ import { parseProxies } from '../shared/proxies'
 import { ROLES, type Role, type RoleStatus, type FrpSettings, type InstallProgress, type Methods, type StatusInfo } from '../shared/types'
 import { binaryVersion, compareVersions, latestRelease, resolveBinary } from './binary'
 import { createConfig, readSettings, redact } from './config'
-import { FrpDaemon } from './daemon'
+import { FrpDaemon, type DaemonLogLevel } from './daemon'
 import { installRelease } from './install'
 
 const exec = promisify(execFile)
@@ -23,20 +23,17 @@ export default {
     const hasLegacySettings = (['role', 'autoStart', 'binaryPath', 'token'] as const).some(key => config?.[key] !== undefined)
     const tokens = [...new Set([settings.frpc.token, settings.frps.token, config?.token ?? ''])].sort((a, b) => b.length - a.length)
     const safe = (text: string) => tokens.reduce((value, token) => redact(value, token), text)
-    const lines: string[] = []
-    const log = (text: string, role?: Role) => {
+    // 日志只进宿主日志（应用日志「插件」页与插件运行日志），不再维护插件内日志面板。
+    const log = (text: string, role?: Role, level: DaemonLogLevel = 'info') => {
       for (const part of safe(text).split(/\r?\n/)) {
         if (!part.trim()) continue
         const line = `${role ? `[${role}] ` : ''}${part}`.slice(0, 2000)
-        lines.push(line)
-        if (lines.length > 400) lines.shift()
-        ctx.logger.info(`[frp] ${line}`)
-        if (!ctx.disposed) ctx.stream.emit('log', line)
+        ctx.logger[level](`[frp] ${line}`)
       }
     }
     function runtime(role: Role) {
       return {
-        daemon: new FrpDaemon(text => log(text, role), safe),
+        daemon: new FrpDaemon((level, text) => log(text, role, level), safe),
         file: null as string | null,
         queue: Promise.resolve(),
         lastError: null as string | null
@@ -68,7 +65,7 @@ export default {
     function failure(role: Role, error: unknown): Error {
       const message = safe(error instanceof Error ? error.message : String(error))
       runtimes[role].lastError = message
-      log(message, role)
+      log(message, role, 'warn')
       return new Error(message)
     }
     async function stop(role: Role): Promise<void> {
@@ -135,7 +132,6 @@ export default {
     }
     const handlers: RpcHandlers<Methods> = {
       status,
-      logs: () => [...lines],
       checkUpdate: async () => {
         const release = await latestRelease()
         const versions = await Promise.all(ROLES.map(async role => {
@@ -159,7 +155,7 @@ export default {
             id, kind: 'plugin-download', title: 'FRP',
             async run({ signal, log: taskLog }) {
               let terminal: InstallProgress = { phase: 'done', bytes: 0, total: 0 }
-              const taskLine = (text: string) => { taskLog(safe(text)); log(text) }
+              const taskLine = (text: string, level: DaemonLogLevel = 'info') => { taskLog(safe(text)); log(text, undefined, level) }
               try {
                 taskLine('GET https://api.github.com/repos/fatedier/frp/releases/latest')
                 const release = await latestRelease(signal)
@@ -171,7 +167,7 @@ export default {
               } catch (error) {
                 const message = safe(error instanceof Error ? error.message : String(error))
                 terminal = { phase: signal.aborted ? 'canceled' : 'error', bytes: 0, total: 0, message }
-                taskLine(message)
+                taskLine(message, signal.aborted ? 'info' : 'warn')
                 throw new Error(message)
               } finally {
                 installId = null
@@ -203,7 +199,7 @@ export default {
     // 先启动本机服务端；任一端失败都不能阻止另一端自动启动。
     for (const role of ['frps', 'frpc'] as const) {
       if (settings[role].autoStart) {
-        try { await serialized(role, () => start(role)) } catch (error) { log(String(error), role) }
+        try { await serialized(role, () => start(role)) } catch (error) { log(String(error), role, 'warn') }
       }
     }
     return async () => {

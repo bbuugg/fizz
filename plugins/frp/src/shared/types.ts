@@ -63,7 +63,6 @@ export interface UpdateInfo {
 }
 export interface Methods {
   status: { input: void; output: StatusInfo }
-  logs: { input: void; output: string[] }
   checkUpdate: { input: void; output: UpdateInfo }
   install: { input: { id: string }; output: { started: boolean } }
   cancelInstall: { input: void; output: { canceled: boolean } }
