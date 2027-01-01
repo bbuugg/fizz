@@ -42,7 +42,19 @@ for (const [alias, agentId] of [
   BINARY_TO_AGENT.set(alias, agentId)
 }
 
-const INTERPRETERS = new Set(['node', 'nodejs', 'npx', 'npm', 'pnpm', 'yarn', 'bun', 'bunx', 'deno', 'python', 'python3', 'pythonw', 'uv', 'uvx'])
+const PACKAGE_LAUNCHERS = new Set(['npx', 'bunx', 'uvx'])
+const INTERPRETERS = new Set(['node', 'nodejs', 'deno', 'python', 'python3', 'pythonw', 'uv'])
+
+// 包管理器只有显式「执行 / 临时运行」子命令才可能跑 agent；install / add / remove / view 等只是在操作包。
+const PACKAGE_MANAGER_RUN_SUBCOMMANDS: Readonly<Record<string, ReadonlySet<string>>> = {
+  npm: new Set(['exec', 'x']),
+  pnpm: new Set(['dlx', 'exec']),
+  yarn: new Set(['dlx', 'exec']),
+  bun: new Set(['x'])
+}
+
+// 安装 / 卸载期执行的 npm 生命周期脚本不算 agent 进程
+const LIFECYCLE_SCRIPT_BASENAME = /^(?:preinstall|install|postinstall|preuninstall|uninstall|postuninstall|prepare|prepack|postpack|prepublish|prepublishonly|publish|postpublish|preversion|version|postversion|prebuild|build|postbuild|rebuild|clean|link)(?:\.[a-z0-9]+)?$/i
 
 /** 整个标题 token 匹配，排除 cwd 路径（`/home/codex/app`）里的名字 */
 const TITLE_AGENTS: ReadonlyArray<readonly [string, RegExp]> = [
@@ -125,6 +137,31 @@ function agentForPackageMarkers(tokens: readonly string[]): string | undefined {
   return undefined
 }
 
+function agentForPackageManager(manager: string, args: readonly string[]): string | undefined {
+  const runSubcommands = PACKAGE_MANAGER_RUN_SUBCOMMANDS[manager]
+  if (!runSubcommands) return undefined
+  const subcommandIndex = args.findIndex(token => !token.startsWith('-'))
+  if (subcommandIndex < 0) return undefined
+  const subcommand = args[subcommandIndex]!.toLowerCase()
+  if (!runSubcommands.has(subcommand)) return undefined
+  return agentForPackageMarkers(args.slice(subcommandIndex + 1))
+}
+
+function agentForScriptPath(token: string): string | undefined {
+  const basename = token.split(/[\\/]/).pop() ?? ''
+  if (LIFECYCLE_SCRIPT_BASENAME.test(basename)) return undefined
+  const byName = agentForBinaryName(normalizeProcessName(token))
+  if (byName) return byName
+  for (const match of token.matchAll(/(?:^|[\\/])node_modules[\\/](?:(@[^\\/]+)[\\/])?([^\\/]+)/gi)) {
+    const packageName = match[1] ? `${match[1]}/${match[2]}` : match[2]!
+    const byPackage = agentForPackageMarkers([`node_modules/${packageName}/`])
+    if (byPackage) return byPackage
+  }
+  // 非 node_modules 下的独立安装通常以 cli.js 为入口；其它路径不再按包名猜，避免 cwd 目录名误伤
+  if (/^cli\.[cm]?js$/i.test(basename)) return agentForPackageMarkers([token])
+  return undefined
+}
+
 /**
  * 从 `ps` / Process API 拿到的完整命令行识别 agent。
  * 识别不出来返回 null（普通 shell、编辑器、构建命令都不能被误认成 agent）。
@@ -135,15 +172,27 @@ export function recognizeAgentFromCommandLine(commandLine: string): string | nul
   const first = normalizeProcessName(tokens[0]!)
   const direct = agentForBinaryName(first)
   if (direct) return direct
-  // `node .../claude-code/cli.js`、`npx @openai/codex` 这类解释器 / 包管理器包装
-  if (INTERPRETERS.has(first)) {
+  if (Object.hasOwn(PACKAGE_MANAGER_RUN_SUBCOMMANDS, first)) {
+    return agentForPackageManager(first, tokens.slice(1)) ?? null
+  }
+  // `npx @openai/codex` 这类包启动器包装
+  if (PACKAGE_LAUNCHERS.has(first)) {
     const fromPackage = agentForPackageMarkers(tokens.slice(1))
     if (fromPackage) return fromPackage
-    // 解释器的非 flag 参数若是脚本路径，按脚本名再认一次
     for (const token of tokens.slice(1)) {
       if (token.startsWith('-')) continue
       if (!/[\\/]/.test(token)) continue
-      const byScript = agentForBinaryName(normalizeProcessName(token))
+      const byScript = agentForScriptPath(token)
+      if (byScript) return byScript
+    }
+    return null
+  }
+  // `node .../claude-code/cli.js` 这类解释器脚本
+  if (INTERPRETERS.has(first)) {
+    for (const token of tokens.slice(1)) {
+      if (token.startsWith('-')) continue
+      if (!/[\\/]/.test(token)) continue
+      const byScript = agentForScriptPath(token)
       if (byScript) return byScript
     }
   }

@@ -31,6 +31,20 @@ describe('cli agent detection', () => {
     expect(recognizeAgentFromCommandLine('vim /home/codex/app.ts')).toBeNull()
   })
 
+  it('包管理器安装 / 卸载 agent 包不误认，显式运行包仍识别', () => {
+    expect(recognizeAgentFromCommandLine('npm i opencode-ai')).toBeNull()
+    expect(recognizeAgentFromCommandLine('npm install -g @anthropic-ai/claude-code')).toBeNull()
+    expect(recognizeAgentFromCommandLine('pnpm add opencode-ai')).toBeNull()
+    expect(recognizeAgentFromCommandLine('yarn remove @openai/codex')).toBeNull()
+    expect(recognizeAgentFromCommandLine('bun add opencode-ai')).toBeNull()
+    expect(recognizeAgentFromCommandLine('npm view opencode-ai version')).toBeNull()
+    expect(recognizeAgentFromCommandLine('node /x/node_modules/opencode-ai/postinstall.mjs')).toBeNull()
+    expect(recognizeAgentFromCommandLine('node /home/codex/app/server.js')).toBeNull()
+    expect(recognizeAgentFromCommandLine('npx opencode-ai')).toBe('opencode')
+    expect(recognizeAgentFromCommandLine('pnpm dlx opencode-ai')).toBe('opencode')
+    expect(recognizeAgentFromCommandLine('npm exec @openai/codex -- --full-auto')).toBe('codex')
+  })
+
   it('命令行分词和进程名归一化', () => {
     expect(tokenizeCommandLine('node "/a b/claude.js" --flag')).toEqual(['node', '/a b/claude.js', '--flag'])
     expect(normalizeProcessName('"C:\\Program Files\\Claude.CMD"')).toBe('claude')

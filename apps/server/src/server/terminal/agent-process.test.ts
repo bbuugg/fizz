@@ -52,7 +52,8 @@ describe('terminal agent process detection', () => {
       ps([
         '  400   1 Ss   /bin/bash',
         '  401 400 Sl   vim README.md',
-        '  402 400 Z    claude'
+        '  402 400 Z    claude',
+        '  403 400 Sl   npm i opencode-ai'
       ])
     )
     expect(findAgentInProcessTree(rows, 400)).toBeNull()
