@@ -356,7 +356,7 @@ export interface ResolvedSshHost {
  * 插件注册的模型配置：**不落盘**、只读，由服务端在插件刷新时通过
  * `AgentDomain.setExternalModels()` 灌进来。
  *
- * `pluginId` / `sourceName` 只用于设置页展示来源；`apiKey` 是插件随注册交来的明文
+ * `pluginId` / `sourceName` 用于设置页展示来源并直达对应插件设置；`apiKey` 是插件随注册交来的明文
  * （插件设置项由宿主解密后交给它），所以**不要**再走 `decryptSecret`。
  */
 export interface PluginModelEntry extends AiModelConfig {

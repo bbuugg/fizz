@@ -112,7 +112,7 @@ export type ModelView = Omit<AiModelConfig, "apiKey" | "oauthStore"> & {
    * 插件注册的模型配置：
    * - `readOnly` = 设置页里不能编辑 / 删除 / 增删模型（真源在插件，改插件才会变）；
    * - `sourceName` = 插件显示名（设置页标「来自插件」）；
-   * - `pluginId` = 插件入口文件路径（排障用，界面上不必显示）。
+   * - `pluginId` = 插件清单 id（设置页据此直达该插件的设置详情页）。
    */
   readOnly?: boolean;
   source?: "plugin";

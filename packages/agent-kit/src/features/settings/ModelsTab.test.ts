@@ -13,8 +13,10 @@ import { ModelsTab } from './ModelsTab'
 
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], cursor: 0 }))
 const navigation = vi.hoisted(() => ({
-  stack: [] as Array<{ subpage: string; params?: Record<string, string>; title: string }>
+  stack: [] as Array<{ subpage: string; params?: Record<string, string>; title: string }>,
+  tabs: [] as string[]
 }))
+const pluginSettings = vi.hoisted(() => ({ openPluginSettingsPage: vi.fn() }))
 vi.mock('react', async (original) => ({
   ...await original<typeof import('react')>(),
   useState: (initial: unknown) => {
@@ -32,7 +34,9 @@ vi.mock('./navigation', () => ({
   SettingsInlineSubpageHeader: ({ right }: { right?: ReactNode }) => right ?? null,
   SettingsPageHeaderPortal: () => null,
   useSettingsNavigation: () => ({
-    openTab: () => {},
+    openTab: (tab: string) => {
+      navigation.tabs.push(tab)
+    },
     openSubpage: (subpage: string, target: { title: string; params?: Record<string, string> }) => {
       navigation.stack.push({ subpage, params: target.params, title: target.title })
     },
@@ -47,6 +51,7 @@ vi.mock('@fizz/agent-kit/shared/lib/language', () => ({
   useT: () => (text: string, vars?: Record<string, unknown>) =>
     text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars?.[key] ?? `{${key}}`)),
 }))
+vi.mock('@fizz/agent-kit/features/plugins/plugin-settings-opener', () => pluginSettings)
 
 type Element = ReactElement<Record<string, unknown>>
 function elements(node: ReactNode): Element[] {
@@ -107,7 +112,43 @@ function fixture(saved = true) {
   return { app, render, dialog, click, openDetail, submit }
 }
 
-beforeEach(() => { hooks.values = []; hooks.cursor = 0; navigation.stack = [] })
+beforeEach(() => {
+  hooks.values = []
+  hooks.cursor = 0
+  navigation.stack = []
+  navigation.tabs = []
+  pluginSettings.openPluginSettingsPage.mockReset()
+})
+
+describe('插件注册的模型跳转', () => {
+  const pluginModel = {
+    id: 'plugin:meet:main',
+    name: '会议模型',
+    kind: 'openai',
+    models: [],
+    hasApiKey: false,
+    readOnly: true,
+    source: 'plugin',
+    sourceName: '视频会议',
+    pluginId: 'meet'
+  } as AgentApp['models'][number]
+
+  it('点击插件注册的模型直接打开对应插件的设置详情页', () => {
+    const f = fixture()
+    f.app.models.push(pluginModel)
+    f.click('打开插件设置查看 会议模型')
+    expect(pluginSettings.openPluginSettingsPage).toHaveBeenCalledWith('meet', '视频会议')
+    expect(navigation.tabs).toEqual([])
+  })
+
+  it('缺来源插件 id 时退回插件列表', () => {
+    const f = fixture()
+    f.app.models.push({ ...pluginModel, pluginId: undefined })
+    f.click('打开插件设置查看 会议模型')
+    expect(pluginSettings.openPluginSettingsPage).not.toHaveBeenCalled()
+    expect(navigation.tabs).toEqual(['plugins'])
+  })
+})
 
 describe('模型名称编辑', () => {
   function change(input: Element, value: string): void {

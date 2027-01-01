@@ -70,6 +70,7 @@ import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDe
 import { ModelIdInfo } from '@fizz/agent-kit/features/settings/ModelIdInfo'
 import { ModelOAuthLoginPanel } from '@fizz/agent-kit/features/settings/ModelOAuthLoginPanel'
 import { useModelOAuth } from '@fizz/agent-kit/features/settings/useModelOAuth'
+import { openPluginSettingsPage } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { DEFAULT_CONTEXT_WINDOW, findModelEntry, type AiApiStyle, type AiModelEntry, type AiModelSettings, type AiProviderKind } from '@fizz/workspace/model-settings'
@@ -289,6 +290,28 @@ export function ModelsTab({
   const view = subpage === 'detail' ? 'detail' : 'root'
   const selectedProviderId = subpage === 'detail' ? (params?.providerId ?? null) : null
   const { openTab, openSubpage, back } = useSettingsNavigation()
+
+  /** 插件注册的模型配置 -> 直接打开该插件的设置详情页；缺来源 id 时退回插件列表 */
+  const openPluginModelSettings = (item: ModelView): void => {
+    if (item.pluginId) {
+      openPluginSettingsPage(item.pluginId, item.sourceName || item.name)
+      return
+    }
+    openTab('plugins')
+  }
+
+  /** 「插件注册的模型」汇总行：只有一个来源插件时直达它的设置页，多个来源时去插件列表 */
+  const openPluginModelsSettings = (): void => {
+    const sources = app.models.filter((item) => item.readOnly)
+    const pluginIds = [...new Set(sources.map((item) => item.pluginId).filter((id): id is string => Boolean(id)))]
+    if (pluginIds.length === 1) {
+      const pluginId = pluginIds[0]
+      const source = sources.find((item) => item.pluginId === pluginId)
+      openPluginSettingsPage(pluginId, source?.sourceName || source?.name || '')
+      return
+    }
+    openTab('plugins')
+  }
 
   // ---------- 上游拉取弹窗 ----------
   /** 拉取目标配置 id（null = 弹窗关着）；同样只存 id，避免写到过期快照上 */
@@ -674,7 +697,7 @@ export function ModelsTab({
                   : tr('进入 {name}', { name: item.name })}
                 onClick={() => {
                   if (item.readOnly) {
-                    openTab('plugins')
+                    openPluginModelSettings(item)
                     return
                   }
                   openSubpage('detail', { title: item.name, params: { providerId: item.id } })
@@ -722,7 +745,7 @@ export function ModelsTab({
             <SettingsRow
               title={tr('插件注册的模型')}
               description={tr('由插件提供，在插件设置里修改')}
-              onClick={() => openTab('plugins')}
+              onClick={openPluginModelsSettings}
             />
           )}
         </SettingsGroup>
