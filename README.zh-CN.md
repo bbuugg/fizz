@@ -26,33 +26,7 @@
 
 Fizz 把编码 Agent 跑在你自己的机器上，每一步都实时推到浏览器、桌面端或手机。Agent 拿到的是绑定在真实工作区里的文件与命令工具——文件树、编辑器、Git、终端——而不是一个偶尔吐代码段的聊天框。
 
-内置智能体统一使用官方 **Pi Coding Agent SDK**（`AgentSession`），在服务端进程内运行，不依赖 CLI。主会话、子智能体和容器运行时使用同一套 Pi 执行器，以及 Fizz 配置的 OpenAI、Anthropic、Google、DeepSeek 或 OpenAI 兼容端点。Claude Code、Codex 等外部 ACP Agent 继续使用自己的协议与会话。使用前请检查已安装的 Pi 扩展；下述历史格式升级需要新建会话。
-
-官方 Pi Coding Agent SDK 在服务端进程内运行，无需安装 Pi CLI。`AgentSession` 使用 Fizz 配置的模型，准备上下文并调度工具。普通对话和自动文本压缩共用同一会话的 `pi-ai` 请求钩子。只有 Fizz 注册且当前启用的工具才能执行，仍受原有审批和沙箱约束。接入 SDK 不会改变服务商的授权规则，也不保证获得 CLI 专属访问权限。
-
-默认提示词采用 Pi 的前言和规则，保留 Fizz 工作区与权限说明。用户上传只接受图片；DOCX、Markdown、CSV、JSON 等文档附件先提取文本再交给模型。**Fizz 管会话资产，Pi 管原生对话记录，界面历史由原生记录投影出来**：附件引用、审批和业务卡片归 Fizz；用户输入、助手消息、工具结果和扩展记录使用 Pi 的原生结构。界面不再作为第二份模型历史；续聊直接读取原生记录，保留稳定消息 ID、思考签名和工具调用批次，不再靠回复正文找回签名。Pi 私有字段不随浏览器聊天 JSON 返回。
-
-Pi 在安全的步骤边界按 SDK 的实际用量、token 估算和 `shouldCompact` 规则判断是否压缩，默认预留 16,384 个 token，目标保留最近 20,000 个 token，小窗口按容量缩减。只运行一套调度，避免压缩中断正在执行的工具。手动和自动文本压缩共用 Pi 的保留预算、切点和摘要 API，支持合并上次摘要及轮内切分；Fizz 在接受结果前检查工具配对、落盘锚点和 token 预算。
-
-**历史格式已变更：**新会话使用带版本的 `history.json`，会话元信息和配置仍归 Fizz。旧历史不兼容、不迁移，请新建会话；旧文件不会自动删除。ACP 消息继续作为 Fizz 领域记录保存。容器协议升级到 v9，宿主与容器镜像需要同步重新构建。详见[会话历史存储](docs/conversation-history.md)。
-
-原生 Pi 扩展可直接放进 `~/.fizz/pi-extensions/`：支持 `.ts`/`.js`/`.mjs`/`.cjs` 文件，或带 `package.json` 的目录（在 `pi.extensions` 声明入口，缺省读取 `index.ts`/`.js`）。所有内置会话都会加载，修改后下一次请求生效。隐藏项、`node_modules`、符号链接以及越出该目录的路径会被拒绝，安全模式跳过加载。扩展在服务端进程内拥有服务端权限，只应安装可信代码。不会扫描 `~/.pi`、工作区目录，也不接受 HTTP 请求指定路径。服务端代码也可通过 `runAgent({ …, piExtensions })` 显式传入受信任的内联扩展工厂，例如拦截 `tool_call`、清洗 `tool_result`，或在原生请求中改写 `context` 和 `before_provider_request`。重试可从已完成的工具结果续跑，不重复触发原始输入钩子。上下文改写不覆盖历史；启用 Pi 输入或上下文钩子时，不支持的附件会报错，避免绕过清洗。受信任扩展可用 `appendEntry` 保存 JSON 状态，监听 `session_before_compact`、`session_compact` 和 `session_compact_failed`。请勿在扩展数据中写入密钥。安全模式跳过扩展。此接口不是沙箱，也不允许扩展替换宿主管理的历史或注册工具。
-
-同一对话空闲时，可以在输入框的模型选择器里切换内置 Agent 与不同 ACP Agent，不必新建会话。消息保留在统一时间线，每个外部 Agent 单独记住原生 session；切回来只补交它尚未见过的上下文。交接优先使用适配器的原生历史注入能力，不支持时把有长度上限的历史资料附在下一条请求前。当前 ACP v1/v2 适配器使用文本交接；远端和容器工作区仍只支持内置 Agent。
-
-## 你能得到什么
-
-- **看得见的循环。** 思考、工具调用和结果以带心跳的 SSE 事件推送；断线后凭 `requestId` 接回同一轮。长会话在轮边界或步骤边界压缩，步数预算让 Agent 及时收口，而不是一直探索下去。
-- **有边界的工具。** `read`、`write`、`edit`、`glob`、`grep`、`run_command` 的路径都限制在工作区根目录内。写操作过权限闸；命令可用 bubblewrap、Seatbelt 或 Windows 受限令牌关进工作区，确需越界时走一次性、带理由的提权。
-- **跟着你走的权限。** `readonly` 拒绝，`confirm` 弹卡询问，`full` 直接执行。每次工具调用都现取档位，所以一轮中途切换，下一步立刻生效。「始终允许」记的是命令原文，不是工具名。
-- **各司其职的子智能体。** `explorer` 和 `reviewer` 是只读委派，可单独选更便宜的模型，带空闲看门狗。它们在仓库里翻找，主会话保持干净。
-- **工作区，不是附件。** 在 Monaco 里浏览和编辑文件，看逐文件 diff、暂存提交、切分支、开 worktree、跑真正的 PTY 终端，侧栏还能预览网页。
-- **自启一台的容器项目。** Node、PHP、Go、Vite/React/Tailwind 与 Next.js 镜像为每个项目起独立容器。预览端口映射进界面；把预览发布到 `*.<域名>` 是显式开关，默认关。
-- **远端主机，同样的工作流。** 把 SSH 主机上的目录接进来。文件走 SFTP，命令走 POSIX shell，终端走 SSH 通道，Git 在远端执行；会话与审批仍留在本机。同一个面板还管隧道（`-L` / `-R` / `-D`）和分片传输。
-- **工作台的其余部分。** HTTP / WebSocket 客户端（cURL、OpenAPI 导入）、保存的脚本、cron 与一次性任务、带流式日志的后台任务、应用日志、按天统计的 token 用量，以及 zip 导入导出。
-- **到处都是扩展点。** 技能就是一份 `SKILL.md`。在「设置 → 插件」中可从离线插件库、公开 Git 仓库（HTTPS，根目录含 `plugin.json`）、本地文件夹或压缩包安装插件。所有插件均需手动安装，安装后可统一启停、配置和卸载。随包插件库中存在更高版本时，已安装列表、插件详情和插件库会显示「更新」；确认后原地更新，保留设置、密钥、存储数据和启停状态，失败或取消时恢复原目录。本地文件夹、压缩包或 Git 包检测到同 ID 的更高版本时，也会在安装确认界面直接显示「更新」和版本变化，无需先报冲突再覆盖。本地代码修改会被覆盖，同版本不提示更新。插件详情的「清除数据」可分别选择设置值、密钥与凭据、插件存储数据；清理前停止该插件及其任务和连接，保留插件文件及启停状态，不清理插件自行使用的浏览器存储或外部目录。多个插件支持同一文件类型时，可在文件菜单的「打开方式…」中临时选择或设为默认；「设置 → 默认打开方式」仅列出手动设置过的类型，支持更换和清除。未设置时按插件优先级选择；停用或卸载插件会清除相关默认项。MCP 服务器和 ACP Agent 也能接。安装并启用「上下文注入」后，本地工作区每轮注入 `AGENTS.md`，子目录规则在模型读到该目录时追加。内置和第三方插件默认在独立进程运行，也可声明 `runtime: "host"` 在主进程运行。
-- **插件命令也能统一搜索。** 插件可通过 `client.palette` 注册静态多级命令树或 RPC 动态数据源。根级搜索覆盖深层工具、主机、脚本和会话，进入模块后只搜索自己的后代；返回保留原搜索与位置。接入方式见[命令面板 Provider 接口](docs/plugin-palette.md)。
-- **三个客户端，一个后端。** 网页、Electron 桌面端（托盘、进程内 server、局域网远程访问）、Capacitor 安卓端（托管版或整机内置运行时）。客户端声明能力位，代码按能力分支，不拿平台名比字符串。
+内置智能体基于官方 **Pi Coding Agent SDK** 在服务端进程内运行，并可选接入 Claude Code、Codex 等外部 ACP Agent。
 
 ## 快速开始
 
@@ -192,21 +166,7 @@ npm run android:build
 
 首次发布到 npm 后，使用 Node.js 24 执行 `npm create @fizz/plugin@latest my-plugin`，进入目录后依次执行 `npm install`、`npm run typecheck`、`npm run build`。无需克隆 Fizz；构建配置和宿主类型由 [插件 SDK](packages/plugin-sdk/README.md) 提供。
 
-## 代码结构
-
-server 是 Hono，Next 风格的 `route.ts` 文件按路径自动挂载——加接口就是加文件，不用改路由表。各包源码直接被打包，没有各自的构建步骤。
-
-| 位置 | 职责 |
-| --- | --- |
-| `packages/workspace` | JSON 存储、会话真源、领域逻辑，含 git worktree 与 shell 探测 |
-| `packages/agent` | 模型解析、流式循环、上下文压缩、子智能体 |
-| `packages/tools` | 工作区工具，外加 MCP / ACP / 浏览器 / 项目工具集 |
-| `packages/skills` `plugin` `mcp` `acp` `win-sandbox` | 技能、插件、MCP、外部 Agent、Windows 沙箱 |
-| `packages/agent-client` `agent-kit` `ui` `i18n` | 宿主契约、共用外壳、业务面板、无状态原语、中英文案 |
-| `apps/server` | Hono、SSE、WebSocket、同源托管网页 |
-| `apps/web` `apps/desktop` `apps/mobile` `apps/extension` | 浏览器、Electron、Capacitor 安卓、Chrome 扩展壳 |
-
-前端没有路由，也没有第二块主视图：地址栏恒为 `/`，主区域只有多标签面板。
+## 开发
 
 ```bash
 npm run typecheck           # 所有包和端的类型检查
