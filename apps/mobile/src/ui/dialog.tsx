@@ -58,8 +58,8 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        // 上沿读 `--overlay-top`（手机 = 系统栏安全区，整屏压暗；desktop / web 在各自
-        // styles.css 里覆盖成 0，连标题栏一起盖住），见 tokens.css。
+        // 上沿读 `--overlay-top`（手机在 styles.css 里覆盖成 0，连状态栏区域一起盖住；
+        // desktop / web 同样覆盖成 0，连标题栏一起盖住），见 tokens.css。
         "fixed inset-x-0 bottom-0 top-[var(--overlay-top)] isolate z-[200] duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",
         className
       )}

@@ -55,8 +55,8 @@ function SheetOverlay({
       // Base UI 默认不给 React 上下文内嵌套的抽屉渲染 Backdrop；嵌套时内层也要有自己的遮罩。
       forceRender
       className={cn(
-        // 与 `DialogOverlay` 同一条：上沿读 `--overlay-top`（desktop / web 覆盖成 0 = 整屏，
-        // 连标题栏一起盖住；手机 = 安全区），见 tokens.css
+        // 与 `DialogOverlay` 同一条：上沿读 `--overlay-top`（各端均覆盖成 0 = 整屏，
+        // 连标题栏 / 手机状态栏区域一起盖住），见 tokens.css
         "app-no-drag fixed inset-x-0 bottom-0 top-[var(--overlay-top)] isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",
         className
       )}

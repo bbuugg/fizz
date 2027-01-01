@@ -60,8 +60,8 @@ function DialogOverlay({
       // Base UI 默认不给 React 上下文内嵌套的 Dialog 渲染 Backdrop；弹窗套弹窗时内层也要有自己的遮罩。
       forceRender
       className={cn(
-        // 上沿读 `--overlay-top`：desktop / web 都覆盖成 0，整屏压暗（连自绘标题栏与主面板
-        // 标签栏一起盖住，弹窗打开时不能再点标签栏切换面板）；手机 = 安全区，也是整屏。
+        // 上沿读 `--overlay-top`：desktop / web / mobile 均覆盖成 0，整屏压暗（连自绘标题栏、
+        // 主面板标签栏与手机状态栏区域一起盖住，弹窗打开时不能再点标签栏切换面板）。
         // 各端取值在 tokens.css / 各端 styles.css 里，组件一行判断都不用加。
         // `app-no-drag`：遮罩盖进 desktop 标题栏的 `app-drag` 带时，仍要能接收点击
         // （点遮罩关闭弹窗），不能被系统级 caption 命中拿去拖窗口。

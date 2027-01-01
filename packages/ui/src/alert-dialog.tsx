@@ -47,8 +47,8 @@ function AlertDialogOverlay({
       // Base UI 默认不给 React 上下文内嵌套的弹窗渲染 Backdrop；确认框叠在弹窗上时也要有自己的遮罩。
       forceRender
       className={cn(
-        // 与 `DialogOverlay` 同一条：上沿读 `--overlay-top`（desktop / web 覆盖成 0 = 整屏，
-        // 连标题栏一起盖住；手机 = 安全区），见 tokens.css
+        // 与 `DialogOverlay` 同一条：上沿读 `--overlay-top`（各端均覆盖成 0 = 整屏，
+        // 连标题栏 / 手机状态栏区域一起盖住），见 tokens.css
         // 时长跟内容一起走 100ms：卸载时刻由内容（`Popup`）上的动画决定，遮罩比它长
         // 就永远播不完，会在中途被整块摘掉
         "app-no-drag fixed inset-x-0 bottom-0 top-[var(--overlay-top)] z-50 duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards",

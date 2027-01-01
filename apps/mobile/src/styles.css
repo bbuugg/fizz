@@ -89,6 +89,13 @@
    * 遮罩读同一个 token（共享组件里两边都指向它），否则顶栏右半截会露在遮罩之外。
    */
   --sidebar-drawer-top: var(--safe-area-inset-top, 0px);
+  /*
+   * 模态遮罩从视口最顶端盖起（含状态栏后面那条），不能继承侧栏的
+   * `--sidebar-drawer-top`：那样遮罩上沿会停在安全区下沿，状态栏高度那一条不被压暗，
+   * 与下方遮罩之间出现明显横缝。侧栏 / 顶部 chrome 的几何让位仍走
+   * `--sidebar-drawer-top` 与 `--chrome-top`，与遮罩无关。
+   */
+  --overlay-top: 0px;
   --status-bar-height: 0px;
   --mobile-sidebar-width: min(72vw, 20rem);
   /* 列表滚动区底部留白：悬浮胶囊高度 + 底部安全区，最后一行能滚到胶囊上方 */
