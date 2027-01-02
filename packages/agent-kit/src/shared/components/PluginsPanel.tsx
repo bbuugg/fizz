@@ -69,12 +69,12 @@ import {
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
 import { LiquidGlassButton } from '@fizz/ui/liquid-glass'
+import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
 import {
@@ -2994,11 +2994,6 @@ export function PluginsPanel({
         <FileArchive />
         {tr('从压缩包安装')}
       </DropdownMenuItem>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onClick={() => { void openExternal(PLUGIN_ORG_URL) }}>
-        <ExternalLink />
-        {tr('获取更多插件')}
-      </DropdownMenuItem>
     </DropdownMenuContent>
   )
   const installMenu = (
@@ -3450,6 +3445,18 @@ export function PluginsPanel({
           >
             {loading ? <Loader2 className="size-5 animate-spin" /> : <RotateCw className="size-5" />}
           </LiquidGlassButton>
+          {hasTags && (
+            <LiquidGlassButton
+              tone="contrast"
+              className={headerGlassBtnClass}
+              aria-label={tr('按标签分组')}
+              title={tr('按标签分组')}
+              aria-pressed={groupByTagPref}
+              onClick={() => setGroupByTag(!groupByTagPref)}
+            >
+              <Tags className="size-5" />
+            </LiquidGlassButton>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <LiquidGlassButton
@@ -3469,9 +3476,23 @@ export function PluginsPanel({
 
       {!mobileHost && (
         <div className="flex items-center justify-between gap-2 px-1">
-          <h3 className="text-xs font-medium text-muted-foreground">{tr('已安装插件')}</h3>
+          <h3 className="text-xs font-medium text-muted-foreground">
+            {tr('已安装插件')} <span className="font-normal">({plugins.length})</span>
+          </h3>
           <div className="flex shrink-0 items-center gap-1">
             {updateAllAction}
+            {hasTags && (
+              <button
+                type="button"
+                aria-label={tr('按标签分组')}
+                title={tr('按标签分组')}
+                aria-pressed={groupByTagPref}
+                onClick={() => setGroupByTag(!groupByTagPref)}
+                className={iconActionClass}
+              >
+                <Tags className="size-3.5" />
+              </button>
+            )}
             {installMenu}
             <button
               type="button"
@@ -3534,31 +3555,11 @@ export function PluginsPanel({
       {mobileHost ? (
         plugins.length > 0 && (
           /* 与技能列表一致：分组标题 + 一张圆角卡片，搜索框和列表行都放在卡片里 */
-          <SettingsGroup title={tr('已安装插件')} action={updateAllAction}>
-            <div className="flex items-center gap-2 px-3.5 pt-3">
-              <div className="relative min-w-0 flex-1">
-                <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                {searchField}
-              </div>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {kw ? `${shown.length}/${plugins.length}` : tr('{count} 个', { count: plugins.length })}
-              </span>
+          <SettingsGroup title={`${tr('已安装插件')} (${plugins.length})`} action={updateAllAction}>
+            <div className="relative px-3.5 pt-3">
+              <Search className="pointer-events-none absolute left-6 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              {searchField}
             </div>
-
-            {hasTags && (
-              <div className="flex items-center justify-end px-3.5 pt-2">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={groupByTagPref ? 'secondary' : 'outline'}
-                  aria-pressed={groupByTagPref}
-                  onClick={() => setGroupByTag(!groupByTagPref)}
-                >
-                  <Tags className="size-3.5" />
-                  {tr('按标签分组')}
-                </Button>
-              </div>
-            )}
 
             <div className="pt-1">
               {groupByTag
@@ -3595,21 +3596,6 @@ export function PluginsPanel({
                 `name` + 各类密码管理器的忽略标记再兜一层。 */}
             {searchField}
           </div>
-          {hasTags && (
-            <Button
-              type="button"
-              size="xs"
-              variant={groupByTagPref ? 'secondary' : 'outline'}
-              aria-pressed={groupByTagPref}
-              onClick={() => setGroupByTag(!groupByTagPref)}
-            >
-              <Tags className="size-3.5" />
-              {tr('按标签分组')}
-            </Button>
-          )}
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {kw ? `${shown.length}/${plugins.length}` : tr('{count} 个', { count: plugins.length })}
-          </span>
         </div>
       )}
 
@@ -3715,24 +3701,14 @@ export function PluginsPanel({
             </DialogDescription>
           </DialogHeader>
           <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-1.5">
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                type="button"
-                size="sm"
-                variant={catalogTab === 'bundled' ? 'secondary' : 'outline'}
-                onClick={() => setCatalogTab('bundled')}
-              >
-                {tr('随包插件')}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={catalogTab === 'online' ? 'secondary' : 'outline'}
-                onClick={() => setCatalogTab('online')}
-              >
-                {tr('在线插件')}
-              </Button>
-            </div>
+            <SegmentedToggle
+              value={catalogTab}
+              onChange={setCatalogTab}
+              options={[
+                { value: 'bundled', label: tr('随包插件') },
+                { value: 'online', label: tr('在线插件') }
+              ]}
+            />
             <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -3765,37 +3741,38 @@ export function PluginsPanel({
             {catalogHasTags && (
               <Button
                 type="button"
-                size="sm"
-                variant={groupByTagPref ? 'secondary' : 'outline'}
+                size="icon-sm"
+                variant="bare"
                 aria-pressed={groupByTagPref}
+                title={tr('按标签分组')}
+                aria-label={tr('按标签分组')}
                 onClick={() => setGroupByTag(!groupByTagPref)}
               >
                 <Tags className="size-3.5" />
-                {tr('按标签分组')}
               </Button>
             )}
             {catalogTab === 'online' && (
               <Button
                 type="button"
-                size="sm"
-                variant="outline"
+                size="icon-sm"
+                variant="bare"
                 disabled={onlineLoading || onlineRefreshing}
                 title={tr('刷新在线插件列表')}
                 aria-label={tr('刷新在线插件列表')}
                 onClick={() => void loadOnlineCatalog(true)}
               >
                 <RotateCw className={cn('size-3.5', onlineRefreshing && 'animate-spin')} />
-                {tr('刷新列表')}
               </Button>
             )}
             <Button
               type="button"
-              size="sm"
-              variant="outline"
+              size="icon-sm"
+              variant="bare"
+              title={tr('获取更多插件')}
+              aria-label={tr('获取更多插件')}
               onClick={() => { void openExternal(PLUGIN_ORG_URL) }}
             >
               <ExternalLink className="size-3.5" />
-              {tr('获取更多插件')}
             </Button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
