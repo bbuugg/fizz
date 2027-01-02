@@ -142,10 +142,12 @@ export function ModelOAuthLoginPanel({
               <p className="select-all text-xs font-medium text-foreground">
                 {session.deviceCode.userCode}
               </p>
+              {/* URL 没有断点，按钮默认 whitespace-nowrap + shrink-0 会把弹窗横向撑破 */}
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
+                className="h-auto max-w-full whitespace-normal break-all px-2.5 py-1.5 text-left text-xs"
                 onClick={() => void openExternal(session.deviceCode!.verificationUri)}
               >
                 {session.deviceCode.verificationUri}
