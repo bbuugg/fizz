@@ -98,7 +98,7 @@ import {
   type PluginMessages
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openFilesTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import { pluginUpdateVersion } from '@fizz/agent-kit/shared/lib/plugin-update'
+import { collectPluginUpdates, pluginUpdateVersion, type PluginCatalogUpdate } from '@fizz/agent-kit/shared/lib/plugin-update'
 import { groupPluginsByTag, pluginTagsOf } from '@fizz/agent-kit/shared/lib/plugin-tags'
 import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 import { refreshPluginSurfaces, usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
@@ -145,11 +145,7 @@ import type {
   PluginSettingView,
   PluginSettings
 } from '@fizz/plugin'
-
-/** 独立分发的插件仓库组织：外链经 openExternal 打开，安装 URL 由服务端白名单校验 */
-const PLUGIN_ORG = 'fizz-plugins'
-const PLUGIN_ORG_URL = `https://github.com/${PLUGIN_ORG}`
-const onlinePluginRepoUrl = (id: string): string => `${PLUGIN_ORG_URL}/${encodeURIComponent(id)}.git`
+import { ONLINE_PLUGIN_ORG_URL as PLUGIN_ORG_URL, onlinePluginRepoUrl, type PluginUpdateTarget } from '@fizz/agent-client/api-contract'
 
 /** 插件列表按标签分组的本地偏好（设备形态相关，只存本地） */
 const GROUP_BY_TAG_PREF = 'fizz.plugins.groupByTag'
@@ -1595,7 +1591,8 @@ export function PluginsPanel({
   const [onlineRefreshing, setOnlineRefreshing] = useState(false)
   const [onlineError, setOnlineError] = useState<string | null>(null)
   /** 确认时固定本批清单，搜索词不影响「全部」的范围。 */
-  const [pendingUpdates, setPendingUpdates] = useState<PluginCatalogItem[] | null>(null)
+  const [pendingUpdates, setPendingUpdates] = useState<PluginCatalogUpdate[] | null>(null)
+  const updateAllCancelRef = useRef<HTMLButtonElement | null>(null)
   // 后台任务安装插件：弹窗展示步骤 / 日志 / 错误，取消走 background-tasks 接口（不依赖连接断开）
   const [installTask, setInstallTask] = useState<InstallTaskDialogProps['task'] | null>(null)
   const installSubmittingRef = useRef(false)
@@ -1872,7 +1869,7 @@ export function PluginsPanel({
    */
   type InstallTaskInput =
     | { taskId: string; source: 'catalog'; pluginId: string; update?: boolean }
-    | { taskId: string; source: 'catalog-updates'; pluginIds: string[]; update: true }
+    | { taskId: string; source: 'plugin-updates'; targets: PluginUpdateTarget[]; update: true }
     | { taskId: string; source: 'git'; url: string; revision?: string; previewId?: string; update?: boolean }
     | { taskId: string; source: 'upload'; files: Array<{ path: string; content: string }>; update?: boolean }
 
@@ -2104,18 +2101,21 @@ export function PluginsPanel({
     }
     try {
       const result = await api.listOnlinePluginCatalog(refresh)
-      if (gen === onlineGenRef.current) setOnlineItems(result.plugins)
+      if (gen === onlineGenRef.current) {
+        setOnlineItems(result.plugins)
+        setOnlineError(null)
+      }
     } catch (err) {
       if (gen !== onlineGenRef.current) return
+      setOnlineError(messageOf(err))
       if (refresh) toast.error(tr('刷新在线插件列表失败：{error}', { error: messageOf(err) }))
-      else setOnlineError(messageOf(err))
     } finally {
       if (gen === onlineGenRef.current) {
         setOnlineLoading(false)
         setOnlineRefreshing(false)
       }
     }
-  }, [api, ready])
+  }, [api, ready, tr])
 
   useEffect(() => {
     // 连接变化时先废弃旧请求；未连接时 loadCatalog / loadOnlineCatalog 会直接返回。
@@ -2626,7 +2626,8 @@ export function PluginsPanel({
     </Dialog>
   ) : null
 
-  const availableUpdates = (catalogItems ?? []).filter(item => item.installed && item.updateAvailable)
+  const availableUpdates = collectPluginUpdates(catalogItems, onlineItems)
+  const checkingUpdates = catalogLoading || onlineLoading || onlineRefreshing
   const updateAllAction = (
     <SpinnerButton
       type="button"
@@ -2634,7 +2635,7 @@ export function PluginsPanel({
       variant="outline"
       loading={installing && installTask.batch === true}
       spinnerClassName="motion-reduce:animate-none"
-      disabled={busy || loading || catalogLoading || !ready || availableUpdates.length === 0}
+      disabled={busy || loading || checkingUpdates || !ready || availableUpdates.length === 0}
       className={mobileHost ? 'h-auto min-h-11 min-w-11 whitespace-normal' : undefined}
       onClick={() => setPendingUpdates(availableUpdates)}
     >
@@ -2643,30 +2644,37 @@ export function PluginsPanel({
   )
   const updateAllConfirmDialog = (
     <Dialog open={pendingUpdates !== null} onOpenChange={(open) => { if (!open) setPendingUpdates(null) }}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md" initialFocus={updateAllCancelRef}>
         <DialogHeader>
           <DialogTitle>{tr('更新全部 {count} 个插件？', { count: pendingUpdates?.length ?? 0 })}</DialogTitle>
           <DialogDescription>
             {tr('更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。')}
           </DialogDescription>
         </DialogHeader>
-        <ul className="max-h-60 space-y-2 overflow-y-auto text-sm">
+        <p className="text-xs text-muted-foreground">{tr('统一更新随包与在线插件；同一插件选择较新版本，相同版本优先随包插件。')}</p>
+        {(catalogError || onlineError) && (
+          <p role="alert" className="text-xs text-muted-foreground">{tr('部分插件库读取失败，更新列表可能不完整。请刷新重试。')}</p>
+        )}
+        <ul role="list" className="max-h-60 space-y-2 overflow-y-auto text-sm">
           {pendingUpdates?.map(item => (
             <li key={item.id} className="flex items-start justify-between gap-3">
-              <span className="min-w-0 break-words text-foreground">{pluginNameOf(item.i18n, item.name)}</span>
+              <span className="min-w-0">
+                <span className="block break-words text-foreground">{pluginNameOf(item.i18n, item.name)}</span>
+                <span className="block text-xs text-muted-foreground">{tr(item.source === 'online' ? '在线插件' : '随包插件')}</span>
+              </span>
               <span className="shrink-0 text-xs text-muted-foreground">v{item.installedVersion} → v{item.version}</span>
             </li>
           ))}
         </ul>
         <p className="text-xs text-muted-foreground">{tr('逐个更新插件；已完成的更新会保留。失败时继续更新其余插件，取消时回滚当前插件并停止后续更新，详细结果见日志。')}</p>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => setPendingUpdates(null)}>{tr('取消')}</Button>
+          <Button ref={updateAllCancelRef} type="button" variant="ghost" onClick={() => setPendingUpdates(null)}>{tr('取消')}</Button>
           <Button type="button" disabled={busy || !ready || !pendingUpdates?.length} onClick={() => {
             if (busy || !pendingUpdates?.length) return
-            const pluginIds = pendingUpdates.map(item => item.id)
+            const targets = pendingUpdates.map(item => ({ source: item.source, pluginId: item.id }))
             setPendingUpdates(null)
             void launchInstallTask(tr('全部待更新插件'), async taskId => ({
-              taskId, source: 'catalog-updates', pluginIds, update: true
+              taskId, source: 'plugin-updates', targets, update: true
             }), undefined, true, true)
           }}>{tr('确认更新')}</Button>
         </DialogFooter>
@@ -2674,9 +2682,19 @@ export function PluginsPanel({
     </Dialog>
   )
 
+  /** 插件库卡片和已安装列表的更新按钮都进入同一个确认流程。 */
+  const selectCatalogPlugin = (item: PluginCatalogItem, online = false): void => {
+    if (!online) {
+      setPendingInstall({ kind: 'catalog', item })
+      return
+    }
+    const preview: PluginGitPreview = { ...item, revision: '', previewId: '' }
+    setPendingInstall({ kind: 'git', url: onlinePluginRepoUrl(item.id), preview, revision: '', previewId: '' })
+  }
+
   /** 三端共用同一个版本判定结果和确认/后台任务入口。 */
   const renderUpdateAction = (id: string) => {
-    const item = catalogItems?.find(candidate => candidate.id === id && candidate.updateAvailable)
+    const item = availableUpdates.find(candidate => candidate.id === id)
     if (!item) return null
     return <Button
       type="button"
@@ -2687,7 +2705,7 @@ export function PluginsPanel({
       aria-label={tr('更新插件 {name}', { name: pluginNameOf(item.i18n, item.name) })}
       onClick={(event) => {
         event.stopPropagation()
-        setPendingInstall({ kind: 'catalog', item })
+        selectCatalogPlugin(item, item.source === 'online')
       }}
     >{tr('更新')}</Button>
   }
@@ -2967,7 +2985,7 @@ export function PluginsPanel({
     refreshSurfaces()
     void load()
     void loadCatalog()
-    void loadOnlineCatalog()
+    void loadOnlineCatalog(true)
   }
   const installDisabled = loading || !ready || installing
   const installMenuContent = (
@@ -3346,14 +3364,7 @@ export function PluginsPanel({
           variant={item.installed ? 'outline' : 'secondary'}
           className="shrink-0"
           disabled={(item.installed && !item.updateAvailable) || busy || !ready}
-          onClick={() => {
-            if (!online) {
-              setPendingInstall({ kind: 'catalog', item })
-              return
-            }
-            const preview: PluginGitPreview = { ...item, revision: '', previewId: '' }
-            setPendingInstall({ kind: 'git', url: onlinePluginRepoUrl(item.id), preview, revision: '', previewId: '' })
-          }}
+          onClick={() => selectCatalogPlugin(item, online)}
         >
           {item.updateAvailable ? tr('更新') : item.installed ? tr('已安装') : tr('安装')}
         </Button>
@@ -3440,10 +3451,10 @@ export function PluginsPanel({
             className={headerGlassBtnClass}
             aria-label={tr('刷新')}
             title={tr('刷新')}
-            disabled={loading || !ready || installing}
+            disabled={loading || checkingUpdates || !ready || installing}
             onClick={refreshPlugins}
           >
-            {loading ? <Loader2 className="size-5 animate-spin" /> : <RotateCw className="size-5" />}
+            {loading || checkingUpdates ? <Loader2 className="size-5 animate-spin" /> : <RotateCw className="size-5" />}
           </LiquidGlassButton>
           {hasTags && (
             <LiquidGlassButton
@@ -3498,11 +3509,11 @@ export function PluginsPanel({
               type="button"
               aria-label={tr('刷新')}
               title={tr('刷新')}
-              disabled={loading || !ready || installing}
+              disabled={loading || checkingUpdates || !ready || installing}
               onClick={refreshPlugins}
               className={iconActionClass}
             >
-              {loading ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCw className="size-3.5" />}
+              {loading || checkingUpdates ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCw className="size-3.5" />}
             </button>
             <button
               type="button"
@@ -3518,6 +3529,10 @@ export function PluginsPanel({
             </button>
           </div>
         </div>
+      )}
+
+      {(catalogError || onlineError) && (
+        <p role="alert" className="text-xs text-muted-foreground">{tr('部分插件库读取失败，更新列表可能不完整。请刷新重试。')}</p>
       )}
 
       {/* 首屏加载：列表区给一个明确的加载态，别让用户对着一片空白以为「没有插件」 */}

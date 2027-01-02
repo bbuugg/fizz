@@ -3,6 +3,15 @@
 /** 所有接口都挂在这个前缀下（反代好配） */
 export const API_PREFIX = "/api";
 
+/** 批量更新只接受目录来源与稳定 ID，不接受客户端指定任意仓库地址。 */
+export interface PluginUpdateTarget {
+  source: 'catalog' | 'online'
+  pluginId: string
+}
+
+export const ONLINE_PLUGIN_ORG_URL = 'https://github.com/fizz-plugins'
+export const onlinePluginRepoUrl = (id: string): string => `${ONLINE_PLUGIN_ORG_URL}/${encodeURIComponent(id)}.git`
+
 export const API_ROUTES = {
   health: "/api/health",
   /**

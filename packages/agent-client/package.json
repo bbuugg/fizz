@@ -11,6 +11,10 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./api-contract": {
+      "types": "./src/api-contract.ts",
+      "default": "./src/api-contract.ts"
+    },
     "./*": "./src/*"
   },
   "files": [

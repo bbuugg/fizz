@@ -10,7 +10,7 @@
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
 import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/workspace/git'
-import { API_ROUTES, FILES_API } from "./api-contract"
+import { API_ROUTES, FILES_API, type PluginUpdateTarget } from "./api-contract"
 import { FS_UPLOAD_CHUNK_BYTES, FS_UPLOAD_MAX_BYTES, normalizeUploadMediaType } from "@fizz/workspace/upload"
 import { speechProviderPath } from "@fizz/plugin/speech"
 import { ttsProviderPath } from "@fizz/plugin/tts"
@@ -2224,6 +2224,7 @@ export function createApi(
       input: { replaceId?: string; update?: boolean } & (
         | { taskId?: string; source: "catalog"; pluginId: string }
         | { taskId: string; source: "catalog-updates"; pluginIds: string[] }
+        | { taskId: string; source: "plugin-updates"; targets: PluginUpdateTarget[] }
         | { taskId: string; source: "git"; url: string; revision?: string; previewId?: string }
         | { taskId?: string; source: "upload"; files: Array<{ path: string; content: string }> }
       )

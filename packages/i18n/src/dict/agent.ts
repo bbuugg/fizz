@@ -895,6 +895,8 @@ export const AGENT: Record<string, string> = {
   '确认安装': 'Install',
   '更新插件「{name}」？': 'Update plugin “{name}”?',
   '确认更新': 'Update',
+  '统一更新随包与在线插件；同一插件选择较新版本，相同版本优先随包插件。': 'Update bundled and online plugins together. For duplicates, use the newer version; prefer bundled plugins when versions match.',
+  '部分插件库读取失败，更新列表可能不完整。请刷新重试。': 'Some plugin libraries could not be loaded, so the update list may be incomplete. Refresh to try again.',
   '全部更新（{count}）': 'Update all ({count})',
   '更新全部 {count} 个插件？': 'Update all {count} plugins?',
   '全部待更新插件': 'All plugins with updates',

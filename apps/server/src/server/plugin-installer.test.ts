@@ -1,6 +1,6 @@
 /**
  * 防回归：后台任务安装插件必须按 1→4 打出步骤标记；失败或取消时临时目录 / 已写入目录全部撤回，
- * 不能留下每次扫盘都报错的半个插件目录。
+ * 不能留下每次扫盘都报错的半个插件目录；在线批量更新克隆后必须核对确认 ID。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -117,6 +117,37 @@ describe('runPluginInstall 后台任务安装', () => {
     expect(options.log).toHaveBeenCalledWith('插件更新完成')
     expect(await readdir(state.rootDir)).toEqual(['demo'])
     if (source === 'git') expect(cloneRepo).toHaveBeenCalledOnce()
+  })
+
+  it('在线批量更新无需单独检测，克隆后验证新版本并清理暂存目录', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-online-update-'))
+    const options = { signal: new AbortController().signal, log: vi.fn(), replaceId: 'demo' }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo', '1.0.0') }, options)
+    vi.mocked(cloneRepo).mockImplementationOnce(async ({ destDir }) => {
+      for (const file of pluginFiles('demo', '2.0.0')) await writeFile(join(destDir, file.path), Buffer.from(file.content, 'base64'))
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await runPluginInstall({ source: 'git', url: 'https://github.com/fizz-plugins/demo.git', update: true }, options)
+    expect(JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8')).version).toBe('2.0.0')
+    expect(cloneRepo).toHaveBeenCalledOnce()
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
+  })
+
+  it('在线仓库清单 ID 变更时拒绝更新其他插件，原版本和本地代码保持不变', async () => {
+    state.rootDir = await mkdtemp(join(tmpdir(), 'fizz-online-update-'))
+    const options = { signal: new AbortController().signal, log: vi.fn() }
+    await runPluginInstall({ source: 'upload', files: pluginFiles('demo', '1.0.0') }, options)
+    await writeFile(join(state.rootDir, 'demo/local'), 'local-code')
+    vi.mocked(cloneRepo).mockImplementationOnce(async ({ destDir }) => {
+      for (const file of pluginFiles('other', '2.0.0')) await writeFile(join(destDir, file.path), Buffer.from(file.content, 'base64'))
+      return { code: 0, stdout: '', stderr: '' }
+    })
+    await expect(runPluginInstall(
+      { source: 'git', url: 'https://github.com/fizz-plugins/demo.git', update: true }, { ...options, replaceId: 'demo' }
+    )).rejects.toThrow('插件 ID 与确认覆盖的目录不一致')
+    expect(JSON.parse(await readFile(join(state.rootDir, 'demo/plugin.json'), 'utf8')).version).toBe('1.0.0')
+    expect(await readFile(join(state.rootDir, 'demo/local'), 'utf8')).toBe('local-code')
+    expect(await readdir(state.rootDir)).toEqual(['demo'])
   })
 
   it.each(['1.2.0', '1.1.0', 'invalid'])('上传更新拒绝同版本、降级或非法版本 %s，不能用覆盖标记绕过', async (version) => {

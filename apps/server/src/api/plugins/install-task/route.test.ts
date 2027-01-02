@@ -1,4 +1,4 @@
-/** 防回归：Git 检测与插件库更新均登记为可取消后台任务；更新意图不能退化为普通安装。 */
+/** 防回归：Git 检测与多来源插件更新均登记为可取消后台任务；更新意图不能退化为普通安装。 */
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('@/lib/server/background-tasks', () => ({ startBackgroundTask: vi.fn(() => ({ id: 'preview-1' })) }))
 vi.mock('@/app/api/_lib/auth', () => ({ parseJsonBody: (request: Request) => request.json() }))
@@ -24,7 +24,9 @@ it('全部更新登记为同一个后台任务，去重后交给批量执行器�
   expect(task).toMatchObject({ id: 'batch-1', kind: 'plugin-install', title: '更新插件 全部待更新插件（2）' })
   const signal = new AbortController().signal, log = vi.fn(), commit = vi.fn()
   await task.run(signal, log, vi.fn(), commit)
-  expect(runPluginUpdates).toHaveBeenCalledWith(['first', 'second'], { signal, log, commit })
+  expect(runPluginUpdates).toHaveBeenCalledWith([
+    { source: 'catalog', pluginId: 'first' }, { source: 'catalog', pluginId: 'second' }
+  ], { signal, log, commit })
   expect(runPluginInstall).not.toHaveBeenCalled()
 })
 
@@ -105,4 +107,37 @@ it('确认安装时将已检测的提交号和暂存凭据交给安装器', asyn
   await task.run(new AbortController().signal, vi.fn(), vi.fn(), vi.fn())
   expect(runPluginInstall).toHaveBeenCalledWith({ source: 'git', url: 'https://example.com/demo.git', revision: 'abc', previewId: 'prepared-1' }, expect.anything())
   expect(previewGitPlugin).not.toHaveBeenCalled()
+})
+
+it('统一更新把随包和在线插件登记为一条后台任务，同 ID 跨来源只保留确认的第一项', async () => {
+  const response = await POST(request({
+    taskId: 'mixed-1', source: 'plugin-updates', replaceId: 'other', targets: [
+      { source: 'online', pluginId: 'remote', url: 'https://untrusted.example/other.git' },
+      { source: 'catalog', pluginId: 'bundled' },
+      { source: 'catalog', pluginId: 'remote' }
+    ]
+  }))
+  expect(response.status).toBe(202)
+  const task = vi.mocked(startBackgroundTask).mock.calls[0]![0]
+  expect(task).toMatchObject({ id: 'mixed-1', kind: 'plugin-install', title: '更新插件 全部待更新插件（2）' })
+  const signal = new AbortController().signal, log = vi.fn(), commit = vi.fn()
+  await task.run(signal, log, vi.fn(), commit)
+  expect(runPluginUpdates).toHaveBeenCalledWith([
+    { source: 'online', pluginId: 'remote' }, { source: 'catalog', pluginId: 'bundled' }
+  ], { signal, log, commit })
+  expect(runPluginInstall).not.toHaveBeenCalled()
+})
+
+it.each([
+  null, [], [null], [{ source: 'git', pluginId: 'demo' }],
+  [{ source: 'online', pluginId: '../escape' }], [{ source: 'online', pluginId: 1 }],
+  [{ pluginId: 'demo' }], Array(201).fill({ source: 'catalog', pluginId: 'demo' })
+].map(targets => ({ targets })))('拒绝非法统一更新清单 $targets', async ({ targets }) => {
+  expect((await POST(request({ taskId: 'mixed-1', source: 'plugin-updates', targets }))).status).toBe(400)
+  expect(startBackgroundTask).not.toHaveBeenCalled()
+})
+
+it('统一更新必须携带客户端任务 ID，不得降级成不可取消请求', async () => {
+  expect((await POST(request({ source: 'plugin-updates', targets: [{ source: 'online', pluginId: 'demo' }] }))).status).toBe(400)
+  expect(startBackgroundTask).not.toHaveBeenCalled()
 })

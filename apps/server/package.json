@@ -12,6 +12,7 @@
   "dependencies": {
     "@fizz/acp": "*",
     "@fizz/agent": "*",
+    "@fizz/agent-client": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",
     "@fizz/skills": "*",

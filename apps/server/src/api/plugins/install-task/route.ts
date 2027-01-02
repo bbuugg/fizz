@@ -6,6 +6,7 @@
  * 关掉弹窗 / 断连不能等同于用户点了「取消安装」（AGENTS.md 耗时任务硬约束）。
  * 取消与日志全部由 `background-tasks.ts` 负责；`run` 结束前会等撤回清理做完才返回。
  */
+import type { PluginUpdateTarget } from '@fizz/agent-client/api-contract'
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import { runPluginInstall, type PluginInstallTaskInput } from '@/lib/server/plugin-installer'
@@ -21,8 +22,9 @@ export async function POST(request: Request): Promise<Response> {
     discardPreviewId?: string
     replaceId?: string
     update?: boolean
-    source?: PluginInstallTaskInput['source'] | 'catalog-updates'
+    source?: PluginInstallTaskInput['source'] | 'catalog-updates' | 'plugin-updates'
     pluginIds?: string[]
+    targets?: PluginUpdateTarget[]
     url?: string
     pluginId?: string
     files?: Array<{ path?: string; content?: string }>
@@ -33,16 +35,32 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ ok: true })
   }
 
-  let input: PluginInstallTaskInput | { source: 'catalog-updates'; pluginIds: string[]; update: true }
+  let input: PluginInstallTaskInput | { source: 'plugin-updates'; targets: PluginUpdateTarget[]; update: true }
   let label: string
-  if (body?.source === 'catalog-updates') {
+  if (body?.source === 'plugin-updates') {
+    if (typeof body.taskId !== 'string' || !body.taskId.trim() ||
+        !Array.isArray(body.targets) || body.targets.length === 0 || body.targets.length > 200 ||
+        !body.targets.every(target => target && (target.source === 'catalog' || target.source === 'online') &&
+          typeof target.pluginId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(target.pluginId))) {
+      return Response.json({ error: '批量更新参数不合法' }, { status: 400 })
+    }
+    // 同 ID 不允许跨来源重复提交；由确认清单决定本次选择的来源。
+    const seen = new Set<string>()
+    const targets = body.targets.filter(target => {
+      if (seen.has(target.pluginId)) return false
+      seen.add(target.pluginId)
+      return true
+    }).map(({ source, pluginId }) => ({ source, pluginId }))
+    input = { source: 'plugin-updates', targets, update: true }
+    label = `全部待更新插件（${targets.length}）`
+  } else if (body?.source === 'catalog-updates') {
     if (typeof body.taskId !== 'string' || !body.taskId.trim() ||
         !Array.isArray(body.pluginIds) || body.pluginIds.length === 0 || body.pluginIds.length > 200 ||
         !body.pluginIds.every(id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id))) {
       return Response.json({ error: '批量更新参数不合法' }, { status: 400 })
     }
-    input = { source: 'catalog-updates', pluginIds: [...new Set(body.pluginIds)], update: true }
-    label = `全部待更新插件（${input.pluginIds.length}）`
+    input = { source: 'plugin-updates', targets: [...new Set(body.pluginIds)].map(pluginId => ({ source: 'catalog', pluginId })), update: true }
+    label = `全部待更新插件（${input.targets.length}）`
   } else if (body?.source === 'catalog' && typeof body.pluginId === 'string' && body.pluginId.trim()) {
     input = { source: 'catalog', pluginId: body.pluginId.trim(), ...(body.update === true ? { update: true } : {}) }
     label = input.pluginId
@@ -94,8 +112,8 @@ export async function POST(request: Request): Promise<Response> {
     kind: 'plugin-install',
     title: `${updating ? '更新' : '安装'}插件 ${label}`,
     detail: label,
-    run: (signal, log, _report, commit) => input.source === 'catalog-updates'
-      ? runPluginUpdates(input.pluginIds, { signal, log, commit })
+    run: (signal, log, _report, commit) => input.source === 'plugin-updates'
+      ? runPluginUpdates(input.targets, { signal, log, commit })
       : runPluginInstall(input, {
           signal, log, commit, replaceId: typeof body.replaceId === 'string' ? body.replaceId : undefined
         })
