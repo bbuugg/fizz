@@ -49,6 +49,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
+import { t } from '@fizz/i18n'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
@@ -234,7 +235,7 @@ export async function inlineHtmlResources(
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const blob = await res.blob()
       if (blob.size > INLINE_MAX_BYTES) {
-        console.warn(`[html-preview] 资源过大，不内联：${assetPath}`)
+        console.warn(t('[html-preview] 资源过大，不内联：{path}', { path: assetPath }))
       } else if (asCss) {
         const nextChain = new Set(chain)
         nextChain.add(assetPath)
@@ -243,7 +244,7 @@ export async function inlineHtmlResources(
         result = toDataUrl(new Uint8Array(await blob.arrayBuffer()), mimeOf(assetPath, blob.type))
       }
     } catch (err) {
-      console.warn(`[html-preview] 读取资源失败：${assetPath}`, err)
+      console.warn(t('[html-preview] 读取资源失败：{path}', { path: assetPath }), err)
     } finally {
       // mediaUrl 每次都造一个新 blob:，取完就还（不还每预览一次漏一份内存）
       if (objectUrl.startsWith('blob:')) URL.revokeObjectURL(objectUrl)
@@ -406,7 +407,7 @@ export function FileHtmlPreview({
       })
       .catch((err: unknown) => {
         // 内联整体失败（极少见）就退回原始 HTML：至少还能看到页面骨架 / 报错
-        console.warn('[html-preview] 资源内联失败，退回原始 HTML', err)
+        console.warn(tr('[html-preview] 资源内联失败，退回原始 HTML'), err)
         if (cancelled) return
         setPrepared(html)
         setDocKey((n) => n + 1)

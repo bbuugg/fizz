@@ -676,7 +676,7 @@ const MonacoEditor = ({
           {readOnly && (
             <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[0.625rem] font-medium text-emerald-600 dark:text-emerald-400">
               <Lock className="size-2.5" />
-              只读
+              {tr('只读')}
             </span>
           )}
         </div>

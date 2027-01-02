@@ -1144,7 +1144,7 @@ export function FilesPanel({
    * 可带初始正文（消息里的「粘贴的原文」从文件面板打开时走这里）。
    */
   const openDraftTab = (options: { name?: string; content?: string; dir?: string } = {}): void => {
-    const name = options.name?.trim() || '未命名.txt'
+    const name = options.name?.trim() || t('未命名.txt')
     const content = options.content ?? ''
     const path = `\u0000draft:${++draftSeqRef.current}`
     const tab: OpenTab = {
@@ -3512,7 +3512,7 @@ export function FilesPanel({
       <SaveFileDialog
         open={saveDialogPath !== null}
         initialDir={draftBeingSaved?.draft?.dir ?? ''}
-        defaultName={draftBeingSaved?.draft?.name ?? '未命名.txt'}
+        defaultName={draftBeingSaved?.draft?.name ?? t('未命名.txt')}
         dirSource={saveDirSource}
         onOpenChange={(open) => {
           if (!open) setSaveDialogPath(null)

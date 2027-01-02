@@ -509,7 +509,7 @@ export function FileDocumentTab({
       <SaveFileDialog
         open={saveDialogOpen}
         initialDir={draft?.dir ?? ''}
-        defaultName={draft?.name ?? '未命名.txt'}
+        defaultName={draft?.name ?? tr('未命名.txt')}
         dirSource={saveDirSource}
         onOpenChange={setSaveDialogOpen}
         onSave={saveDraftAs}

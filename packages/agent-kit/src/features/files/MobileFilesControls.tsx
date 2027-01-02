@@ -102,7 +102,7 @@ export function MobileFilesHeaderActions({
         </Button>
       </IconTip>
       {canUpload && (
-        <IconTip label={`上传文件（到 ${uploadTarget || '根目录'}）`}>
+        <IconTip label={tr('上传文件（到 {dir}）', { dir: uploadTarget || tr('根目录') })}>
           <Button
             size="icon-sm"
             variant="ghost"
@@ -116,7 +116,7 @@ export function MobileFilesHeaderActions({
         </IconTip>
       )}
       {clipboardLabel !== null && (
-        <IconTip label={`粘贴到根目录（剪贴板：${clipboardLabel}）`}>
+        <IconTip label={tr('粘贴到根目录（剪贴板：{clipboard}）', { clipboard: clipboardLabel })}>
           <Button
             size="icon-sm"
             variant="ghost"

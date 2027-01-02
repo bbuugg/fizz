@@ -924,7 +924,7 @@ const containerWorkspaceIdList = app.workspaces
       if (!targetKey) return null
       const id = `file-${++fileSeqRef.current}`
       const tabKey = fileTabKey(id)
-      const name = options?.name?.trim() || '未命名.txt'
+      const name = options?.name?.trim() || t('未命名.txt')
       const fileTab: FilePanelTab = {
         ...newFileTab(id, ''),
         viewMode: 'edit',

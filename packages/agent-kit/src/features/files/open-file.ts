@@ -167,7 +167,7 @@ export function requestOpenWorkspaceDraft(
     panelKey,
     workspaceId,
     kind: 'draft',
-    name: draft.name.trim() || '未命名.txt',
+    name: draft.name.trim() || t('未命名.txt'),
     content: draft.content,
     nonce: ++seq
   }

@@ -1146,4 +1146,12 @@ export const WORKSPACE: Record<string, string> = {
   '文件夹「{name}」已下载 {count} 个文件': 'Downloaded {count} file(s) from folder “{name}”',
   '文件夹「{name}」是空的': 'Folder “{name}” is empty',
   '上传「{name}」失败：{reason}': 'Failed to upload “{name}”: {reason}',
+
+  // ---- 工作区文件面板（features/files） ----
+  '临时文件 · {name}': 'Temporary file · {name}',
+  '上传文件（到 {dir}）': 'Upload file (to {dir})',
+  '粘贴到根目录（剪贴板：{clipboard}）': 'Paste into root directory (clipboard: {clipboard})',
+  '[html-preview] 资源过大，不内联：{path}': '[html-preview] Asset too large to inline: {path}',
+  '[html-preview] 读取资源失败：{path}': '[html-preview] Failed to read asset: {path}',
+  '[html-preview] 资源内联失败，退回原始 HTML': '[html-preview] Asset inlining failed; falling back to original HTML',
 }
