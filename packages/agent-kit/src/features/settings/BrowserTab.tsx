@@ -35,7 +35,7 @@
  * MCP 时内置的 `browser_*` 会整组让位（服务端装配时判断），所以不需要手动关内置开关 ——
  * 也不该靠卸载运行时来「腾位置」，卸载只会连带 `web_fetch` / 截图一起停摆。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Cookie, Download, Globe, Loader2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { BrowserProfileUsage, BrowserRuntimeResult } from '@fizz/contracts'
@@ -72,6 +72,8 @@ export function BrowserTab({ app, subpage }: { app: AgentApp; subpage?: string }
   const { api, refresh: refreshApp } = app
 
   const [state, setState] = useState<BrowserRuntimeResult | null>(null)
+  const stateRef = useRef<BrowserRuntimeResult | null>(null)
+  stateRef.current = state
   /** 最近一次动作的错误（安装失败走任务的 `error`，这里是请求本身失败） */
   const [error, setError] = useState<string | null>(null)
   /** 装卸请求在飞（不是下载）：只用来禁用按钮 */
@@ -101,7 +103,8 @@ export function BrowserTab({ app, subpage }: { app: AgentApp; subpage?: string }
       setError(null)
       return next
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      // 已有状态时轮询刷新失败保持静默，不把错误叠加在状态卡片上
+      if (!stateRef.current) setError(err instanceof Error ? err.message : String(err))
       return null
     }
   }, [api])

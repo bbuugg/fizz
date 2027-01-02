@@ -309,8 +309,6 @@ export function ContainerSettingsForm({
             </p>
           ) : null}
         </div>
-
-        {app.error && <p role="alert" className="text-xs text-destructive">{app.error}</p>}
     </WorkspaceSettingsPage>
   )
 }

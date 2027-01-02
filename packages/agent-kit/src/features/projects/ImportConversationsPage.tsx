@@ -338,8 +338,6 @@ export function ImportConversationsPage({
             </div>
           </div>
         </div>
-
-        {app.error && <p role="alert" className="text-xs text-destructive">{app.error}</p>}
     </WorkspaceSettingsPage>
   )
 }

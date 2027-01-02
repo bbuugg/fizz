@@ -31,7 +31,7 @@
  * `docker build` 是长任务，服务端不 await（见 `api/container-images/[env]/build/route.ts`）。
  * 这里有构建在跑时每 2s 拉一次快照（同时把日志尾部带回来），全部结束后自动停。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Box,
   Check,
@@ -359,7 +359,6 @@ function PublicAccessSection({ app }: { app: AgentApp }) {
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)
@@ -630,7 +629,6 @@ function DockerConnectionSection({ app, onSaved }: { app: AgentApp; onSaved: () 
       onSaved()
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      setError(message)
       toast.error(message)
     } finally {
       setSaving(false)
@@ -887,6 +885,8 @@ export function ContainerTab({ app, subpage }: { app: AgentApp; subpage?: string
   const projects = useStateValue<ContainerProjectsSnapshot>('containerProjects', EMPTY_PROJECTS)
   const workspaces = app.workspaces
   const [snapshot, setSnapshot] = useState<ContainerImagesSnapshot | null>(null)
+  const snapshotRef = useRef<ContainerImagesSnapshot | null>(null)
+  snapshotRef.current = snapshot
   const [error, setError] = useState<string | null>(null)
   /** 正在触发构建的键（请求往返期间按钮立即禁用，不等下一份快照） */
   const [pending, setPending] = useState<string | null>(null)
@@ -906,7 +906,8 @@ export function ContainerTab({ app, subpage }: { app: AgentApp; subpage?: string
       setSnapshot(await api.containerImages())
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      // 已有快照时轮询/手动刷新失败保留旧内容，不叠加错误；首次加载失败才占位报错
+      if (!snapshotRef.current) setError(err instanceof Error ? err.message : String(err))
     }
   }, [api])
 
@@ -931,7 +932,7 @@ export function ContainerTab({ app, subpage }: { app: AgentApp; subpage?: string
       setSnapshot(await api.buildContainerImage(env))
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      toast.error(err instanceof Error ? err.message : String(err))
     } finally {
       setPending(null)
     }
@@ -943,7 +944,7 @@ export function ContainerTab({ app, subpage }: { app: AgentApp; subpage?: string
     try {
       await api.rebuildContainerProject(workspaceId)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      toast.error(err instanceof Error ? err.message : String(err))
     } finally {
       setRebuilding(null)
     }
