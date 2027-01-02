@@ -23,7 +23,7 @@
  * `hidden` / 条件渲染 —— 那样离场的那块会当场消失，退场动画无从谈起），靠布局位置 +
  * `translate` 表达「谁在看」：
  * - 菜单 `w-full` 落在容器左缘、内容 `w-full` 钉在容器**右缘之外**（`left-full`）。
- *   两者都只占满宽、不挤压：容器是 `overflow-hidden`，不在场的那块就在裁切框外。
+ *   两者都只占满宽、不挤压：容器是 `overflow-clip`，不在场的那块就在裁切框外。
  * - 宽屏（平板横屏 / 桌面浏览器调试）不播转场：两块并排铺开（菜单固定宽度 + 内容占余宽），
  *   与原来的两栏形态一致，也不需要任何视差。
  *
@@ -238,14 +238,14 @@ export function MobileSettingsPanel({
 
   return (
     /*
-      外层是横滑的**裁切框**（`relative` + `overflow-hidden`）：菜单与内容都 `w-full`，
+      外层是横滑的**裁切框**（`relative` + `overflow-clip`）：菜单与内容都 `w-full`，
       后者平时钉在 `left-full`（右缘之外），所以这里必须裁掉，不然它会把整页撑出横向滚动。
       内边距原来在面板根上（`px-2 pb-2`），现在挪到两块**各自**身上 —— 留在裁切框上会
       把「滑出屏幕」的那条边也一起内缩，滑动到一半能看见第二块的左边缘提前露出来。
     */
     <div
       className={cn(
-        'relative flex min-h-0 flex-1 overflow-hidden bg-background',
+        'relative flex min-h-0 flex-1 overflow-clip bg-background',
         // 宽屏不播转场时退回原来的两栏（菜单定宽 + 内容占余宽）
         !animate && 'gap-2',
         className

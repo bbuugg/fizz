@@ -443,7 +443,7 @@ export const COMMON: Record<string, string> = {
   '当前环境无法播放音效。': 'Sound playback is unavailable here.',
   '安卓后台提醒的音色和音量由系统通知设置控制。': 'Android notification settings control the sound and volume of background alerts.',
   '后台走系统通知，前台走应用内提示。': 'Background uses system notifications; foreground uses in-app toasts.',
-  ' 安卓端为本地通知，App 被系统清理后收不到。': ' On Android these are local notifications; they cannot arrive after the app is killed by the system.',
+  '安卓端为本地通知，App 被系统清理后收不到。': 'On Android these are local notifications; they cannot arrive after the app is killed by the system.',
   '已开启（前台为应用内提示）': 'Enabled (foreground shows in-app prompts)',
   '已被关闭，页面无法再申请。请到 系统设置 → 应用 → Fizz → 通知 允许；在此之前只有前台提示。': 'Permission is off and the page cannot ask again. Allow it in System settings → Apps → Fizz → Notifications; until then only foreground prompts work.',
   '已被浏览器拒绝，页面无法再申请。请在站点设置里把「通知」改为允许并刷新；在此之前只有前台提示。': 'Denied by the browser and the page cannot ask again. Allow “Notifications” in site settings and reload; until then only foreground prompts work.',

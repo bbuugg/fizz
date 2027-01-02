@@ -776,7 +776,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               内容页离屏用 translate 保留挂载，终端的 xterm / 未保存内容不会因切页丢失。
               底部胶囊导航浮在这块工作区最下面。
             */}
-            <div className="relative min-h-0 flex-1 overflow-hidden">
+            {/*
+              `overflow-clip` 而不是 `overflow-hidden`：内容页 / 设置页栈里的离屏层用
+              `translateX(屏宽)` 停在右侧，transform 会撑大祖先的 scrollable overflow。
+              `overflow-hidden` 仍是滚动容器（只是用户手势滚不动），浏览器在聚焦离屏输入框 /
+              键盘弹出把焦点滚进视口时会改它的 scrollLeft，把离屏内容页和当前设置页并排
+              滚进画面（右侧还是 inert，表现为「只能在左边操作」）。`overflow: clip` 不建立
+              滚动容器，从根上杜绝这种横向偏移。
+            */}
+            <div className="relative min-h-0 flex-1 overflow-clip">
               {/*
                 首页 / 定时任务 / 设置首页 = 底部胶囊导航的三页，横向 swiper 跟手滑动切换；
                 设置项内容页是压在最上层的独立页面栈（见下方 `SettingsStack`）；

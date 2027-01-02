@@ -66,7 +66,9 @@ export function MobilePageStack({
   const topOpenKey = openPages.length ? openPages[openPages.length - 1].key : null
 
   return (
-    <div className={cn('relative h-full min-h-0 w-full overflow-hidden', className)}>
+    // 用 `overflow-clip` 而不是 `overflow-hidden`：离屏页停在 `translateX(屏宽)`，
+    // `overflow-hidden` 仍是滚动容器，聚焦 / 滚动进视口会改它的 scrollLeft。
+    <div className={cn('relative h-full min-h-0 w-full overflow-clip', className)}>
       <div
         aria-hidden={openPages.length > 0 || undefined}
         inert={openPages.length > 0 || undefined}

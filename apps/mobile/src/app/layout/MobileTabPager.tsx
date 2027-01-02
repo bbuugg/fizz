@@ -166,7 +166,7 @@ export function MobileTabPager({
           key={page.key}
           aria-hidden={value !== page.key || undefined}
           inert={value !== page.key || undefined}
-          className="relative h-full w-full shrink-0 snap-center snap-always overflow-hidden"
+          className="relative h-full w-full shrink-0 snap-center snap-always overflow-clip"
         >
           {page.content}
         </div>
