@@ -7,7 +7,7 @@
  *
  * - 宿主 → 容器：`POST /runs`（请求体带模型配置 / 历史 / 系统提示词 / 技能清单，响应是 SSE）；
  * - 容器 → 宿主：SSE 帧（事件帧 / 审批请求 / 追问请求 / 结束帧）逐帧**原样**交给
- *   `chat-turn` 那套 `emit`，进还是那条 `ChatStreamFrame` 通道 —— 前端一条链路都不用改；
+ *   `chat-turn` 那套 `emit`，进还是那条 `ChatStreamFrame` 通道；私有 history 帧只由宿主消费落盘，绝不转发浏览器；
  * - 宿主 → 容器：审批 / 追问的答复走 `POST /runs/:id/answer`，中止走 `POST /runs/:id/abort`。
  *
  * 因此这一条链路里**刻意没有**：ACP（容器里就是我们的 引擎 运行时）、浏览器工具、MCP、
@@ -17,6 +17,8 @@
  * ⚠️ 明文模型 `apiKey` 只经这条 `127.0.0.1` 回环请求进容器、只活在容器进程的内存里：
  * 不写进容器环境变量、不落容器磁盘、不进镜像（容器内不持久化任何密钥）。
  */
+import { randomUUID } from 'node:crypto'
+import { encodeConversationHistory, isNativeHistory, type NativeTurnHistory, type ConversationHistoryFile } from '@fizz/contracts'
 import { buildAgentSystemPrompt, defaultContextWindowFromEnv, type RunAgentResult } from '@fizz/agent'
 import {
   CONTAINER_ENV_IMAGES,
@@ -77,7 +79,9 @@ interface ContainerRunBody {
   /** 宿主按本轮模型、会话覆盖和环境变量解析；容器不再独立猜测窗口。 */
   contextWindow: number
   contextWindowMax: number
-  history: AgentChatMessage[]
+  history: ConversationHistoryFile
+  conversationId: string
+  assistantMessageId: string
   evidenceHistory?: AgentChatMessage[]
   historyMcp?: boolean
   /** 宿主组装好的系统提示词（容器不重新拼：提示词是「服务端口径」，只有一份） */
@@ -103,6 +107,7 @@ type ContainerFrame =
   | { type: 'event'; event: AgentStreamEvent }
   | { type: 'confirm-request'; confirm: AgentConfirmInput & { id: string } }
   | { type: 'followup-request'; id: string; request: Omit<AskFollowupRequest, 'id'> }
+  | { type: 'history'; history: NativeTurnHistory }
   | { type: 'done'; result: RunAgentResult }
 
 /** 宿主回给容器的答复（`POST /runs/:id/answer`） */
@@ -196,6 +201,7 @@ interface ContainerPumpContext {
   runId: string
   run: ChatRun
   body: ContainerRunBody
+  onNativeHistory?: (history: NativeTurnHistory) => void
   onEvent: (event: AgentStreamEvent) => void
   /** 容器发来的审批请求：宿主弹卡并答复（返回是否允许） */
   confirm: (req: AgentConfirmInput) => Promise<boolean>
@@ -270,6 +276,11 @@ async function pumpContainerRun(ctx: ContainerPumpContext): Promise<RunAgentResu
         void stopContainerCommand(port, runId, toolCallId)
       })
       ctx.onEvent(frame.event)
+      return
+    }
+    if (frame.type === 'history') {
+      if (!frame.history || typeof frame.history !== 'object' || !Object.values(frame.history).every(isNativeHistory)) throw new Error('容器原生历史格式错误')
+      ctx.onNativeHistory?.(frame.history)
       return
     }
     if (frame.type === 'done') {
@@ -729,6 +740,8 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       pumpStarted = true
       const history = await inlineAttachments(historyForTurn(conversation, userMessage))
       const historyMcp = domain.getHistoryMcp().builtin
+      let nativeHistory: NativeTurnHistory | undefined
+      const nativeAssistantId = input.assistantMessageId ?? `a-${randomUUID()}`
       const result = await pumpContainerRun({
         port: ready.port,
         runId: requestId,
@@ -739,7 +752,9 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           model: modelConfig,
           contextWindow: run.contextWindow!,
           contextWindowMax: run.contextWindowMax!,
-          history,
+          history: encodeConversationHistory(history),
+          conversationId: conversation.id,
+          assistantMessageId: nativeAssistantId,
           historyMcp,
           evidenceHistory: historyMcp ? conversation.messages : [],
           systemPrompt,
@@ -751,6 +766,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
           loopGuard: agentPrefs().loopGuard,
           ...(subagents ? { subagents } : {})
         },
+        onNativeHistory: history => { nativeHistory = history },
         onEvent,
         confirm: confirmFromContainer,
         followup: followupGate.requestFollowup
@@ -760,8 +776,8 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
         conversation.id,
         assistantParts,
         turnUsage,
-        input.assistantMessageId,
-        turnDurationMs, turnStop, undefined, undefined, historyReceipt
+        nativeAssistantId,
+        turnDurationMs, turnStop, undefined, undefined, historyReceipt, nativeHistory
       )
       if (result.finishReason === 'error' && result.error) {
         console.error('[server] 容器里这一轮出错：', result.error)

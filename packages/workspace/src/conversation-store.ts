@@ -1,12 +1,12 @@
 /**
  * 会话的**目录式**存储：每个会话在项目的 `<项目>/.fizz/conversation/<会话 id>/` 下
- * 落配置、索引与历史三份文件（旧的合并格式仍可读）。
+ * 落配置、索引与原生历史三份文件（不读取旧历史格式）。
  *
  * - `config.json` —— 这个会话「用哪个模型 / 哪个外部 Agent」的配置
  *   （`backend` / `configId` / `modelId` / `mcpServerIds`）；用某个模型发消息、
  *   或在下拉里改选，都会更新它；
  * - `conversation.json` —— 轻量索引（标题 / 消息数 / 时间 / 用量 / 队列 / 归档时间）。
- * - `messages.json` —— 完整消息，打开会话才装载；只改标题或配置不重写历史。
+ * - `history.json` —— 完整消息，打开会话才装载；只改标题或配置不重写历史。
  *
  * 为什么从 `agent-core.json` 里搬出来：会话是**跟着项目走**的资产，放在项目目录里可以
  * 随项目一起复制 / 备份 / 迁移；`agent-core.json` 只留「这台机器上有哪些工作区、模型、
@@ -18,7 +18,7 @@
  * （那会在磁盘上凭空长出一个空项目目录），只写兜底位置。
  */
 import { promises as fs, readFileSync } from 'node:fs'
-import { normalizeHistoryMessages, PI_TURN_STATE } from '@fizz/contracts/types'
+import { encodeConversationHistory, decodeConversationHistory } from '@fizz/contracts'
 import { join } from 'node:path'
 import type {
   AcpConfigOptionsState,
@@ -44,8 +44,8 @@ export const CONVERSATION_CONFIG_FILE = 'config.json'
 /** 会话的数据文件名 */
 export const CONVERSATION_DATA_FILE = 'conversation.json'
 /** 会话文件结构版本（将来结构变更时用于迁移） */
-export const CONVERSATION_FILES_VERSION = 2
-export const CONVERSATION_MESSAGES_FILE = 'messages.json'
+export const CONVERSATION_FILES_VERSION = 3
+export const CONVERSATION_MESSAGES_FILE = 'history.json'
 
 // 完整历史只在打开 / 搜索 / 用量统计时读。索引不持有强引用，最近 8 份保温。
 const recentMessages = new Map<string, AgentChatMessage[]>()
@@ -55,14 +55,8 @@ const lazyMessagePaths = new WeakMap<AgentConversation, string>()
 const lazySnapshots = new Map<string, Set<WeakRef<AgentConversation>>>()
 
 function parseMessages(raw: string, path: string): AgentChatMessage[] {
-  const messages: unknown = JSON.parse(raw)
-  if (!Array.isArray(messages)) throw new Error(`会话历史格式错误：${path}`)
-  return normalizeHistoryMessages(messages.map(message => {
-    if (!message || !Object.hasOwn(message, '_piTurn')) return message
-    const { _piTurn, ...rest } = message
-    if (rest.role === 'assistant' && typeof _piTurn === 'string') rest[PI_TURN_STATE] = _piTurn
-    return rest
-  }))
+  try { return decodeConversationHistory(JSON.parse(raw)) }
+  catch (error) { throw new Error(`会话历史不可用：${path}：${String(error)}`, { cause: error }) }
 }
 
 function materializeMessages(conversation: AgentConversation, messages: AgentChatMessage[]) {
@@ -411,7 +405,7 @@ function mergeConversation(configRaw: unknown, dataRaw: unknown): AgentConversat
     id: data.id,
     workspaceId: typeof data.workspaceId === 'string' ? data.workspaceId : '',
     title: typeof data.title === 'string' && data.title ? data.title : '新会话',
-    messages: Array.isArray(data.messages) ? normalizeHistoryMessages(data.messages) : [],
+    messages: [],
     ...(data.unifiedTimeline === true ? { unifiedTimeline: true as const } : {}),
     ...(acpBindings ? { acpBindings } : {}),
     ...(acpAgentsUsed ? { acpAgentsUsed } : {}),
@@ -497,10 +491,7 @@ export async function writeConversation(root: string, conversation: AgentConvers
     }
     lazySnapshots.delete(messagesPath)
     // 与消息同一次原子替换；只信任服务端 Symbol，不能从浏览器提交同名 JSON 字段注入。
-    await writeJsonAtomic(messagesPath, data.messages.map(message => {
-      const state = message[PI_TURN_STATE]
-      return state || Object.hasOwn(message, '_piTurn') ? { ...message, _piTurn: state } : message
-    }))
+    await writeJsonAtomic(messagesPath, encodeConversationHistory(data.messages))
     rememberMessages(messagesPath, data.messages)
   }
   if (!dataOnly) await writeJsonAtomic(configPath, config)
@@ -527,7 +518,12 @@ export async function readConversationDir(dir: string): Promise<AgentConversatio
     recentMessages.delete(path)
     savedMessages.delete(path)
     const messageCount = (data as { messageCount?: unknown }).messageCount
-    deferMessages(conversation, path, typeof messageCount === 'number' ? messageCount : 0)
+    if ((data as { version?: number }).version !== CONVERSATION_FILES_VERSION) {
+      messageCounts.set(conversation, typeof messageCount === 'number' ? messageCount : 0)
+      Object.defineProperty(conversation, 'messages', { enumerable: true, configurable: true, get() {
+        throw new Error('不支持的会话历史格式，请新建会话；旧历史不会自动迁移或删除')
+      } })
+    } else deferMessages(conversation, path, typeof messageCount === 'number' ? messageCount : 0)
     return conversation
   } catch {
     return null

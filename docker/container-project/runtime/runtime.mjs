@@ -5,7 +5,6 @@ import { createServer } from "node:net";
 import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { lstat, open, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { z } from "zod";
-import { isDeepStrictEqual } from "node:util";
 import { DEFAULT_COMPACTION_SETTINGS, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, calculateContextTokens, compact, convertToLlm, createAgentSession, createExtensionRuntime, estimateTokens as estimateTokens$1, findCutPoint, shouldCompact } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, promises, readdirSync, realpathSync, statSync } from "node:fs";
@@ -19,6 +18,7 @@ import "@modelcontextprotocol/sdk/client/auth.js";
 import "@modelcontextprotocol/sdk/server/mcp.js";
 import "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import "@modelcontextprotocol/sdk/types.js";
+import { isDeepStrictEqual } from "node:util";
 import "jiti";
 import "js-yaml";
 import { InMemoryCredentialStore, createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, lazyApi, normalizeContext } from "@earendil-works/pi-ai";
@@ -92,7 +92,7 @@ function modelContextWindow(raw, fallback = DEFAULT_CONTEXT_WINDOW) {
 	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
 	return typeof fallback === "number" && Number.isFinite(fallback) && fallback > 0 ? Math.floor(fallback) : DEFAULT_CONTEXT_WINDOW;
 }
-var DEFAULT_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, PI_TURN_STATE, DELEGATION_HANDLE_PREFIX, SUBAGENT_META;
+var DEFAULT_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, DELEGATION_HANDLE_PREFIX, SUBAGENT_META;
 var init_types$1 = __esmMin((() => {
 	DEFAULT_CONTEXT_WINDOW = 2e5;
 	MIN_CONTEXT_WINDOW = 2e4;
@@ -107,8 +107,7 @@ var init_types$1 = __esmMin((() => {
 		"web_fetch",
 		"ask"
 	];
-	CONTAINER_PROTOCOL_VERSION = 7;
-	PI_TURN_STATE = Symbol.for("fizz.pi.turn.v1");
+	CONTAINER_PROTOCOL_VERSION = 8;
 	DELEGATION_HANDLE_PREFIX = "[Delegated: ";
 	SUBAGENT_META = {
 		explorer: {
@@ -128,24 +127,6 @@ var init_types$1 = __esmMin((() => {
 		}
 	};
 }));
-// packages/agent/src/pi-turn-state.ts
-function calls(step) {
-	return step.content.flatMap((p) => p.type === "toolCall" ? [p.id] : []);
-}
-/** 同一步并行调用必须保留在同一个 assistant 中，签名才对应原始内容。 */
-function parallelPiCalls(raw) {
-	const following = /* @__PURE__ */ new Map();
-	if (raw) try {
-		for (const step of JSON.parse(raw).steps) {
-			const ids = calls(step);
-			for (let i = 1; i < ids.length; i++) following.set(ids[i - 1], ids[i]);
-		}
-	} catch {
-		following.clear();
-	}
-	return following;
-}
-var init_pi_turn_state = __esmMin((() => {}));
 // packages/agent/src/context.ts
 /**
 * token 估算与上下文用量统计。
@@ -154,7 +135,10 @@ var init_pi_turn_state = __esmMin((() => {}));
 * - token 估算带 CJK 加权，纯 ASCII 结果与 pi 原式逐字节一致；
 * - 请求环境指纹只描述模型可见内容，不含凭据。
 */
-/** 计费可保留部分 usage，但上下文真值必须包含完整输入/输出，不能把缺失当 0。 */
+/**
+* 计费可保留部分 usage，但上下文真值必须包含完整输入/输出，不能把缺失当 0。
+* Fizz 的 inputTokens 已包含缓存，不能再加 cachedInputTokens；也不拿 totalTokens 代替缺失项。
+*/
 function measuredContextTokens(usage) {
 	if (!usage || typeof usage !== "object") return void 0;
 	const u = usage;
@@ -282,23 +266,21 @@ async function contextEnvironmentDigest(model, instructions, tools) {
 		tools: definitions
 	})).digest("hex");
 }
-/**
-* 上下文占用的**唯一口径**：有可用真值就用真值（+ 其后的增量估算），没有才全量估算。
-*
-* 全仓只准用这一个式子回答「现在多满」：圆环与用量统计都走它，数字因此永远对得上。
-*
-* 为什么真值优先：
-* - 上游报的 usage 是**唯一的事实**，估算只是它的近似；
-* - 估算的分词刻度（CJK 加权）各家差 20%~50%，一旦用它当判据，就会「估算说超了其实没超」。
-*
-* 为什么还要估算：真值只覆盖**已经发出去的那一次**，其后的新增（本轮新消息、刚产出的
-* 工具结果）只能估 —— 这是 `realWithTail` 里 tail 的部分。
-*
-* @param realWithTail 真值 + 其后新增内容的估算；没有真值时传 0
-* @param fallbackEstimate 一条真值都没有时的全量估算（首轮）
-*/
-function contextUsed(realWithTail, fallbackEstimate) {
-	return realWithTail > 0 ? realWithTail : fallbackEstimate;
+/** 单步真值只含输入与输出；工具结果是随后新增的尾部，统一按中文加权估算。 */
+function contextMeasurementTokens(measurement) {
+	const used = measuredContextTokens(measurement?.usage);
+	return used !== void 0 && measurement ? used + estimateMessagesTokens(measurement.toolMessages) : void 0;
+}
+/** 步骤判据、请求基线和收尾共用：有效单步真值 → 可信 Pi 投影 → 历史测量 → 同前缀基线 → 全量估算。 */
+function measureContext(messages, options) {
+	const { baseTokens, measurement, piTokens, piMeasured, baseline, previous, environment } = options;
+	const measured = contextMeasurementTokens(measurement);
+	if (measured !== void 0 && measurement && contextMessagesDigest(measurement.messages) === contextMessagesDigest(messages)) return measured;
+	if (piMeasured && piTokens !== void 0 && Number.isFinite(piTokens) && piTokens > 0) return piTokens;
+	const restored = environment !== void 0 ? reuseContextMeasurement(messages, environment, previous) : void 0;
+	if (restored !== void 0) return restored;
+	if (baseline && messages.length >= baseline.messages.length && contextMessagesDigest(messages.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages)) return baseline.used + estimateMessagesTokens(messages.slice(baseline.messages.length));
+	return baseTokens + estimateMessagesTokens(messages);
 }
 /**
 * 把一条工具定义折成「模型实际看到的那部分文本」：描述 + 入参 JSON Schema。
@@ -367,6 +349,20 @@ function resolveMaxRetries(override) {
 */
 function resolveToolCallConcurrency(override) {
 	return Math.min(10, Math.max(1, typeof override === "number" && Number.isFinite(override) ? Math.round(override) : 3));
+}
+/**
+* 运行中插话把一轮助手回复切成多段时，**后继各段**的落盘 id。
+*
+* 以「那条插话 user 消息的 id」为键、而不是用序号，是刻意的：插话消息的 id 两端本来就
+* 共享 —— 服务端在 `POST /api/chat/steer` 里生成，客户端从响应体与随后的 `user-injected`
+* 事件里各拿到一次。用序号的话两端还得对「哪些边界产出了非空段」达成一致（服务端遇到
+* 空段会跳过不落盘），一次错位后面全错；用 id 作键则每段各算各的，天然对齐。
+*
+* ⚠️ **两端必须调同一个函数**（服务端落盘 = `chat-turn.ts` 的 persistAssistant，
+* 客户端建占位 = `conversation.ts` 的 `user-injected` 分支），否则插话轮次照样重挂载。
+*/
+function assistantSliceId(baseId, steerMessageId) {
+	return `${baseId}-s@${steerMessageId}`;
 }
 var UPLOAD_EXT_BY_MIME;
 var init_agent_api = __esmMin((() => {
@@ -521,6 +517,127 @@ var init_language = __esmMin((() => {}));
 var init_paste_block = __esmMin((() => {}));
 // packages/contracts/src/plugin-palette.ts
 var init_plugin_palette = __esmMin((() => {}));
+// packages/contracts/src/native-history.ts
+function object(value) {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+/** 只校验磁盘边界；模型 API 的完整语义由 packages/agent 校验。 */
+function isNativeHistory(value) {
+	if (!object(value) || typeof value.session !== "string" || value.endpoint !== void 0 && typeof value.endpoint !== "string" || !Array.isArray(value.messages) || !Array.isArray(value.custom)) return false;
+	const ids = /* @__PURE__ */ new Set();
+	return value.messages.every((entry) => {
+		if (!object(entry) || typeof entry.id !== "string" || !entry.id || ids.has(entry.id) || entry.prefix !== void 0 && typeof entry.prefix !== "string" || !object(entry.message)) return false;
+		ids.add(entry.id);
+		const m = entry.message;
+		if (![
+			"user",
+			"assistant",
+			"toolResult"
+		].includes(String(m.role)) || typeof m.timestamp !== "number") return false;
+		if (m.role === "user" && typeof m.content === "string") return true;
+		if (!Array.isArray(m.content) || !m.content.every((p) => object(p) && (p.type === "text" && typeof p.text === "string" || p.type === "thinking" && typeof p.thinking === "string" || p.type === "toolCall" && typeof p.id === "string" && typeof p.name === "string" && object(p.arguments) || p.type === "image" && typeof p.data === "string" && typeof p.mimeType === "string"))) return false;
+		return m.role === "assistant" ? typeof m.api === "string" && typeof m.provider === "string" && typeof m.model === "string" && object(m.usage) && typeof m.stopReason === "string" : m.role !== "toolResult" || typeof m.toolCallId === "string" && typeof m.toolName === "string" && typeof m.isError === "boolean";
+	});
+}
+function toolOutput(content) {
+	if (!Array.isArray(content)) return "";
+	if (content.some((p) => object(p) && p.type === "image")) return {
+		type: "tool-content",
+		content
+	};
+	return content.flatMap((p) => object(p) && p.type === "text" ? [p.text] : []).join("\n");
+}
+/** 界面 parts 是原生消息的投影，不是另一份模型历史。 */
+function nativeHistoryParts(history) {
+	const parts = [];
+	const calls = /* @__PURE__ */ new Map();
+	for (const entry of history.messages) {
+		const m = entry.message;
+		if (m.role === "toolResult") {
+			const call = calls.get(String(m.toolCallId));
+			if (call) {
+				call.output = toolOutput(m.content);
+				call.isError = m.isError === true;
+			}
+			continue;
+		}
+		if (typeof m.content === "string") {
+			parts.push({
+				type: "text",
+				text: m.content
+			});
+			continue;
+		}
+		for (const p of m.content) if (p.type === "text" || p.type === "thinking") {
+			const type = p.type === "text" ? "text" : "reasoning";
+			const text = String(p.type === "text" ? p.text : p.thinking);
+			const last = parts.at(-1);
+			if (last?.type === type) last.text += text;
+			else parts.push({
+				type,
+				text
+			});
+		} else if (p.type === "toolCall") {
+			const part = {
+				type: "tool-call",
+				toolCallId: String(p.id),
+				toolName: String(p.name),
+				input: p.arguments
+			};
+			calls.set(part.toolCallId, part);
+			parts.push(part);
+		}
+	}
+	if (object(history.compaction) && typeof history.compaction.summary === "string") parts.push({
+		type: "compaction-summary",
+		text: history.compaction.summary
+	});
+	return parts;
+}
+function decodeConversationHistory(raw) {
+	if (!object(raw) || raw.version !== 1 || !Array.isArray(raw.timeline)) throw new Error("不支持的会话历史格式，请新建会话；旧历史不会自动迁移或删除");
+	const ids = /* @__PURE__ */ new Set();
+	return raw.timeline.map((value) => {
+		if (!object(value) || typeof value.id !== "string" || !value.id || ids.has(value.id) || value.role !== "assistant" && value.role !== "user" || typeof value.createdAt !== "number" || !object(value.content)) throw new Error("会话时间线格式错误");
+		ids.add(value.id);
+		const { content, ...metadata } = value;
+		let parts;
+		let history;
+		if (Object.hasOwn(content, "native")) {
+			if (!isNativeHistory(content.native) || !Array.isArray(content.layout)) throw new Error("原生对话记录格式错误");
+			history = content.native;
+			const projected = nativeHistoryParts(history);
+			parts = content.layout.map((ref) => {
+				if (!object(ref)) throw new Error("原生消息展示引用格式错误");
+				if (Object.hasOwn(ref, "domain")) {
+					if (!object(ref.domain) || typeof ref.domain.type !== "string") throw new Error("业务消息格式错误");
+					return ref.domain;
+				}
+				if (!Number.isSafeInteger(ref.native) || !projected[ref.native] || ref.extra !== void 0 && !object(ref.extra)) throw new Error("原生消息展示引用失效");
+				if (ref.omit !== void 0 && (!Array.isArray(ref.omit) || !ref.omit.every((k) => typeof k === "string" && k !== "type"))) throw new Error("原生消息展示引用格式错误");
+				const part = {
+					...projected[ref.native],
+					...ref.extra
+				};
+				for (const key of ref.omit ?? []) delete part[key];
+				return part;
+			});
+		} else {
+			if (!Array.isArray(content.domain) || !content.domain.every((p) => object(p) && typeof p.type === "string")) throw new Error("业务消息格式错误");
+			parts = content.domain;
+		}
+		const message = {
+			...metadata,
+			parts
+		};
+		if (history) message[NATIVE_HISTORY] = history;
+		return message;
+	});
+}
+var NATIVE_HISTORY;
+var init_native_history = __esmMin((() => {
+	NATIVE_HISTORY = Symbol.for("fizz.native-history.v1");
+}));
 // packages/contracts/src/index.ts
 var init_src$2 = __esmMin((() => {
 	init_types$1();
@@ -536,6 +653,7 @@ var init_src$2 = __esmMin((() => {
 	init_language();
 	init_paste_block();
 	init_plugin_palette();
+	init_native_history();
 }));
 // packages/plugin/src/logger.ts
 /** 交给出口；出口自己坏了只吞掉，绝不让日志把业务带崩 */
@@ -967,6 +1085,15 @@ var init_context = __esmMin((() => {
 		get storage() {
 			const s = this.get("storage");
 			if (!s) throw new Error("storage 服务未提供：这个 context 没有插件存储目录（请用 inject: [\"storage\"] 声明依赖）");
+			return s;
+		}
+		/**
+		* 插件数据导入 / 导出（`ctx.dataTransfer`）：按 plugin.json 的 `dataTransfer` 声明
+		* 注册 `export` / `import` 处理器。只挂在长驻 runtime 上。
+		*/
+		get dataTransfer() {
+			const s = this.get("dataTransfer");
+			if (!s) throw new Error("dataTransfer 服务未提供：这个 context 没有插件数据导入导出能力");
 			return s;
 		}
 		/** 通用后台任务端口（`ctx.tasks`）：登记 / 取消宿主后台任务 */
@@ -2160,6 +2287,12 @@ function isConversationUserMessage(message) {
 	const text = typeof message.content === "string" ? message.content : message.content.find((part) => part.type === "text")?.text ?? "";
 	return !text.startsWith("[System notice: step context]") && !text.startsWith(COMPACTION_MARKER) && !text.startsWith("[System notice: loop guard]");
 }
+function bindNativeSource(message, history, entry) {
+	sources.set(message, {
+		history,
+		entry
+	});
+}
 function compactionSummaryMessage(text) {
 	const message = {
 		role: "user",
@@ -2353,7 +2486,7 @@ async function toModelMessageGroups(history, opts) {
 	const flat = [];
 	for (let i = 0; i < history.length; i++) {
 		const msg = history[i];
-		if (msg.role !== "user") continue;
+		if (msg.role !== "user" || msg[NATIVE_HISTORY]) continue;
 		const allFiles = msg.parts.filter((p) => p.type === "file");
 		const kept = opts?.allowImages === false ? allFiles.filter((f) => !f.mediaType.startsWith("image/")) : allFiles;
 		perMessage.set(i, {
@@ -2388,10 +2521,97 @@ async function toModelMessageGroups(history, opts) {
 		summaryIndex = i;
 		compactedThrough = part.compactedThrough;
 	}
+	const nativeImages = /* @__PURE__ */ new Map();
+	for (let i = history.length - 1; i >= firstIndex; i--) {
+		const entries = history[i][NATIVE_HISTORY]?.messages ?? [];
+		const cut = compactedThrough && i <= summaryIndex ? entries.findIndex((e) => {
+			const m = e.message;
+			return m.role === "toolResult" && m.toolCallId === compactedThrough;
+		}) : -1;
+		for (let j = entries.length - 1; j > cut; j--) {
+			const entry = entries[j];
+			const message = entry.message;
+			if (!Array.isArray(message.content)) continue;
+			const kept = /* @__PURE__ */ new Set();
+			for (let k = message.content.length - 1; k >= 0; k--) {
+				const part = message.content[k];
+				if (part.type !== "image" || opts?.allowImages === false) continue;
+				const key = `native:${entry.id}:${k}`;
+				const size = Math.floor(part.data.length * 3 / 4) - (part.data.endsWith("==") ? 2 : part.data.endsWith("=") ? 1 : 0);
+				const budget = opts?.inlineBudget;
+				if (budget && !budget.counted.has(key)) {
+					if (size > budget.remainingBytes) continue;
+					budget.remainingBytes -= size;
+					budget.counted.add(key);
+				}
+				kept.add(k);
+			}
+			nativeImages.set(entry, kept);
+		}
+	}
 	const groups = history.map(() => []);
 	for (let i = firstIndex; i < history.length; i++) {
 		const msg = history[i];
 		const messages = groups[i];
+		const native = msg[NATIVE_HISTORY];
+		if (native) {
+			let entries = native.messages;
+			if (compactedThrough && i <= summaryIndex) {
+				const cut = entries.findIndex((e) => {
+					const m = e.message;
+					return m.role === "toolResult" && m.toolCallId === compactedThrough;
+				});
+				if (cut >= 0) entries = entries.slice(cut + 1);
+			}
+			const pending = /* @__PURE__ */ new Map();
+			const complete = () => {
+				for (const [toolCallId, toolName] of pending) messages.push({
+					role: "toolResult",
+					toolCallId,
+					toolName,
+					isError: true,
+					timestamp: 0,
+					content: [{
+						type: "text",
+						text: "This tool call did not complete (it was aborted or the conversation ended)."
+					}]
+				});
+				pending.clear();
+			};
+			for (const entry of entries) {
+				const message = structuredClone(entry.message);
+				if (message.role === "toolResult") {
+					if (!pending.delete(message.toolCallId)) continue;
+				} else {
+					complete();
+					if (message.role === "assistant") {
+						for (const part of message.content) if (part.type === "toolCall") pending.set(part.id, part.name);
+					}
+				}
+				if ("content" in message && Array.isArray(message.content)) {
+					const filtered = [];
+					for (const [index, part] of message.content.entries()) {
+						if (part.type !== "image") {
+							filtered.push(part);
+							continue;
+						}
+						if (nativeImages.get(entry)?.has(index)) filtered.push(part);
+						else filtered.push({
+							type: "text",
+							text: "(Image omitted by current model capability or attachment budget.)"
+						});
+					}
+					message.content = filtered;
+				}
+				sources.set(message, {
+					history: native,
+					entry
+				});
+				messages.push(message);
+			}
+			complete();
+			continue;
+		}
 		if (msg.role === "user") {
 			const text = quotesToPlainText(msg.parts.map((p) => p.type === "text" ? p.text : "").join("").trim());
 			const omittedImages = perMessage.get(i)?.omittedImages ?? 0;
@@ -2452,16 +2672,14 @@ async function toModelMessageGroups(history, opts) {
 			pending.clear();
 			if (content.length) {
 				const assistant = historyAssistant(content);
-				sources.set(assistant, msg[PI_TURN_STATE]);
 				messages.push(assistant);
 			}
 			if (results.length) messages.push(...results);
 			content = [];
 			results = [];
 		};
-		const following = parallelPiCalls(msg[PI_TURN_STATE]);
 		const visible = compactedThrough && i <= summaryIndex ? dropCompactedParts(msg.parts, compactedThrough) : msg.parts;
-		for (const [index, part] of visible.entries()) {
+		for (const part of visible) {
 			if (part.type === "compaction-summary") continue;
 			if (part.type === "text") {
 				if (part.text.trim()) content.push({
@@ -2492,9 +2710,7 @@ async function toModelMessageGroups(history, opts) {
 						toolName: part.toolName,
 						content: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
 					});
-					const next = visible[index + 1];
-					const sameBatch = next?.type === "tool-call" && following.get(part.toolCallId) === next.toolCallId;
-					if (!pending.size && !sameBatch) flush();
+					if (!pending.size) flush();
 				} else pending.add(part.toolCallId);
 			} else if (part.type === "tool-result") {
 				if (!pending.has(part.toolCallId)) continue;
@@ -2515,17 +2731,14 @@ async function toModelMessageGroups(history, opts) {
 	if (compactSummary !== void 0) groups[firstIndex].unshift(compactionSummaryMessage(compactSummary));
 	return groups;
 }
-var COMPACTION_MARKER, sources, projectedPiState, hasProjectedSource, summaries, projectedSummary, MAX_STRUCTURED_OUTPUT_CHARS, MAX_INLINE_TOTAL_BYTES, MAX_ATTACHMENT_TEXT_CHARS;
+var COMPACTION_MARKER, sources, projectedNativeSource, summaries, projectedSummary, MAX_STRUCTURED_OUTPUT_CHARS, MAX_INLINE_TOTAL_BYTES, MAX_ATTACHMENT_TEXT_CHARS;
 var init_model_messages = __esmMin((() => {
 	init_quote_pointer();
-	init_types$1();
 	init_src$2();
-	init_pi_turn_state();
 	init_step_context();
 	COMPACTION_MARKER = "[Compacted conversation history]";
 	sources = /* @__PURE__ */ new WeakMap();
-	projectedPiState = (message) => sources.get(message);
-	hasProjectedSource = (message) => sources.has(message);
+	projectedNativeSource = (message) => sources.get(message);
 	summaries = /* @__PURE__ */ new WeakMap();
 	projectedSummary = (message) => summaries.get(message);
 	MAX_STRUCTURED_OUTPUT_CHARS = 8e3;
@@ -2533,7 +2746,7 @@ var init_model_messages = __esmMin((() => {
 	MAX_ATTACHMENT_TEXT_CHARS = 1e5;
 }));
 // packages/agent/src/pi-history.ts
-/** Pi 只保存 Fizz 无法表达的原生步骤和扩展日志。恢复时以当前可见历史为准，绝不重放旧树。 */
+/** Pi 原生消息是真源；Fizz 只提供稳定的时间线身份与压缩锚点。 */
 function prefixDigest(messages) {
 	const hash = createHash("sha256");
 	for (const m of messages) {
@@ -2596,13 +2809,6 @@ function piCompactionPolicy(window) {
 function identity(state) {
 	return createHash("sha256").update(state?.id ?? "").digest("hex");
 }
-function decode(raw, session) {
-	if (!raw) return;
-	try {
-		const data = JSON.parse(raw);
-		if (data.session === session && Array.isArray(data.steps) && Array.isArray(data.custom) && data.steps.every((m) => m?.role === "assistant" && Array.isArray(m.content) && m.content.every((p) => p?.type === "thinking" || p?.type === "toolCall" || p?.type === "text" && typeof p.text === "string")) && data.custom.every((e) => e?.type === "custom" || e?.type === "custom_message")) return data;
-	} catch {}
-}
 function visible(message) {
 	return message.content.flatMap((p) => p.type === "thinking" ? [] : p.type === "toolCall" ? [[
 		p.id,
@@ -2615,70 +2821,83 @@ function piHistory(state, config) {
 		config.id,
 		config.kind,
 		config.baseURL,
-		config.model
+		config.model,
+		config.apiStyle
 	])).digest("hex");
 	const session = identity(state);
-	const pending = decode(state?.pending, session) ?? {
-		session,
-		steps: [],
-		custom: []
-	};
-	if (pending.endpoint !== endpoint) pending.steps = [];
-	pending.endpoint = endpoint;
-	const bySource = /* @__PURE__ */ new Map();
-	const records = (state?.history ?? []).flatMap((m) => {
-		const raw = m[PI_TURN_STATE];
-		const data = m.role === "assistant" && decode(raw, session);
-		if (!data || !raw) return [];
-		if (data.endpoint !== endpoint) data.steps = [];
-		bySource.set(raw, data);
-		return [data];
-	});
-	records.push(pending);
-	const custom = records.flatMap((r) => r.custom);
-	const manager = SessionManager.inMemory(void 0, state?.id ? { id: session } : void 0);
+	const pending = state?.pending ?? {};
+	if (state) state.pending = pending;
+	let owner = state?.assistantMessageId ?? randomUUID();
+	const records = [...(state?.history ?? []).flatMap((m) => m[NATIVE_HISTORY] ? [m[NATIVE_HISTORY]] : []), ...Object.values(pending)];
+	const validCustom = (entry) => !!entry && typeof entry === "object" && "type" in entry && (entry.type === "custom" || entry.type === "custom_message");
+	const custom = records.flatMap((r) => r.custom).filter(validCustom);
+	let manager = SessionManager.inMemory(void 0, state?.id ? { id: session } : void 0);
 	let initial = 0;
-	function save() {
-		if (!state) return;
-		try {
-			const raw = JSON.stringify(pending);
-			state.pending = raw;
-			state.onSave?.(raw);
-		} catch {}
+	function bucket(id = owner) {
+		return pending[id] ??= {
+			session,
+			endpoint,
+			messages: [],
+			custom: []
+		};
+	}
+	function save(final = false) {
+		if (state) state.onSave?.(final ? structuredClone(pending) : pending);
 	}
 	let requestPrefix;
 	let transformed = state?.input;
+	const captured = /* @__PURE__ */ new WeakSet();
 	return {
-		manager,
+		get manager() {
+			return manager;
+		},
+		steer(userId, assistantId) {
+			owner = assistantId;
+			if (state) {
+				state.userMessageId = userId;
+				state.assistantMessageId = assistantId;
+			}
+		},
+		recordInput(message) {
+			const id = state?.userMessageId ?? state?.history.at(-1)?.id;
+			if (!id) return;
+			const target = bucket(id);
+			const entry = manager.getBranch().findLast((e) => e.type === "message" && e.message === message);
+			target.messages = [{
+				id: target.messages[0]?.id ?? entry?.id ?? randomUUID(),
+				message: structuredClone(message)
+			}];
+			bindNativeSource(message, target, target.messages[0]);
+			save();
+		},
 		setInput(source, message) {
 			transformed = {
 				source,
 				message: structuredClone(message)
 			};
 			if (state) state.input = transformed;
+			this.recordInput(message);
 		},
 		restore(input, messages) {
-			const sources = messages;
-			const cursors = /* @__PURE__ */ new Map();
-			const result = [...input];
-			for (let i = result.length - 1; i >= 0; i--) {
-				const m = result[i];
-				const source = sources[i];
-				if (m.role === "user" && transformed && transformed.source === source) result[i] = structuredClone(transformed.message);
-				if (m.role !== "assistant") continue;
-				const candidates = hasProjectedSource(source) ? bySource.get(projectedPiState(source) ?? "")?.steps : pending.steps;
-				if (!candidates) continue;
-				const cursor = cursors.get(candidates) ?? candidates.length - 1;
-				const step = candidates[cursor];
-				if (!step || !isDeepStrictEqual(visible(step), visible(m))) continue;
-				cursors.set(candidates, cursor - 1);
-				if (step.api === m.api && step.provider === m.provider && step.model === m.model) {
-					const { prefix, ...native } = structuredClone(step);
-					if (prefix) measuredPrefixes.set(native, prefix);
-					result[i] = native;
+			return input.map((m, index) => {
+				const source = messages[index];
+				if (m.role === "user" && transformed?.source === source) return structuredClone(transformed.message);
+				if (m.role !== "assistant") return m;
+				const provenance = projectedNativeSource(source);
+				if (!provenance && captured.has(source)) return m;
+				if (provenance?.history.session === session && provenance.history.endpoint === endpoint) {
+					if (provenance.entry.prefix) measuredPrefixes.set(m, provenance.entry.prefix);
+					return m;
 				}
-			}
-			return result;
+				const content = m.content.filter((p) => p.type !== "thinking").map((p) => p.type === "text" ? {
+					type: "text",
+					text: p.text
+				} : p);
+				return {
+					...m,
+					content
+				};
+			});
 		},
 		requestContext(input, messages) {
 			const projection = manager.buildSessionProjection().messages;
@@ -2696,15 +2915,37 @@ function piHistory(state, config) {
 		},
 		seed(messages, projected) {
 			const summary = messages.length && projectedSummary(messages[0]);
-			const previous = summary && records.findLast((r) => r.compaction?.summary === summary)?.compaction;
+			const previous = summary && records.map((r) => r.compaction).findLast((c) => c?.summary === summary);
 			let first;
-			for (const m of projected.slice(summary ? 1 : 0)) {
-				const id = manager.appendMessage(m);
+			let parentId = null;
+			const entries = [manager.getHeader()];
+			const used = /* @__PURE__ */ new Set();
+			const append = (entry) => {
+				const id = used.has(entry.id) ? randomUUID() : entry.id;
+				entries.push({
+					...entry,
+					id,
+					parentId
+				});
+				parentId = id;
+				used.add(id);
+				return id;
+			};
+			for (let i = summary ? 1 : 0; i < projected.length; i++) {
+				const m = projected[i];
+				const id = append({
+					type: "message",
+					id: projectedNativeSource(messages[i])?.entry.id ?? randomUUID(),
+					parentId,
+					timestamp: new Date(Number.isFinite(m.timestamp) ? m.timestamp : 0).toISOString(),
+					message: m
+				});
 				first ??= id;
 			}
+			manager = SessionManager.inMemory(void 0, { id: session }, entries);
 			if (summary) manager.appendCompaction(summary, first ?? null, previous ? previous.tokensBefore : 0, previous ? previous.details : void 0, previous ? previous.fromHook : void 0, previous ? previous.usage : void 0);
 			const checkpoint = summary ? records.findLastIndex((r) => r.compaction?.summary === summary) : -1;
-			const retained = new Set(checkpoint < 0 ? custom : records.slice(checkpoint).flatMap((r) => r.custom));
+			const retained = new Set(checkpoint < 0 ? custom : records.slice(checkpoint).flatMap((r) => r.custom).filter(validCustom));
 			for (const entry of custom) if (entry.type === "custom") manager.appendCustomEntry(entry.customType, entry.data);
 			else if (entry.type === "custom_message" && retained.has(entry)) manager.appendCustomMessageEntry(entry.customType, entry.content, entry.display, entry.details);
 			initial = manager.getEntries().length;
@@ -2712,32 +2953,34 @@ function piHistory(state, config) {
 		bindRequest(messages) {
 			requestPrefix = prefixDigest(messages);
 		},
-		record(step) {
-			const { role, api, provider, model, timestamp, content, usage, stopReason } = step;
-			if (requestPrefix) measuredPrefixes.set(step, requestPrefix);
-			pending.steps.push(structuredClone({
-				role,
-				api,
-				provider,
-				model,
-				timestamp,
-				content,
-				usage,
-				stopReason,
-				prefix: requestPrefix
-			}));
+		record(message) {
+			if (captured.has(message)) return;
+			captured.add(message);
+			if (message.role === "assistant" && requestPrefix) measuredPrefixes.set(message, requestPrefix);
+			const entry = manager.getBranch().findLast((e) => e.type === "message" && e.message === message);
+			const target = bucket();
+			const native = {
+				id: entry?.id ?? randomUUID(),
+				message: structuredClone(message),
+				...message.role === "assistant" && requestPrefix ? { prefix: requestPrefix } : {}
+			};
+			target.messages.push(native);
+			bindNativeSource(message, target, native);
+			save();
 		},
 		finish(compaction) {
-			const latest = decode(state?.pending, session);
-			pending.compaction = compaction ?? latest?.compaction ?? pending.compaction;
-			pending.custom.push(...manager.getEntries().slice(initial).filter((e) => e.type === "custom" || e.type === "custom_message"));
-			save();
+			const target = bucket();
+			if (compaction) target.compaction = compaction;
+			const entries = manager.getEntries();
+			target.custom.push(...entries.slice(initial).filter((e) => e.type === "custom" || e.type === "custom_message"));
+			initial = entries.length;
+			save(true);
 		}
 	};
 }
 var measuredPrefixes;
 var init_pi_history = __esmMin((() => {
-	init_types$1();
+	init_src$2();
 	init_step_context();
 	init_model_messages();
 	measuredPrefixes = /* @__PURE__ */ new WeakMap();
@@ -3010,317 +3253,6 @@ var init_pi_transport = __esmMin((() => {
 		"openai-responses": lazyApi(() => import("@earendil-works/pi-ai/api/openai-responses")),
 		"anthropic-messages": lazyApi(() => import("@earendil-works/pi-ai/api/anthropic-messages")),
 		"google-generative-ai": lazyApi(() => import("@earendil-works/pi-ai/api/google-generative-ai"))
-	};
-}));
-// packages/agent/src/engine.ts
-/** 把 tool 的 execute 套一层信号量：并发超限就排队，不改变返回值 */
-function limitToolConcurrency(tools, limit) {
-	if (!Number.isFinite(limit) || limit <= 0) return tools;
-	let active = 0;
-	const waiting = [];
-	const acquire = () => {
-		if (active < limit) {
-			active += 1;
-			return Promise.resolve();
-		}
-		return new Promise((resolve) => waiting.push(() => {
-			active += 1;
-			resolve();
-		}));
-	};
-	const release = () => {
-		active -= 1;
-		const next = waiting.shift();
-		if (next) next();
-	};
-	const out = {};
-	for (const [name, tool] of Object.entries(tools)) {
-		const execute = tool.execute;
-		if (typeof execute !== "function") {
-			out[name] = tool;
-			continue;
-		}
-		out[name] = {
-			...tool,
-			execute: async (...args) => {
-				await acquire();
-				try {
-					(args[1]?.abortSignal)?.throwIfAborted();
-					return await execute(...args);
-				} finally {
-					release();
-				}
-			}
-		};
-	}
-	return out;
-}
-// packages/agent/src/usage.ts
-function normalizeUsage(usage) {
-	if (!usage || typeof usage !== "object") return null;
-	const u = usage;
-	const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
-	const inputTokens = num(u.inputTokens ?? u.promptTokens) ?? 0;
-	const outputTokens = num(u.outputTokens ?? u.completionTokens) ?? 0;
-	const totalTokens = num(u.totalTokens) ?? inputTokens + outputTokens;
-	const reasoningTokens = num(u.reasoningTokens ?? u.reasonedTokens) ?? num(u.outputTokenDetails?.reasoningTokens);
-	const cachedInputTokens = num(u.cachedInputTokens) ?? num(u.inputTokenDetails?.cacheReadTokens);
-	return {
-		inputTokens,
-		outputTokens,
-		totalTokens,
-		...reasoningTokens !== void 0 ? { reasoningTokens } : {},
-		...cachedInputTokens !== void 0 ? { cachedInputTokens } : {}
-	};
-}
-function mergeRawUsage(a, b) {
-	if (!a) return b;
-	if (!b) return a;
-	return {
-		inputTokens: a.inputTokens + b.inputTokens,
-		outputTokens: a.outputTokens + b.outputTokens,
-		totalTokens: a.totalTokens + b.totalTokens,
-		...a.reasoningTokens !== void 0 || b.reasoningTokens !== void 0 ? { reasoningTokens: (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0) } : {},
-		...a.cachedInputTokens !== void 0 || b.cachedInputTokens !== void 0 ? { cachedInputTokens: (a.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0) } : {}
-	};
-}
-// packages/agent/src/log.ts
-/** 单个参数 → 可读文本；格式化本身绝不能抛 */
-function textOf(value) {
-	if (typeof value === "string") return value;
-	if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`;
-	try {
-		return JSON.stringify(value) ?? String(value);
-	} catch {
-		return String(value);
-	}
-}
-/**
-* 记一条引擎日志：**console 照旧** + 转发给注入的出口（若有）。
-*
-* 参数形态与原生 `console.warn(message, ...args)` 一致，所以把原来的
-* `console.warn(...)` 直接换成 `agentLog('warn', ...)` 不改变控制台输出。
-*/
-function agentLog(level, message, ...args) {
-	if (level === "error") console.error(message, ...args);
-	else if (level === "warn") console.warn(message, ...args);
-	else console.info(message, ...args);
-	if (!sink) return;
-	try {
-		const detail = args.length ? args.map(textOf).join("\n") : void 0;
-		sink({
-			level,
-			message,
-			...detail ? { detail } : {}
-		});
-	} catch {}
-}
-var sink;
-var init_log = __esmMin((() => {
-	sink = null;
-}));
-// packages/agent/src/loop-guard.ts
-/** 每次 SDK 请求链独立累计用量和中止信号；断点续跑只复用检测历史。 */
-function guardStream(guard, maxSteps, signal, pending) {
-	const controller = new AbortController();
-	const budget = ({ steps }) => steps.length >= Math.max(1, maxSteps);
-	let completed = null;
-	return {
-		abortSignal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-		stopWhen(context) {
-			if (guard.stop && pending?.()) guard.reset();
-			return !!guard.stop || budget(context);
-		},
-		finishStep(usage) {
-			completed = mergeRawUsage(completed, normalizeUsage(usage));
-		},
-		get usage() {
-			return completed ?? void 0;
-		},
-		text(delta) {
-			const prefix = guard.text(delta);
-			if (guard.stop?.stopReason === "text-loop") controller.abort();
-			return prefix;
-		},
-		get interrupted() {
-			return controller.signal.aborted;
-		}
-	};
-}
-/** 忽略对象键序，保留数组顺序。非 JSON 输出不能可靠比较，宁可中断计数。 */
-function fingerprint(value) {
-	try {
-		const json = JSON.stringify(value, (_, v) => {
-			if (v instanceof Error) return [v.name, v.message];
-			if (!v || typeof v !== "object" || Array.isArray(v)) return v;
-			return Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]));
-		});
-		return createHash("sha256").update(json).digest("hex");
-	} catch {
-		return;
-	}
-}
-var LoopGuard;
-var init_loop_guard = __esmMin((() => {
-	init_src$2();
-	init_log();
-	init_step_context();
-	LoopGuard = class {
-		config;
-		history = [];
-		step = 0;
-		fence = "";
-		line = "";
-		hint = "";
-		tail = "";
-		unchecked = 0;
-		stop;
-		constructor(config = DEFAULT_LOOP_GUARD) {
-			this.config = config;
-		}
-		reset() {
-			this.history = [];
-			this.hint = "";
-			this.stop = void 0;
-			this.startStep();
-		}
-		startStep() {
-			this.tail = "";
-			this.unchecked = 0;
-			this.fence = "";
-			this.line = "";
-		}
-		/** 按模型发出的调用顺序配对，不把并行完成顺序、调用 ID 或中间进度算进指纹。 */
-		recordStep(content = []) {
-			if (!this.config.enabled || this.stop) return;
-			this.hint = "";
-			const step = ++this.step;
-			const batch = [];
-			const results = /* @__PURE__ */ new Map();
-			for (const part of content) if (part.toolCallId && !part.preliminary && (part.type === "tool-result" || part.type === "tool-error")) results.set(part.toolCallId, part);
-			for (const call of content) {
-				if (call.type !== "tool-call") continue;
-				const result = call.toolCallId && results.get(call.toolCallId);
-				if (!result || !call.toolName) return this.reset();
-				const output = result.type === "tool-error" ? result.error : result.output;
-				const failed = result.type === "tool-error" || typeof output === "string" && /\[exit code: [1-9]\d*\]/.test(output) || output && typeof output === "object" && "isError" in output && output.isError === true;
-				const key = fingerprint([
-					call.toolName,
-					call.input,
-					result.type,
-					output
-				]);
-				if (!key) return this.reset();
-				batch.push({
-					step,
-					name: call.toolName,
-					key,
-					failure: failed ? fingerprint([call.toolName, output]) : void 0
-				});
-			}
-			const sample = batch.at(-1);
-			if (!sample) return;
-			for (let size = 1; size <= 4 && size < batch.length; size++) if (batch.length % size === 0 && batch.every((v, i) => v.key === batch[i % size].key)) {
-				batch.length = size;
-				break;
-			}
-			const h = this.history;
-			const limit = Math.max(16, this.config.stop);
-			h.push(...batch.slice(-limit));
-			if (h.length > limit) h.splice(0, h.length - limit);
-			const n = h.length;
-			const streak = (field) => {
-				let count = 0;
-				for (let i = n - 1; i >= 0 && h[i][field] === sample[field]; i--) if (h[i].step !== h[i + 1]?.step) count++;
-				return count;
-			};
-			const same = streak("key");
-			if (same === 3) agentLog("info", `[loop] ${sample.name} 连续 3 次返回相同结果`);
-			if (same >= this.config.stop) {
-				this.stop = {
-					stopReason: "tool-loop",
-					loop: {
-						count: same,
-						tools: [sample.name]
-					}
-				};
-				return;
-			}
-			if (this.config.cycles) for (let size = 2; size <= 4 && size * 4 <= n; size++) {
-				const cycle = h.slice(-size);
-				if (cycle.every((v) => v.key === sample.key)) continue;
-				const rounds = h.slice(-size * 4);
-				if (rounds.every((v, i) => v.key === cycle[i % size].key && (i < size || i % size !== 0 || v.step !== rounds[i - size].step))) {
-					this.stop = {
-						stopReason: "tool-loop",
-						loop: {
-							count: 4,
-							tools: cycle.map((v) => v.name)
-						}
-					};
-					return;
-				}
-			}
-			if (same === this.config.warn) this.hint = `The same tool call returned identical results ${same} times in a row.`;
-			else if (sample.failure && streak("failure") === this.config.warn) this.hint = `The same tool error occurred ${this.config.warn} times in a row.`;
-		}
-		/** 合成提示只供下一次上游请求使用。 */
-		prepare(messages) {
-			this.startStep();
-			messages = withoutLoopHint(messages);
-			if (!this.hint) return messages;
-			const content = `${LOOP_GUARD_MARKER} ${this.hint} Do not repeat the operation. Change strategy or explain the blocker to the user.`;
-			this.hint = "";
-			return [...messages, {
-				role: "user",
-				content,
-				timestamp: 0
-			}];
-		}
-		/** 返回当前 chunk 可发送的前缀；已发出的内容不回滚。代码块和结构化数据允许更长的重复。 */
-		text(delta) {
-			if (!this.config.enabled || !this.config.text) return delta;
-			for (let i = 0; i < delta.length;) {
-				const length = Math.min(32 - this.unchecked, delta.length - i);
-				const chunk = delta.slice(i, i + length);
-				this.tail = (this.tail + chunk).slice(-4096);
-				const lines = (this.line + chunk).split("\n");
-				this.line = lines.pop().slice(0, 80);
-				for (const line of lines) {
-					const marker = line.trimStart().slice(0, 3);
-					if (marker === "```" || marker === "~~~") {
-						if (!this.fence) this.fence = marker;
-						else if (this.fence === marker) this.fence = "";
-					}
-				}
-				i += length;
-				this.unchecked += length;
-				if (this.unchecked < 32) break;
-				this.unchecked = 0;
-				const s = this.tail;
-				for (let size = 1; size <= Math.min(512, s.length / 8); size++) {
-					if (s.length < 192 || s.at(-1) !== s.at(-1 - size)) continue;
-					const block = s.slice(-size);
-					if (!s.endsWith(block, s.length - size) || !/[\p{L}\p{N}]/u.test(block)) continue;
-					const structured = this.fence || /[\n\d,;<>\[\]{}|=]/.test(block);
-					const count = Math.max(8, Math.ceil((structured ? 2048 : 192) / size));
-					if (count * size > s.length) continue;
-					if (s.endsWith(block.repeat(count))) {
-						this.stop = {
-							stopReason: "text-loop",
-							loop: {
-								count,
-								tools: []
-							}
-						};
-						let end = Math.max(0, i - (count - 1) * size);
-						if (end && /[\uD800-\uDBFF]/.test(delta[end - 1])) end--;
-						return delta.slice(0, end);
-					}
-				}
-			}
-			return delta;
-		}
 	};
 }));
 // packages/i18n/src/dict/common.ts
@@ -5380,7 +5312,42 @@ var init_agent = __esmMin((() => {
 		"正在加载插件库…": "Loading plugin library…",
 		"插件库中没有可安装的插件": "No plugins available in the library",
 		"插件监听服务": "Plugin listening services",
-		"复制连接地址": "Copy connection address"
+		"复制连接地址": "Copy connection address",
+		"数据导入导出": "Data import & export",
+		"仅包含插件声明的数据，不自动导出设置值与密钥；插件停用时请先启用。": "Includes only the data declared by the plugin. Settings and secrets are not exported automatically. Enable the plugin first if it is disabled.",
+		"导出数据…": "Export data…",
+		"选择可导出的数据集，下载为本插件的 JSON 数据文件。": "Select datasets to export and download them as this plugin’s JSON data file.",
+		"导入数据…": "Import data…",
+		"选择本插件导出的数据文件，预览后导入所选数据集。": "Choose a data file exported by this plugin, preview it, and import the selected datasets.",
+		"导出插件数据": "Export plugin data",
+		"导入插件数据": "Import plugin data",
+		"勾选要导出的数据集，下载为本插件的 JSON 数据文件。": "Select datasets to export and download them as this plugin’s JSON data file.",
+		"选择之前导出的插件数据文件，预览后勾选要导入的数据集。": "Choose a previously exported plugin data file, then select the datasets to import.",
+		"选择要导出的数据集": "Select datasets to export",
+		"这个插件没有可导出的数据集": "This plugin has no datasets available for export",
+		"选择一个 .json 数据文件。只接受当前插件导出的数据包。": "Choose a .json data file. Only packages exported by this plugin are accepted.",
+		"选择数据包…": "Choose data file…",
+		"数据包：{name}": "Data file: {name}",
+		"选择要导入的数据集": "Select datasets to import",
+		"{count} 条": "{count} items",
+		"当前插件不支持导入此数据集": "This plugin does not support importing this dataset",
+		"当前插件未声明此数据集": "This plugin does not declare this dataset",
+		"重新选择数据包…": "Choose another data file…",
+		"正在导出…": "Exporting…",
+		"正在处理…": "Processing…",
+		"正在读取…": "Reading…",
+		"导出所选数据": "Export selected data",
+		"导入所选数据": "Import selected data",
+		"已导出数据：{items}": "Exported: {items}",
+		"导出失败：{message}": "Export failed: {message}",
+		"读取数据包失败：{message}": "Failed to read data file: {message}",
+		"部分数据集导入失败：{summary}": "Some datasets failed to import: {summary}",
+		"导入完成：{summary}": "Import completed: {summary}",
+		"导入失败：{message}": "Import failed: {message}",
+		"新增": "Added",
+		"覆盖": "Updated",
+		"跳过": "Skipped",
+		"已完成": "Done"
 	};
 }));
 // packages/i18n/src/dict/chat.ts
@@ -7471,10 +7438,327 @@ function streamFailure(reason) {
 var init_stream_lifecycle = __esmMin((() => {
 	init_src();
 }));
-// packages/agent/src/pi-engine.ts
-/** Pi 负责模型请求、步骤调度与上下文策略；Fizz 保留配置、权限、安全边界和持久化。
-* 整轮共用一个内存会话，由 Pi 原生重试与插话队列推进，绝不发现 ~/.pi、项目扩展或 Pi 自带的本地工具。
+// packages/agent/src/engine.ts
+/**
+* 主 / 子 Agent 都以最终结果为失败真源；流内 error 仅供展示，不再另存一份失败状态。
+* 调用前先收下 usage、完成必要清理。主动取消交给调用方；空回复、步数与结论回退仍属业务层。
 */
+function assertEngineSucceeded(result, signal) {
+	if (signal.aborted) return;
+	const failure = streamFailure(result.finishReason);
+	if (failure && !failure.retryable) throw new Error(failure.message);
+	if (result.error) throw result.error;
+	if (failure) throw new Error(failure.message);
+}
+/** 把 tool 的 execute 套一层信号量：并发超限就排队，不改变返回值 */
+function limitToolConcurrency(tools, limit) {
+	if (!Number.isFinite(limit) || limit <= 0) return tools;
+	let active = 0;
+	const waiting = [];
+	const acquire = () => {
+		if (active < limit) {
+			active += 1;
+			return Promise.resolve();
+		}
+		return new Promise((resolve) => waiting.push(() => {
+			active += 1;
+			resolve();
+		}));
+	};
+	const release = () => {
+		active -= 1;
+		const next = waiting.shift();
+		if (next) next();
+	};
+	const out = {};
+	for (const [name, tool] of Object.entries(tools)) {
+		const execute = tool.execute;
+		if (typeof execute !== "function") {
+			out[name] = tool;
+			continue;
+		}
+		out[name] = {
+			...tool,
+			execute: async (...args) => {
+				await acquire();
+				try {
+					(args[1]?.abortSignal)?.throwIfAborted();
+					return await execute(...args);
+				} finally {
+					release();
+				}
+			}
+		};
+	}
+	return out;
+}
+var init_engine = __esmMin((() => {
+	init_stream_lifecycle();
+}));
+// packages/agent/src/usage.ts
+function normalizeUsage(usage) {
+	if (!usage || typeof usage !== "object") return null;
+	const u = usage;
+	const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+	const inputTokens = num(u.inputTokens ?? u.promptTokens) ?? 0;
+	const outputTokens = num(u.outputTokens ?? u.completionTokens) ?? 0;
+	const totalTokens = num(u.totalTokens) ?? inputTokens + outputTokens;
+	const reasoningTokens = num(u.reasoningTokens ?? u.reasonedTokens) ?? num(u.outputTokenDetails?.reasoningTokens);
+	const cachedInputTokens = num(u.cachedInputTokens) ?? num(u.inputTokenDetails?.cacheReadTokens);
+	return {
+		inputTokens,
+		outputTokens,
+		totalTokens,
+		...reasoningTokens !== void 0 ? { reasoningTokens } : {},
+		...cachedInputTokens !== void 0 ? { cachedInputTokens } : {}
+	};
+}
+function mergeRawUsage(a, b) {
+	if (!a) return b;
+	if (!b) return a;
+	return {
+		inputTokens: a.inputTokens + b.inputTokens,
+		outputTokens: a.outputTokens + b.outputTokens,
+		totalTokens: a.totalTokens + b.totalTokens,
+		...a.reasoningTokens !== void 0 || b.reasoningTokens !== void 0 ? { reasoningTokens: (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0) } : {},
+		...a.cachedInputTokens !== void 0 || b.cachedInputTokens !== void 0 ? { cachedInputTokens: (a.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0) } : {}
+	};
+}
+// packages/agent/src/log.ts
+/** 单个参数 → 可读文本；格式化本身绝不能抛 */
+function textOf(value) {
+	if (typeof value === "string") return value;
+	if (value instanceof Error) return value.stack ?? `${value.name}: ${value.message}`;
+	try {
+		return JSON.stringify(value) ?? String(value);
+	} catch {
+		return String(value);
+	}
+}
+/**
+* 记一条引擎日志：**console 照旧** + 转发给注入的出口（若有）。
+*
+* 参数形态与原生 `console.warn(message, ...args)` 一致，所以把原来的
+* `console.warn(...)` 直接换成 `agentLog('warn', ...)` 不改变控制台输出。
+*/
+function agentLog(level, message, ...args) {
+	if (level === "error") console.error(message, ...args);
+	else if (level === "warn") console.warn(message, ...args);
+	else console.info(message, ...args);
+	if (!sink) return;
+	try {
+		const detail = args.length ? args.map(textOf).join("\n") : void 0;
+		sink({
+			level,
+			message,
+			...detail ? { detail } : {}
+		});
+	} catch {}
+}
+var sink;
+var init_log = __esmMin((() => {
+	sink = null;
+}));
+// packages/agent/src/loop-guard.ts
+/** 每次 SDK 请求链独立累计用量和中止信号；断点续跑只复用检测历史。 */
+function guardStream(guard, signal) {
+	const controller = new AbortController();
+	let completed = null;
+	return {
+		abortSignal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+		finishStep(usage) {
+			completed = mergeRawUsage(completed, normalizeUsage(usage));
+		},
+		get usage() {
+			return completed ?? void 0;
+		},
+		text(delta) {
+			const prefix = guard.text(delta);
+			if (guard.stop?.stopReason === "text-loop") controller.abort();
+			return prefix;
+		},
+		get interrupted() {
+			return controller.signal.aborted;
+		}
+	};
+}
+/** 忽略对象键序，保留数组顺序。非 JSON 输出不能可靠比较，宁可中断计数。 */
+function fingerprint(value) {
+	try {
+		const json = JSON.stringify(value, (_, v) => {
+			if (v instanceof Error) return [v.name, v.message];
+			if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+			return Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]]));
+		});
+		return createHash("sha256").update(json).digest("hex");
+	} catch {
+		return;
+	}
+}
+var LoopGuard;
+var init_loop_guard = __esmMin((() => {
+	init_src$2();
+	init_log();
+	init_step_context();
+	LoopGuard = class {
+		config;
+		history = [];
+		step = 0;
+		fence = "";
+		line = "";
+		hint = "";
+		tail = "";
+		unchecked = 0;
+		stop;
+		constructor(config = DEFAULT_LOOP_GUARD) {
+			this.config = config;
+		}
+		reset() {
+			this.history = [];
+			this.hint = "";
+			this.stop = void 0;
+			this.startStep();
+		}
+		startStep() {
+			this.tail = "";
+			this.unchecked = 0;
+			this.fence = "";
+			this.line = "";
+		}
+		/** 按模型发出的调用顺序配对，不把并行完成顺序、调用 ID 或中间进度算进指纹。 */
+		recordStep(content = []) {
+			if (!this.config.enabled || this.stop) return;
+			this.hint = "";
+			const step = ++this.step;
+			const batch = [];
+			const results = /* @__PURE__ */ new Map();
+			for (const part of content) if (part.toolCallId && !part.preliminary && (part.type === "tool-result" || part.type === "tool-error")) results.set(part.toolCallId, part);
+			for (const call of content) {
+				if (call.type !== "tool-call") continue;
+				const result = call.toolCallId && results.get(call.toolCallId);
+				if (!result || !call.toolName) return this.reset();
+				const output = result.type === "tool-error" ? result.error : result.output;
+				const failed = result.type === "tool-error" || typeof output === "string" && /\[exit code: [1-9]\d*\]/.test(output) || output && typeof output === "object" && "isError" in output && output.isError === true;
+				const key = fingerprint([
+					call.toolName,
+					call.input,
+					result.type,
+					output
+				]);
+				if (!key) return this.reset();
+				batch.push({
+					step,
+					name: call.toolName,
+					key,
+					failure: failed ? fingerprint([call.toolName, output]) : void 0
+				});
+			}
+			const sample = batch.at(-1);
+			if (!sample) return;
+			for (let size = 1; size <= 4 && size < batch.length; size++) if (batch.length % size === 0 && batch.every((v, i) => v.key === batch[i % size].key)) {
+				batch.length = size;
+				break;
+			}
+			const h = this.history;
+			const limit = Math.max(16, this.config.stop);
+			h.push(...batch.slice(-limit));
+			if (h.length > limit) h.splice(0, h.length - limit);
+			const n = h.length;
+			const streak = (field) => {
+				let count = 0;
+				for (let i = n - 1; i >= 0 && h[i][field] === sample[field]; i--) if (h[i].step !== h[i + 1]?.step) count++;
+				return count;
+			};
+			const same = streak("key");
+			if (same === 3) agentLog("info", `[loop] ${sample.name} 连续 3 次返回相同结果`);
+			if (same >= this.config.stop) {
+				this.stop = {
+					stopReason: "tool-loop",
+					loop: {
+						count: same,
+						tools: [sample.name]
+					}
+				};
+				return;
+			}
+			if (this.config.cycles) for (let size = 2; size <= 4 && size * 4 <= n; size++) {
+				const cycle = h.slice(-size);
+				if (cycle.every((v) => v.key === sample.key)) continue;
+				const rounds = h.slice(-size * 4);
+				if (rounds.every((v, i) => v.key === cycle[i % size].key && (i < size || i % size !== 0 || v.step !== rounds[i - size].step))) {
+					this.stop = {
+						stopReason: "tool-loop",
+						loop: {
+							count: 4,
+							tools: cycle.map((v) => v.name)
+						}
+					};
+					return;
+				}
+			}
+			if (same === this.config.warn) this.hint = `The same tool call returned identical results ${same} times in a row.`;
+			else if (sample.failure && streak("failure") === this.config.warn) this.hint = `The same tool error occurred ${this.config.warn} times in a row.`;
+		}
+		/** 合成提示只供下一次上游请求使用。 */
+		prepare(messages) {
+			this.startStep();
+			messages = withoutLoopHint(messages);
+			if (!this.hint) return messages;
+			const content = `${LOOP_GUARD_MARKER} ${this.hint} Do not repeat the operation. Change strategy or explain the blocker to the user.`;
+			this.hint = "";
+			return [...messages, {
+				role: "user",
+				content,
+				timestamp: 0
+			}];
+		}
+		/** 返回当前 chunk 可发送的前缀；已发出的内容不回滚。代码块和结构化数据允许更长的重复。 */
+		text(delta) {
+			if (!this.config.enabled || !this.config.text) return delta;
+			for (let i = 0; i < delta.length;) {
+				const length = Math.min(32 - this.unchecked, delta.length - i);
+				const chunk = delta.slice(i, i + length);
+				this.tail = (this.tail + chunk).slice(-4096);
+				const lines = (this.line + chunk).split("\n");
+				this.line = lines.pop().slice(0, 80);
+				for (const line of lines) {
+					const marker = line.trimStart().slice(0, 3);
+					if (marker === "```" || marker === "~~~") {
+						if (!this.fence) this.fence = marker;
+						else if (this.fence === marker) this.fence = "";
+					}
+				}
+				i += length;
+				this.unchecked += length;
+				if (this.unchecked < 32) break;
+				this.unchecked = 0;
+				const s = this.tail;
+				for (let size = 1; size <= Math.min(512, s.length / 8); size++) {
+					if (s.length < 192 || s.at(-1) !== s.at(-1 - size)) continue;
+					const block = s.slice(-size);
+					if (!s.endsWith(block, s.length - size) || !/[\p{L}\p{N}]/u.test(block)) continue;
+					const structured = this.fence || /[\n\d,;<>\[\]{}|=]/.test(block);
+					const count = Math.max(8, Math.ceil((structured ? 2048 : 192) / size));
+					if (count * size > s.length) continue;
+					if (s.endsWith(block.repeat(count))) {
+						this.stop = {
+							stopReason: "text-loop",
+							loop: {
+								count,
+								tools: []
+							}
+						};
+						let end = Math.max(0, i - (count - 1) * size);
+						if (end && /[\uD800-\uDBFF]/.test(delta[end - 1])) end--;
+						return delta.slice(0, end);
+					}
+				}
+			}
+			return delta;
+		}
+	};
+}));
+// packages/agent/src/pi-engine.ts
 async function resources(system, factories, extensionDir) {
 	let extensions = {
 		extensions: [],
@@ -7530,13 +7814,6 @@ async function resources(system, factories, extensionDir) {
 		reload: async () => {}
 	};
 }
-/** 分离模型声明与宿主执行壳；只有 Pi 调度器可以执行工具。 */
-function declarations(tools) {
-	return Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, {
-		description: tool.description,
-		parameters: tool.parameters
-	}]));
-}
 /** 摘要共用原生 provider 链路，但不能再次进入对话的步骤边界、工具调度和计费事件。 */
 function summaryStream({ agent }) {
 	const stream = agent.streamFunction;
@@ -7551,7 +7828,7 @@ function runPiEngine(opts) {
 	const stop = new AbortController();
 	const signal = opts.abortSignal ? AbortSignal.any([opts.abortSignal, stop.signal]) : stop.signal;
 	const guard = opts.loopGuard ?? new LoopGuard();
-	const stream = guardStream(guard, opts.maxSteps, signal, opts.hasPendingSteer);
+	const stream = guardStream(guard, signal);
 	let output;
 	const events = new ReadableStream({
 		start(controller) {
@@ -7570,9 +7847,10 @@ function runPiEngine(opts) {
 			finishReason: "other"
 		};
 		const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0);
-		const definitions = declarations(limited);
 		const id = opts.piModel.model || "fizz-model";
 		let transport;
+		const assistantBaseId = opts.piSession?.baseAssistantMessageId ?? opts.piSession?.assistantMessageId ?? "assistant";
+		if (opts.piSession) opts.piSession.baseAssistantMessageId = assistantBaseId;
 		let messages = opts.messages;
 		let previousStep;
 		let started = 0;
@@ -7621,11 +7899,10 @@ function runPiEngine(opts) {
 			};
 			async function generate() {
 				stream.abortSignal.throwIfAborted();
-				activeTools = new Set(forceFinal ? [] : enabled.filter((name) => Object.hasOwn(definitions, name)));
+				activeTools = new Set(forceFinal ? [] : enabled.filter((name) => Object.hasOwn(limited, name)));
 				requestSignal.throwIfAborted();
 				started = performance.now();
 				timings = [];
-				calls.clear();
 				outputs.clear();
 				const [head, ...transcript] = context.messages;
 				if (head?.role !== "system") throw new Error("Pi: context lost the system prompt");
@@ -7636,31 +7913,18 @@ function runPiEngine(opts) {
 				for await (const part of interruptibleStream(native, requestSignal)) {
 					if (part.type === "error") {
 						Object.assign(message, part.error);
-						const u = part.error.usage;
-						stream.finishStep({
-							inputTokens: u.input + u.cacheRead + u.cacheWrite,
-							outputTokens: u.output,
-							cachedInputTokens: u.cacheRead,
-							reasoningTokens: u.reasoning,
-							totalTokens: u.totalTokens
-						});
 						const error = new Error(part.error.errorMessage || "Pi: upstream request failed");
 						if (part.error.rawStopReason === "content_filter") error.finishReason = "content-filter";
 						throw error;
 					}
 					if (part.type === "text_delta") {
 						const delta = stream.text(part.delta);
-						if (delta) send({
-							type: "text-delta",
+						if (delta) bus.push({
+							...part,
 							delta
 						});
 						if (stream.interrupted && guard.stop?.stopReason === "text-loop" && !signal.aborted) {
 							message.stopReason = "stop";
-							result.steps++;
-							result.finishReason = "stop";
-							messages = [...messages, transport.checkpoint(message)];
-							fizzIndex.set(message, messages.length - 1);
-							result.error = void 0;
 							bus.push({
 								type: "done",
 								reason: "stop",
@@ -7668,61 +7932,19 @@ function runPiEngine(opts) {
 							});
 							return;
 						}
-					} else if (part.type === "thinking_delta") send({
-						type: "reasoning-delta",
-						delta: part.delta
-					});
-					else if (part.type === "toolcall_start" || part.type === "toolcall_delta") {
-						const tool = part.partial.content[part.contentIndex];
-						if (tool?.type === "toolCall" && tool.id) send({
-							type: "tool-call-delta",
-							toolCallId: tool.id,
-							toolName: tool.name,
-							inputTextDelta: part.type === "toolcall_delta" ? part.delta : ""
-						});
+						continue;
 					} else if (part.type === "done") {
 						stream.abortSignal.throwIfAborted();
 						if (part.reason === "deferred") throw new Error("Pi: deferred response not supported");
 						const answer = part.message;
 						if (!answer.content.some((p) => p.type === "toolCall" || (p.type === "text" ? p.text : p.thinking).trim())) {
 							Object.assign(message, answer);
-							const u = answer.usage;
-							stream.finishStep({
-								inputTokens: u.input + u.cacheRead + u.cacheWrite,
-								outputTokens: u.output,
-								cachedInputTokens: u.cacheRead,
-								reasoningTokens: u.reasoning,
-								totalTokens: u.totalTokens
-							});
 							throw new Error("Pi: upstream returned an empty response");
 						}
 						for (const call of answer.content) {
 							if (call.type !== "toolCall") continue;
-							if (Object.hasOwn(definitions, call.name) && !activeTools.has(call.name)) throw new Error("Pi: unexpected tool call");
-							if (!call.id || calls.has(call.id)) call.id = uniqueToolCallId(call.id);
-							calls.set(call.id, call);
-							send({
-								type: "tool-call",
-								toolCallId: call.id,
-								toolName: call.name,
-								input: call.arguments
-							});
+							if (Object.hasOwn(limited, call.name) && !activeTools.has(call.name)) throw new Error("Pi: unexpected tool call");
 						}
-						const u = answer.usage;
-						const usage = {
-							inputTokens: u.input + u.cacheRead + u.cacheWrite,
-							outputTokens: u.output,
-							cachedInputTokens: u.cacheRead,
-							reasoningTokens: u.reasoning,
-							totalTokens: u.totalTokens
-						};
-						result.lastStepUsage = usage;
-						stream.finishStep(usage);
-						result.steps++;
-						result.finishReason = part.reason === "length" ? "length" : calls.size ? "tool-calls" : "stop";
-						messages = [...messages, transport.checkpoint(answer)];
-						fizzIndex.set(answer, messages.length - 1);
-						result.error = void 0;
 						bus.push(part);
 						return;
 					}
@@ -7781,10 +8003,7 @@ function runPiEngine(opts) {
 							abortSignal,
 							context: void 0
 						}));
-						const content = isToolContentOutput(output) && output.content.every((p) => p.type !== "audio") ? output.content : [{
-							type: "text",
-							text: typeof output === "string" ? output : JSON.stringify(output) ?? "OK"
-						}];
+						const content = toToolOutput(output, false, opts.allowImages);
 						outputs.set(toolCallId, {
 							raw: output,
 							content: structuredClone(content)
@@ -7799,7 +8018,7 @@ function runPiEngine(opts) {
 			const history = piHistory(opts.piSession, opts.piModel);
 			transport = await piTransport(runtime, opts.piModel, opts, customTools, opts.piWindow ?? 2e5, opts.allowImages !== false, opts.reasoning !== false, history);
 			if (!transport) throw new Error("Pi: model unavailable");
-			const model = transport.model;
+			const { model, checkpoint } = transport;
 			const continuing = !!opts.resume || messages.at(-1)?.role === "toolResult";
 			const prior = !continuing && messages.at(-1)?.role === "user" ? messages.slice(0, -1) : messages;
 			const projected = transport?.project(prior);
@@ -7903,6 +8122,7 @@ function runPiEngine(opts) {
 					compactionCheckpoint = checkpoint;
 				}
 			};
+			let interrupted;
 			const abort = () => {
 				session.abort();
 			};
@@ -7917,13 +8137,65 @@ function runPiEngine(opts) {
 						message: event.errorMessage,
 						...result.steps ? { resume: true } : {}
 					});
+					if (event.type === "message_update") {
+						const part = event.assistantMessageEvent;
+						if (part.type === "text_delta" || part.type === "thinking_delta") send({
+							type: part.type === "text_delta" ? "text-delta" : "reasoning-delta",
+							delta: part.delta
+						});
+						else if (part.type === "toolcall_start" || part.type === "toolcall_delta") {
+							const call = part.partial.content[part.contentIndex];
+							if (call?.type === "toolCall" && call.id) send({
+								type: "tool-call-delta",
+								toolCallId: call.id,
+								toolName: call.name,
+								inputTextDelta: part.type === "toolcall_delta" ? part.delta : ""
+							});
+						}
+					}
+					if (event.type === "message_end" && event.message.role === "assistant") {
+						const answer = event.message;
+						const u = answer.usage;
+						const usage = {
+							inputTokens: u.input + u.cacheRead + u.cacheWrite,
+							outputTokens: u.output,
+							cachedInputTokens: u.cacheRead,
+							reasoningTokens: u.reasoning,
+							totalTokens: u.totalTokens
+						};
+						stream.finishStep(usage);
+						if (answer.stopReason === "error" || answer.stopReason === "aborted") interrupted = answer;
+						else {
+							interrupted = void 0;
+							calls.clear();
+							for (const call of answer.content) {
+								if (call.type !== "toolCall") continue;
+								if (!call.id || calls.has(call.id)) call.id = uniqueToolCallId(call.id);
+								calls.set(call.id, call);
+								send({
+									type: "tool-call",
+									toolCallId: call.id,
+									toolName: call.name,
+									input: call.arguments
+								});
+							}
+							result.lastStepUsage = usage;
+							result.steps++;
+							result.finishReason = answer.stopReason === "length" ? "length" : calls.size ? "tool-calls" : "stop";
+							messages = [...messages, checkpoint(answer)];
+							fizzIndex.set(answer, messages.length - 1);
+							result.error = void 0;
+						}
+					}
 					if (event.type === "message_start" && event.message.role === "user" && pendingSteers.length) {
 						const steer = pendingSteers.shift();
+						if (steer.id) history.steer(steer.id, assistantSliceId(assistantBaseId, steer.id));
 						messages = [...messages, event.message];
 						fizzIndex.set(event.message, messages.length - 1);
 						guard.reset();
 						steer.onDelivered?.();
 					}
+					if (event.type === "message_end" && event.message.role === "user") history.recordInput(event.message);
 					if (event.type === "tool_execution_end") timings.push({
 						toolCallId: event.toolCallId,
 						toolName: event.toolName,
@@ -7938,6 +8210,7 @@ function runPiEngine(opts) {
 					const toolMessages = [];
 					const parts = [];
 					for (const item of event.toolResults) {
+						history.record(item);
 						const { toolName, toolCallId, isError } = item;
 						const original = outputs.get(toolCallId);
 						const output = original && isDeepStrictEqual(original.content, item.content) ? original.raw : item.content.some((p) => p.type === "image") ? {
@@ -7963,10 +8236,7 @@ function runPiEngine(opts) {
 							output,
 							error: output
 						});
-						toolMessages.push({
-							...item,
-							content: toToolOutput(output, isError, opts.allowImages)
-						});
+						toolMessages.push(item);
 					}
 					messages = [...messages, ...toolMessages];
 					const toolBase = messages.length - toolMessages.length;
@@ -7975,13 +8245,10 @@ function runPiEngine(opts) {
 						fizzByToolCall.set(item.toolCallId, toolBase + index);
 					});
 					guard.recordStep(parts);
-					const total = event.message.usage && calculateContextTokens(event.message.usage);
-					const piTokens = (event.message.usage ? event.message.usage.input + event.message.usage.cacheRead + event.message.usage.cacheWrite : 0) > 0 && total && total > 0 ? total + event.toolResults.reduce((n, m) => n + estimateTokens$1(m), 0) : void 0;
 					result.contextMeasurement = {
 						messages,
 						usage: result.lastStepUsage,
-						toolMessages,
-						piTokens
+						toolMessages
 					};
 					previousStep = {
 						durationMs: performance.now() - started,
@@ -8070,6 +8337,7 @@ function runPiEngine(opts) {
 						opts.piSession.active = void 0;
 					}
 					applyExtensionCompactions();
+					if (interrupted?.content.length) history.record(interrupted);
 					history.finish(compactionCheckpoint);
 					session.dispose();
 				}
@@ -8103,12 +8371,13 @@ function runPiEngine(opts) {
 	};
 }
 var init_pi_engine = __esmMin((() => {
-	init_src$2();
+	init_agent_api();
 	init_loader();
 	init_pi_history();
 	init_pi_extensions();
 	init_pi_transport();
 	init_src$1();
+	init_engine();
 	init_loop_guard();
 	init_model_messages();
 	init_context$1();
@@ -8122,7 +8391,6 @@ async function withPiCompaction(opts, execute) {
 	const config = opts.piModel;
 	const signal = opts.signal ?? new AbortController().signal;
 	const history = piHistory(opts.piSession, config);
-	const manager = history.manager;
 	const runtime = await ModelRuntime.create({
 		credentials: new InMemoryCredentialStore(),
 		modelsPath: null,
@@ -8148,6 +8416,7 @@ async function withPiCompaction(opts, execute) {
 		const previousSummary = projectedSummary(messages[0]);
 		const start = previousSummary ? 1 : 0;
 		history.seed(messages, input);
+		const manager = history.manager;
 		const branch = manager.getBranch();
 		const previous = branch.findLast((e) => e.type === "compaction");
 		const entries = branch.filter((e) => e.type === "message");
@@ -8260,6 +8529,11 @@ async function withPiCompaction(opts, execute) {
 				signal.throwIfAborted();
 				fromExtension = !!decision?.compaction;
 				let streamed = "";
+				let summaryCall = 0;
+				const splitTurnWithPrefix = preparation.isSplitTurn && preparation.turnPrefixMessages.length > 0;
+				const hasHistorySummary = preparation.messagesToSummarize.length > 0;
+				const prefixLead = hasHistorySummary ? "" : `${preparation.previousSummary ?? "No prior history."}\n\n---\n\n**Turn Context (split turn):**\n\n`;
+				const prefixSeparator = "\n\n---\n\n**Turn Context (split turn):**\n\n";
 				result = decision?.compaction ?? (override ? {
 					summary: override,
 					firstKeptEntryId,
@@ -8269,6 +8543,14 @@ async function withPiCompaction(opts, execute) {
 					maxTokens: limit
 				}, void 0, void 0, instructions, signal, "off", async (model, context, request) => {
 					signal.throwIfAborted();
+					const summaryIndex = summaryCall++;
+					if (splitTurnWithPrefix && (!hasHistorySummary || summaryIndex > 0)) {
+						const lead = hasHistorySummary ? prefixSeparator : prefixLead;
+						if (lead) {
+							streamed += lead;
+							opts.onDelta(lead, before);
+						}
+					}
 					const source = await providerStream(model, context, {
 						signal,
 						apiKey: config.apiKey || "EMPTY",
@@ -8281,7 +8563,7 @@ async function withPiCompaction(opts, execute) {
 					let completed = false;
 					for await (const part of interruptibleStream(source, signal)) {
 						if (part.type === "done") completed = true;
-						if (part.type === "text_delta" && !preparation.isSplitTurn) {
+						if (part.type === "text_delta") {
 							streamed += part.delta;
 							opts.onDelta(part.delta, before);
 						}
@@ -14456,6 +14738,7 @@ function wrapToolsWithHooks(tools, hooks) {
 init_src$1();
 init_loop_guard();
 init_stream_lifecycle();
+init_engine();
 init_types$1();
 init_log();
 init_pi_engine();
@@ -14807,17 +15090,11 @@ function makeDelegationStats() {
 /**
 * 把一次派活的 usage 累加进 `stats`。
 *
-* 字段名做防御式兼容（`inputTokens`/`promptTokens`、`outputTokens`/`completionTokens`）：
-* 主 Agent 与外部委托结果的统计在此统一到 Fizz 用量契约。
+* 主 / 子 Agent 共用 normalizeUsage；这里只累计派活次数与用量，不维护第二份字段兼容规则。
 */
 function recordSubagentUsage(stats, id, usage) {
-	if (!usage || typeof usage !== "object") return;
-	const u = usage;
-	const num = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
-	const input = num(u.inputTokens) || num(u.promptTokens);
-	const output = num(u.outputTokens) || num(u.completionTokens);
-	const total = num(u.totalTokens) || input + output;
-	const reasoning = num(u.reasonedTokens) || num(u.reasoningTokens);
+	const u = normalizeUsage(usage);
+	if (!u) return;
 	const prev = stats.subagents[id] ?? {
 		calls: 0,
 		inputTokens: 0,
@@ -14826,11 +15103,11 @@ function recordSubagentUsage(stats, id, usage) {
 	};
 	const next = {
 		calls: prev.calls + 1,
-		inputTokens: prev.inputTokens + input,
-		outputTokens: prev.outputTokens + output,
-		totalTokens: prev.totalTokens + total
+		inputTokens: prev.inputTokens + u.inputTokens,
+		outputTokens: prev.outputTokens + u.outputTokens,
+		totalTokens: prev.totalTokens + u.totalTokens
 	};
-	if (reasoning || prev.reasoningTokens) next.reasoningTokens = (prev.reasoningTokens ?? 0) + reasoning;
+	if (u.reasoningTokens || prev.reasoningTokens) next.reasoningTokens = (prev.reasoningTokens ?? 0) + (u.reasoningTokens ?? 0);
 	stats.subagents[id] = next;
 }
 /**
@@ -15146,73 +15423,64 @@ function buildDelegationTools(ids, opts) {
 							allowImages: supportsImages,
 							reasoning: modelSettings.reasoning !== false
 						});
-						let failure;
 						/** 逐步累积的正文（回退用）：最后一步只剩工具调用时不能丢掉前面的分析。 */
 						const prose = [];
 						let finalText = "";
 						let stepBreak = false;
-						for await (const event of interruptibleStream(engine.events, signal)) {
-							if (event.type === "error") {
-								failure = "Subagent stream failed before completion.";
-								break;
-							}
-							if (event.type === "text-delta") {
-								const delta = event.delta;
-								if (delta) {
-									if (stepBreak && prose.length) prose.push("\n\n");
-									stepBreak = false;
-									prose.push(delta);
-									finalText += delta;
-									opts.emit({
-										type: "subagent-event",
-										toolCallId,
-										event: {
-											type: "text-delta",
-											delta
-										}
-									});
-								}
-							} else if (event.type === "reasoning-delta") {
-								if (event.delta) opts.emit({
-									type: "subagent-event",
-									toolCallId,
-									event: {
-										type: "reasoning-delta",
-										delta: event.delta
-									}
-								});
-							} else if (event.type === "tool-call") {
-								log?.(`调用工具 ${event.toolName}`);
+						for await (const event of interruptibleStream(engine.events, signal)) if (event.type === "text-delta") {
+							const delta = event.delta;
+							if (delta) {
+								if (stepBreak && prose.length) prose.push("\n\n");
+								stepBreak = false;
+								prose.push(delta);
+								finalText += delta;
 								opts.emit({
 									type: "subagent-event",
 									toolCallId,
 									event: {
-										type: "tool-call",
-										toolCallId: event.toolCallId,
-										toolName: event.toolName,
-										input: event.input
+										type: "text-delta",
+										delta
 									}
 								});
-								finalText = "";
-								stepBreak = true;
-							} else if (event.type === "tool-result") opts.emit({
+							}
+						} else if (event.type === "reasoning-delta") {
+							if (event.delta) opts.emit({
 								type: "subagent-event",
 								toolCallId,
 								event: {
-									type: "tool-result",
-									toolCallId: event.toolCallId,
-									toolName: event.toolName,
-									output: event.output,
-									...event.isError ? { isError: true } : {}
+									type: "reasoning-delta",
+									delta: event.delta
 								}
 							});
-						}
+						} else if (event.type === "tool-call") {
+							log?.(`调用工具 ${event.toolName}`);
+							opts.emit({
+								type: "subagent-event",
+								toolCallId,
+								event: {
+									type: "tool-call",
+									toolCallId: event.toolCallId,
+									toolName: event.toolName,
+									input: event.input
+								}
+							});
+							finalText = "";
+							stepBreak = true;
+						} else if (event.type === "tool-result") opts.emit({
+							type: "subagent-event",
+							toolCallId,
+							event: {
+								type: "tool-result",
+								toolCallId: event.toolCallId,
+								toolName: event.toolName,
+								output: event.output,
+								...event.isError ? { isError: true } : {}
+							}
+						});
 						const result = await engine.done;
 						recordSubagentUsage(opts.stats, id, result.totalUsage ?? result.lastStepUsage ?? {});
 						if (signal.aborted) return done("aborted", RESULT_TEXT_ABORTED);
-						if (failure || result.error) throw result.error ?? new Error(failure);
-						const finishFailure = streamFailure(result.finishReason);
-						if (finishFailure) throw new Error(finishFailure.message);
+						assertEngineSucceeded(result, signal);
 						const loopStop = result.loopStop ?? guard.stop;
 						if (loopStop) {
 							log?.(`检测到循环，已停止：${loopStop.stopReason}`, "warn");
@@ -15569,7 +15837,7 @@ init_model_messages();
 init_step_context();
 init_pi_engine();
 init_pi_history();
-init_stream_lifecycle();
+init_engine();
 init_loop_guard();
 init_log();
 init_agent_api();
@@ -15635,8 +15903,8 @@ function isOutputDelta(event) {
 /**
 * 把原始用量 + 计时折成对外展示的统计（TPS = 整轮输出 tokens ÷ 生成窗口）。
 *
-* `contextTokens` 是**本轮最后一次请求**的上下文大小（pi 的 `calculateContextTokens` =
-* 最后一步上游上报的 `input + output`），见 `TurnUsage.contextTokens` 的说明
+* `contextTokens` 是**本轮最后一次请求**的上下文大小：最后一步上游上报的完整输入 + 输出
+* （Fizz 的输入已含缓存），见 `TurnUsage.contextTokens` 的说明
 * （整轮累计的 `inputTokens` 不能当上下文大小用）。
 *
 * `genMs` 由 `TurnGenClock` 累加得来（不是墙钟）—— 见那边的注释。
@@ -15903,7 +16171,8 @@ async function runAgentInternal(opts, callContext) {
 	const piSession = {
 		id: opts.traceTarget?.conversationId,
 		history: opts.history,
-		onSave: opts.onPiState,
+		onSave: opts.onNativeHistory,
+		assistantMessageId: opts.assistantMessageId,
 		extensionDir: opts.piExtensionDir
 	};
 	const piPolicy = piCompactionPolicy;
@@ -16218,8 +16487,6 @@ async function runAgentInternal(opts, callContext) {
 	let userMessageIds = [];
 	{
 		contextMeasurement = void 0;
-		/** 最终失败文案先缓冲，避免空响应被重复报告。 */
-		let attemptError = null;
 		/** 用于最终错误展示，不参与 Pi 的重试计数。 */
 		let attemptProduced = false;
 		/**
@@ -16463,11 +16730,12 @@ async function runAgentInternal(opts, callContext) {
 					* 「工具跑完但没下文」的空回复），不如强制它把结论写出来。
 					*/
 					const checkpoint = (value) => {
-						const old = requestContext;
-						const used = old && value.length >= old.messages.length && contextMessagesDigest(value.slice(0, old.messages.length)) === contextMessagesDigest(old.messages) ? old.used + estimateMessagesTokens(value.slice(old.messages.length)) : baseTokens + estimateMessagesTokens(value);
 						requestContext = {
 							messages: [...value],
-							used
+							used: measureContext(value, {
+								baseTokens,
+								baseline: requestContext
+							})
 						};
 						const forceFinal = hasTools && stepBudgetRemaining({
 							maxSteps: attemptBudget,
@@ -16479,21 +16747,15 @@ async function runAgentInternal(opts, callContext) {
 							...forceFinal ? { toolChoice: "none" } : {}
 						};
 					};
-					/**
-					* 显示与判据用**同一个数**：`真值 + 本步新增的估算`，没有真值才全量估算。
-					* 两条腿互相兜底 —— 估算漏了某种 part 形状时真实值兜住，真实值过期时
-					* （第一步）估算兜住。
-					*/
-					const nativeContextTokens = () => {
-						const estimatedAll = baseTokens + estimateMessagesTokens(next);
-						const measuredTokens = measuredContextTokens(measurement?.usage);
-						const priorMeasurement = opts.history.findLast((m) => m.role === "assistant" && m.usage?.contextMeasurement)?.usage?.contextMeasurement;
-						const priorTokens = stepNumber === 0 ? reuseContextMeasurement(next, environmentDigest, priorMeasurement) : void 0;
-						const realWithTail = measuredTokens !== void 0 && measurement && contextMessagesDigest(measurement.messages) === contextMessagesDigest(next) ? measuredTokens + estimateMessagesTokens(measurement.toolMessages) : priorTokens ?? 0;
-						const baseline = requestContext;
-						return contextUsed(realWithTail, baseline && next.length >= baseline.messages.length && contextMessagesDigest(next.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages) ? baseline.used + estimateMessagesTokens(next.slice(baseline.messages.length)) : estimatedAll);
-					};
-					const observedContextTokens = !(measuredContextTokens(measurement?.usage) !== void 0 && measurement && contextMessagesDigest(measurement.messages) === contextMessagesDigest(next)) && piMeasured && piTokens !== void 0 ? piTokens : nativeContextTokens();
+					const observedContextTokens = measureContext(next, {
+						baseTokens,
+						measurement,
+						piTokens,
+						piMeasured,
+						baseline: requestContext,
+						previous: stepNumber === 0 ? opts.history.findLast((m) => m.role === "assistant" && m.usage?.contextMeasurement)?.usage?.contextMeasurement : void 0,
+						environment: environmentDigest
+					});
 					requestContext = {
 						messages: [...next],
 						used: observedContextTokens
@@ -16565,6 +16827,7 @@ async function runAgentInternal(opts, callContext) {
 						omitCounted: true
 					});
 					return {
+						id: steer.id,
 						text: [
 							steerBody,
 							...steerAttachments.notes,
@@ -16583,7 +16846,6 @@ async function runAgentInternal(opts, callContext) {
 			});
 			for await (const event of engine.events) {
 				if (event.type === "error") {
-					attemptError = event.message;
 					if (!attemptProduced) {
 						flushDelta();
 						continue;
@@ -16602,11 +16864,11 @@ async function runAgentInternal(opts, callContext) {
 			clearWatchdogs();
 			const finished = await engine.done;
 			const measured = finished.contextMeasurement;
-			const measuredTokens = measured?.piTokens ?? measuredContextTokens(measured?.usage);
+			const measuredTokens = contextMeasurementTokens(measured);
 			contextMeasurement = measured && measuredTokens !== void 0 ? {
 				environment: environmentDigest,
 				messages: contextMessagesDigest(measured.messages),
-				usedTokens: measured.piTokens ?? measuredTokens + estimateMessagesTokens(measured.toolMessages)
+				usedTokens: measuredTokens
 			} : void 0;
 			/**
 			* 流结束 = 不会再有下一步，后台还跑着的派活已经没人领结论了：先收尾（它会发
@@ -16618,18 +16880,14 @@ async function runAgentInternal(opts, callContext) {
 			/**
 			* Pi 引擎已累计整轮用量（含失败请求）；出错前也要收下，避免最终统计漏掉已消耗 token。
 			*/
-			if (!rawUsage) rawUsage = normalizeUsage(finished.totalUsage);
-			if (!runSignal.aborted) {
-				const failure = streamFailure(finished.finishReason);
-				if (failure && !failure.retryable) throw new Error(failure.message);
-				const message = attemptError ?? failure?.message;
-				if (message !== void 0) throw new Error(message);
-				if (!attemptProduced && !finished.loopStop && ["other", "stop"].includes(finished.finishReason)) throw new Error(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`);
-			}
-			const finalMeasuredTokens = measuredContextTokens(finished.lastStepUsage);
-			const baseline = requestContext;
-			const finalEstimate = measured && baseline && measured.messages.length >= baseline.messages.length && contextMessagesDigest(measured.messages.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages) ? baseline.used + estimateMessagesTokens(measured.messages.slice(baseline.messages.length)) : measured ? baseTokens + estimateMessagesTokens(measured.messages) : contextTokens;
-			contextTokens = contextMeasurement?.usedTokens ?? (measured ? finalEstimate : finalMeasuredTokens ?? finalEstimate);
+			rawUsage = normalizeUsage(finished.totalUsage);
+			assertEngineSucceeded(finished, runSignal);
+			if (!runSignal.aborted && !attemptProduced && !finished.loopStop && ["other", "stop"].includes(finished.finishReason)) throw new Error(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`);
+			contextTokens = measured ? measureContext(measured.messages, {
+				baseTokens,
+				measurement: measured,
+				baseline: requestContext
+			}) : measuredContextTokens(finished.lastStepUsage) ?? contextTokens;
 			if (!contextMeasurement && measured && contextTokens !== void 0) contextMeasurement = {
 				environment: environmentDigest,
 				messages: contextMessagesDigest(measured.messages),
@@ -16978,5 +17236,7 @@ var container_default = {
 };
 // docker/container-project/runtime/entry.ts
 init_types$1();
+init_src$2();
 init_context$1();
-export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, container_default as agentEnhancementsPlugin, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent };
+init_native_history();
+export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, container_default as agentEnhancementsPlugin, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, decodeConversationHistory, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent };

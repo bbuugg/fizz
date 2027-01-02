@@ -1,12 +1,13 @@
 {
   "id": "ai-usage",
   "name": "AI 账号用量",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
   "icon": "icon.svg",
   "description": "在状态栏查看各 AI 账号的余额、订阅额度与中转站额度；悬停展开详情，支持 DeepSeek、Moonshot、SiliconFlow、OpenRouter、多个中转站、OpenAI / Anthropic Admin、Claude Code、Codex、GitHub Copilot 与 Gemini CLI。",
+  "tags": ["AI"],
   "client": {
     "entry": "client.js",
     "surfaces": [

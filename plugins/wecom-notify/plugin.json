@@ -1,12 +1,13 @@
 {
   "id": "wecom-notify",
   "name": "企业微信通知",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
   "icon": "icon.svg",
   "description": "通过企业微信群机器人 webhook 推送消息，给模型一个 notify 工具",
+  "tags": ["工具","通讯"],
   "settings": [
     {
       "id": "enabled",

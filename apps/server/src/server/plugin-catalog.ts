@@ -40,6 +40,7 @@ export async function listPluginCatalog(): Promise<PluginCatalogItem[]> {
       id: item.id,
       name: item.name,
       ...(item.manifest.description ? { description: item.manifest.description } : {}),
+      ...(item.manifest.tags ? { tags: item.manifest.tags } : {}),
       ...(item.manifest.i18n ? { i18n: item.manifest.i18n } : {}),
       ...(item.manifest.version ? { version: item.manifest.version } : {}),
       ...(item.manifest.icon ? { icon: item.manifest.icon } : {}),

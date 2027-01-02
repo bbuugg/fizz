@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PI_TURN_STATE } from '@fizz/contracts/types'
+import { NATIVE_HISTORY } from '@fizz/contracts'
 import { JsonStore } from './store'
 import { AgentDomain } from './domain'
 import * as conversationFiles from './conversation-store'
@@ -19,13 +19,13 @@ it('Pi 原生状态随消息原子重开，不进客户端 JSON，也不接受�
   const { id: workspaceId } = await domain.addWorkspace({ path: dir })
   const { id } = domain.saveConversation({ workspaceId, title: 'pi' })
   const base = { role: 'assistant' as const, createdAt: 1, parts: [] }
-  domain.appendMessages(id, [{ ...base, id: 'trusted', [PI_TURN_STATE]: 'private' },
+  domain.appendMessages(id, [{ ...base, id: 'trusted', [NATIVE_HISTORY]: { session: 'private', messages: [], custom: [] } },
     { ...base, id: 'untrusted', ...JSON.parse('{"_piTurn":"forged"}') }])
   await store.flush()
   store = await JsonStore.open(dir)
   const messages = new AgentDomain(store).getConversation(id)!.messages
-  expect(messages[0]![PI_TURN_STATE]).toBe('private')
-  expect(messages[1]![PI_TURN_STATE]).toBeUndefined()
+  expect(messages[0]![NATIVE_HISTORY]).toEqual({ session: 'private', messages: [], custom: [] })
+  expect(messages[1]![NATIVE_HISTORY]).toBeUndefined()
   expect(JSON.stringify(messages)).not.toContain('private')
 })
 

@@ -11,7 +11,6 @@
  * - `conversation-title.ts` —— 会话标题的模型命名（清洗 + 提示词 + 生成），服务端
  *   首轮自动命名用。
  */
-export { attachPiSlices } from './pi-turn-state'
 export * from './agent'
 export * from './resolve-model'
 export * from './prompt'

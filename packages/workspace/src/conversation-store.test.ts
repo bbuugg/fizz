@@ -22,7 +22,8 @@ import {
   remoteConversationRoot,
   writeConversation,
   messagesForScanAsync,
-  readConversationDir
+  readConversationDir,
+  conversationSummary
 } from './conversation-store'
 import { AgentDomain } from './domain'
 import { JsonStore } from './store'
@@ -41,6 +42,23 @@ it('写盘不改写消息属性，旧快照与新历史相互隔离', async () =
 })
 
 describe('历史存储扩展性', () => {
+  it('拒绝旧历史且不迁移、不删除、不用空历史覆盖', async () => {
+    const root = fallbackConversationRoot(dataDir)
+    const dir = join(root, 'legacy')
+    await mkdir(dir, { recursive: true })
+    const old = JSON.stringify({ version: 2, id: 'legacy', workspaceId: 'w', title: 'old', messageCount: 1, createdAt: 1, updatedAt: 2 })
+    const body = JSON.stringify([{ id: 'old', role: 'user', parts: [{ type: 'text', text: 'keep me' }], createdAt: 1 }])
+    await fs.writeFile(join(dir, 'conversation.json'), old)
+    await fs.writeFile(join(dir, 'messages.json'), body)
+    const conversation = (await readConversationDir(dir))!
+    expect(conversationSummary(conversation)).toMatchObject({ id: 'legacy', messageCount: 1 })
+    expect(() => conversation.messages).toThrow('不支持')
+    await expect(writeConversation(root, conversation)).rejects.toThrow('不支持')
+    expect(await readFile(join(dir, 'messages.json'), 'utf8')).toBe(body)
+    expect(await readFile(join(dir, 'conversation.json'), 'utf8')).toBe(old)
+    await expect(fs.access(join(dir, 'history.json'))).rejects.toThrow()
+  })
+
   it('尚未读取正文的旧快照也不能随同路径后续写盘漂移', async () => {
     const root = fallbackConversationRoot(dataDir)
     const conversation = { id: 'unread', workspaceId: 'w', title: 'old', createdAt: 1, updatedAt: 2,
@@ -91,13 +109,13 @@ describe('历史存储扩展性', () => {
     try {
       const store = await JsonStore.open(dataDir)
       expect(new AgentDomain(store).listConversations()[0].messageCount).toBe(1)
-      expect(reader.mock.calls.some(([path]) => String(path).endsWith('/messages.json'))).toBe(false)
+      expect(reader.mock.calls.some(([path]) => String(path).endsWith('/history.json'))).toBe(false)
       const loaded = new AgentDomain(store).getConversation('lazy')!
       expect(loaded.messages).toEqual(conversation.messages)
       const writer = vi.spyOn(fs, 'writeFile')
       try {
         await writeConversation(root, { ...loaded, title: 'new' })
-        expect(writer.mock.calls.some(([path]) => String(path).endsWith('/messages.json.tmp'))).toBe(false)
+        expect(writer.mock.calls.some(([path]) => String(path).endsWith('/history.json.tmp'))).toBe(false)
       } finally { writer.mockRestore() }
     } finally { reader.mockRestore() }
   })

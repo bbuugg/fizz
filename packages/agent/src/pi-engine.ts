@@ -1,11 +1,11 @@
 /** Pi 负责模型请求、步骤调度与上下文策略；Fizz 保留配置、权限、安全边界和持久化。
  * 整轮共用一个内存会话，由 Pi 原生重试与插话队列推进，绝不发现 ~/.pi、项目扩展或 Pi 自带的本地工具。
  */
+import { assistantSliceId } from '@fizz/contracts/agent-api'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isToolContentOutput } from '@fizz/contracts'
 import { pluginsSafeMode } from '@fizz/plugin/loader'
 import type { Message } from '@earendil-works/pi-ai'
 import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, InMemoryCredentialStore, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
@@ -28,7 +28,7 @@ import { interruptibleStream } from './stream-lifecycle'
 interface PiOptions extends AgentEngineOptions {
   /** 连续失败的请求重试次数；Infinity 表示不限。provider 内层重试固定关闭。 */
   maxRetries?: number
-  pollSteer?: () => Promise<{ text: string; images?: import('@earendil-works/pi-ai').ImageContent[]; onDelivered?: () => void } | null>
+  pollSteer?: () => Promise<{ id?: string; text: string; images?: import('@earendil-works/pi-ai').ImageContent[]; onDelivered?: () => void } | null>
 
   resume?: boolean
   piSession?: PiSessionState
@@ -106,6 +106,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
     const id = opts.piModel.model || 'fizz-model'
     let transport: Awaited<ReturnType<typeof piTransport>>
+    const assistantBaseId = opts.piSession?.baseAssistantMessageId ?? opts.piSession?.assistantMessageId ?? 'assistant'
+    if (opts.piSession) opts.piSession.baseAssistantMessageId = assistantBaseId
     let messages = opts.messages
     let previousStep: StepTiming | undefined
     let started = 0
@@ -224,9 +226,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             const output = await withPluginCallContext({ ...parent, ...(parent?.trace ? {
               trace: { ...parent.trace, parentToolCallId: toolCallId }
             } : {}) }, async () => execute(input, { messages, toolCallId, abortSignal, context: undefined }))
-            const content = isToolContentOutput(output) && output.content.every(p => p.type !== 'audio')
-              ? output.content
-              : [{ type: 'text' as const, text: typeof output === 'string' ? output : JSON.stringify(output) ?? 'OK' }]
+            const content = toToolOutput(output, false, opts.allowImages)
             outputs.set(toolCallId, { raw: output, content: structuredClone(content) })
             return { content, details: undefined }
           }
@@ -329,6 +329,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           compactionCheckpoint = checkpoint as SavedCompaction
         }
       }
+      let interrupted: AssistantMessage | undefined
       const abort = () => { void session.abort() }
       try {
         stream.abortSignal.throwIfAborted()
@@ -356,7 +357,9 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
               cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens }
             // 失败请求也计费，但不能污染最后一个成功步骤的上下文断点。
             stream.finishStep(usage)
-            if (answer.stopReason !== 'error' && answer.stopReason !== 'aborted') {
+            if (answer.stopReason === 'error' || answer.stopReason === 'aborted') interrupted = answer
+            else {
+              interrupted = undefined
               calls.clear()
               for (const call of answer.content) {
                 if (call.type !== 'toolCall') continue
@@ -374,11 +377,13 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           }
           if (event.type === 'message_start' && event.message.role === 'user' && pendingSteers.length) {
             const steer = pendingSteers.shift()!
+            if (steer.id) history.steer(steer.id, assistantSliceId(assistantBaseId, steer.id))
             messages = [...messages, event.message]
             fizzIndex.set(event.message, messages.length - 1)
             guard.reset()
             steer.onDelivered?.()
           }
+          if (event.type === 'message_end' && event.message.role === 'user') history.recordInput(event.message)
           if (event.type === 'tool_execution_end') {
             timings.push({ toolCallId: event.toolCallId, toolName: event.toolName,
               durationMs: event.durationMs ?? 0, failed: event.isError })
@@ -391,6 +396,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           const toolMessages: Message[] = []
           const parts: Array<NonNullable<Parameters<LoopGuard['recordStep']>[0]>[number]> = []
           for (const item of event.toolResults) {
+            history.record(item)
             const { toolName, toolCallId, isError } = item
             const original = outputs.get(toolCallId)
             const output = original && isDeepStrictEqual(original.content, item.content) ? original.raw
@@ -399,7 +405,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             send({ type: 'tool-result', toolName, toolCallId, output, ...(isError ? { isError } : {}) })
             parts.push({ type: 'tool-call', toolName, toolCallId, input: calls.get(toolCallId)?.arguments },
               { type: isError ? 'tool-error' : 'tool-result', toolName, toolCallId, output, error: output })
-            toolMessages.push({ ...item, content: toToolOutput(output, isError, opts.allowImages) })
+            // SDK 的最终原生结果已经过工具/扩展处理；不能从界面 output 再反向拼回去。
+            toolMessages.push(item)
           }
           messages = [...messages, ...toolMessages]
           const toolBase = messages.length - toolMessages.length
@@ -487,6 +494,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             opts.piSession.active = undefined
           }
           applyExtensionCompactions()
+          // 仅保留最终失败/取消的部分消息；已经重试成功的失败分支不进入历史。
+          if (interrupted?.content.length) history.record(interrupted)
           history.finish(compactionCheckpoint)
           session.dispose()
         }

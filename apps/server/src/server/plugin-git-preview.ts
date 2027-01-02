@@ -128,7 +128,7 @@ export async function previewGitPlugin(raw: string, signal: AbortSignal, log: (l
     log('已暂存检测通过的插件，确认安装时直接使用，有效期 15 分钟')
     return {
       id: manifest.id, name: manifest.name, version: manifest.version,
-      description: manifest.description, icon: manifest.icon, i18n: manifest.i18n, revision, previewId
+      description: manifest.description, ...(manifest.tags ? { tags: manifest.tags } : {}), icon: manifest.icon, i18n: manifest.i18n, revision, previewId
     }
   } finally {
     if (!previewId) await rm(dir, { recursive: true, force: true })

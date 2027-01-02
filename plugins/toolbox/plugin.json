@@ -1,13 +1,14 @@
 {
   "id": "toolbox",
   "name": "工具箱",
-  "version": "1.0.9",
+  "version": "1.0.11",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
   "activationEvents": [],
   "icon": "icon.svg",
   "description": "56 个本地浏览器工具：开发调试、文本转换、图像、音视频与生活计算，支持命令面板搜索直达。",
+  "tags": ["开发","工具"],
   "client": {
     "entry": "client.js",
     "surfaces": [

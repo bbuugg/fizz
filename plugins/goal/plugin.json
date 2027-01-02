@@ -1,12 +1,13 @@
 {
   "id": "goal",
   "name": "目标长任务",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
   "icon": "icon.svg",
   "description": "通过 /goal 在当前对话持续执行目标，支持检查点、预算、暂停和恢复",
+  "tags": ["AI","效率"],
   "i18n": {
     "en": {
       "name": "Goal task",

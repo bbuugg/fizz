@@ -1,13 +1,14 @@
 {
   "id": "speech-local",
   "name": "本地语音识别",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "apiVersion": 1,
   "entry": "index.ts",
   "activationEvents": ["onSpeech", "onRpc"],
   "runtime": "process",
   "settings": [],
   "description": "使用本机 GGUF 与 sherpa-onnx 模型进行离线语音识别；模型按需下载，不随 Fizz 安装包分发",
+  "tags": ["语音"],
   "icon": "icon.svg",
   "client": {
     "entry": "client.js",

@@ -9,6 +9,8 @@ import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { runPiEngine } from './pi-engine'
 import { runAgent } from './agent'
 import { currentPluginCallContext, withPluginCallContext } from '@fizz/plugin'
+import { assistantSliceId } from '@fizz/contracts/agent-api'
+import type { PiSessionState } from './pi-history'
 import type { AiModelConfig } from '@fizz/contracts/types'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
@@ -85,7 +87,7 @@ describe('Pi SDK', () => {
 
   it('以 Pi 最终消息为准发布工具调用、计量和保存断点，不使用扩展改写前的流副本', async () => {
     const { options, execute } = fixture()
-    const state = { id: 'native-message', history: [], pending: undefined as string | undefined }
+    const state: import('./pi-history').PiSessionState = { id: 'native-message', assistantMessageId: 'a', history: [] }
     fetchMock.mockResolvedValueOnce(toolCalls([{ id: 'a', name: 'read', args: '{"file":"x"}' }]))
       .mockResolvedValueOnce(completion('done'))
     const engine = runPiEngine({ ...options, piSession: state, piExtensions: [pi => {
@@ -106,8 +108,8 @@ describe('Pi SDK', () => {
       { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { file: 'rewritten' } }
     ])
     expect(result.totalUsage).toMatchObject({ inputTokens: 40, outputTokens: 7, totalTokens: 47 })
-    const saved = JSON.parse(state.pending!)
-    expect(saved.steps[0].content).toContainEqual(expect.objectContaining({
+    const saved = state.pending!.a!
+    expect((saved.messages[0]!.message as import('@earendil-works/pi-ai').AssistantMessage).content).toContainEqual(expect.objectContaining({
       type: 'toolCall', arguments: { file: 'rewritten' }
     }))
   })
@@ -214,6 +216,24 @@ describe('Pi SDK', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(requestBody(1)).toContain('adjust direction')
     expect(delivered).toHaveBeenCalledOnce()
+  })
+
+  it('原生用户消息和重复正文的插话回复按永久 ID 保存，不猜正文归属', async () => {
+    const { options } = fixture()
+    const state: PiSessionState = { id: 'conversation', assistantMessageId: 'a', history: [
+      { id: 'u', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'read x' }] }
+    ] }
+    const poll = vi.fn().mockResolvedValueOnce({ id: 'steer', text: 'adjust direction' }).mockResolvedValue(null)
+    fetchMock.mockResolvedValueOnce(completion('same')).mockResolvedValueOnce(completion('same'))
+    const result = await runPiEngine({ ...options, piSession: state, pollSteer: poll }).done
+    expect(result.error).toBeUndefined()
+    expect(state.pending!.u!.messages[0]!.message).toMatchObject({ role: 'user' })
+    expect(state.pending!.steer!.messages[0]!.message).toMatchObject({ role: 'user', content: expect.arrayContaining([{ type: 'text', text: 'adjust direction' }]) })
+    for (const id of ['a', assistantSliceId('a', 'steer')]) {
+      expect(state.pending![id]!.messages).toHaveLength(1)
+      expect(state.pending![id]!.messages[0]!.message).toMatchObject({ role: 'assistant', content: [{ type: 'text', text: 'same' }] })
+    }
+    expect(state.baseAssistantMessageId).toBe('a')
   })
 
   it.each(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const)(

@@ -1,12 +1,13 @@
 {
   "id": "pomodoro-timer",
   "name": "番茄时钟",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "activationEvents": [],
   "entry": "index.ts",
   "icon": "icon.svg",
   "description": "和小番茄一起专注 25 分钟、休息 5 分钟，每四轮长休息。支持动画、提示音和独立计时。",
+  "tags": ["效率"],
   "i18n": {
     "en": {
       "name": "Pomodoro Timer",

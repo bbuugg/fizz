@@ -44,3 +44,6 @@ export { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
 
 /** 只内联容器支持的增强模块；上下文由宿主读取后注入，不能在容器重复装配。 */
 export { default as agentEnhancementsPlugin } from '../../../plugins/agent-enhancements/src/container'
+
+/** 受信任宿主通道携带原生历史，不能经过浏览器 JSON 投影。 */
+export { decodeConversationHistory } from '@fizz/contracts'

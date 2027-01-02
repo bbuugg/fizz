@@ -116,7 +116,8 @@ export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
 
 export interface RunAgentOptions {
   /** 仅供宿主与助手消息一起持久化，不通过 SSE 传输。 */
-  onPiState?: (state: string) => void
+  onNativeHistory?: (state: import('@fizz/contracts').NativeTurnHistory) => void
+  assistantMessageId?: string
   /** 服务端固定的用户级安装目录，不接受 HTTP 或会话覆盖。 */
   piExtensionDir?: string
   /** 仅供服务端受信任的内联扩展；不从会话配置、HTTP 或插件清单读取。 */
@@ -920,7 +921,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       ? opts.model.temperature
       : undefined
   const piSession: PiSessionState = {
-    id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onPiState, extensionDir: opts.piExtensionDir
+    id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onNativeHistory, assistantMessageId: opts.assistantMessageId, extensionDir: opts.piExtensionDir
   }
   const piPolicy = piCompactionPolicy
   /**
@@ -1654,6 +1655,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
           })
           // 只整理宿主附件说明；插话语义、排队与输入 hook 交给 Pi，不追加任务方向指令。
           return {
+            id: steer.id,
             text: [steerBody, ...steerAttachments.notes,
               ...steerAttachments.parts.flatMap(part => part.type === 'text' ? [part.text] : [])]
               .filter(Boolean).join('\n'),

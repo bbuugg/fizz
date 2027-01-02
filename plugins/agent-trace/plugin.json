@@ -1,13 +1,14 @@
 {
   "id": "agent-trace",
   "name": "上下文洞察",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "process",
   "eager": true,
   "icon": "icon.svg",
   "description": "聚合会话 Token 用量、缓存命中、耗时构成、活跃度、项目分布与模型计价估算；宿主只提供通用会话查询与只读追踪能力。",
+  "tags": ["AI"],
   "client": {
     "entry": "client.js",
     "surfaces": [

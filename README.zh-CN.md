@@ -26,13 +26,17 @@
 
 Fizz 把编码 Agent 跑在你自己的机器上，每一步都实时推到浏览器、桌面端或手机。Agent 拿到的是绑定在真实工作区里的文件与命令工具——文件树、编辑器、Git、终端——而不是一个偶尔吐代码段的聊天框。
 
-内置智能体默认使用 **Fizz Native**（AI SDK `streamText` 多步循环）。在网页、桌面或手机的「设置 → AI → AI 通用 → 执行与工具 → 新会话执行引擎」可选择实验性的 **Pi SDK**。引擎在创建会话时确定；修改偏好不会切换已有会话，也不影响 Claude Code、Codex 等外部 ACP Agent。两种引擎都能使用 Fizz 配置的 OpenAI、Anthropic、Google、DeepSeek 或 OpenAI 兼容端点。
+内置智能体统一使用官方 **Pi Coding Agent SDK**（`AgentSession`），在服务端进程内运行，不依赖 CLI。主会话、子智能体和容器运行时使用同一套 Pi 执行器，以及 Fizz 配置的 OpenAI、Anthropic、Google、DeepSeek 或 OpenAI 兼容端点。Claude Code、Codex 等外部 ACP Agent 继续使用自己的协议与会话。使用前请检查已安装的 Pi 扩展；下述历史格式升级需要新建会话。
 
 官方 Pi Coding Agent SDK 在服务端进程内运行，无需安装 Pi CLI。`AgentSession` 使用 Fizz 配置的模型，准备上下文并调度工具。普通对话和自动文本压缩共用同一会话的 `pi-ai` 请求钩子。只有 Fizz 注册且当前启用的工具才能执行，仍受原有审批和沙箱约束。接入 SDK 不会改变服务商的授权规则，也不保证获得 CLI 专属访问权限。
 
-默认提示词采用 Pi 的前言和规则，保留 Fizz 工作区与权限说明。Pi 无法表示的附件（如 PDF）在发送前转用 AI SDK，不会因请求失败切换传输层重发。Fizz 负责凭据、工具审批、重试与持久化。Pi 在安全的步骤边界按 SDK 的实际用量、token 估算和 `shouldCompact` 规则判断是否压缩，默认预留 16,384 个 token，目标保留最近 20,000 个 token，小窗口按容量缩减。Fizz Native 继续使用原有的百分比阈值和压缩目标。只运行一套调度，避免压缩中断正在执行的工具。每次尝试按当前可见历史重建独立的 Pi SDK 内存会话，恢复匹配的原生助手步骤（含签名）、扩展记录和最近一次压缩检查点。Pi 私有数据随助手消息落盘，不随聊天 JSON 返回。手动和自动文本压缩共用 Pi 的保留预算、切点和摘要 API，支持合并上次摘要及轮内切分；Fizz 在接受结果前检查工具配对、落盘锚点和 token 预算。多模态压缩保留支持附件的兼容路径。
+默认提示词采用 Pi 的前言和规则，保留 Fizz 工作区与权限说明。用户上传只接受图片；DOCX、Markdown、CSV、JSON 等文档附件先提取文本再交给模型。**Fizz 管会话资产，Pi 管原生对话记录，界面历史由原生记录投影出来**：附件引用、审批和业务卡片归 Fizz；用户输入、助手消息、工具结果和扩展记录使用 Pi 的原生结构。界面不再作为第二份模型历史；续聊直接读取原生记录，保留稳定消息 ID、思考签名和工具调用批次，不再靠回复正文找回签名。Pi 私有字段不随浏览器聊天 JSON 返回。
 
-原生 Pi 扩展可直接放进 `~/.fizz/pi-extensions/`：支持 `.ts`/`.js`/`.mjs`/`.cjs` 文件，或带 `package.json` 的目录（在 `pi.extensions` 声明入口，缺省读取 `index.ts`/`.js`）。只在 Pi 引擎会话中加载，修改后下一次请求生效。隐藏项、`node_modules`、符号链接以及越出该目录的路径会被拒绝，安全模式跳过加载。扩展在服务端进程内拥有服务端权限，只应安装可信代码。不会扫描 `~/.pi`、工作区目录，也不接受 HTTP 请求指定路径。服务端代码也可通过 `runAgent({ …, piExtensions })` 显式传入受信任的内联扩展工厂，例如拦截 `tool_call`、清洗 `tool_result`，或在原生请求中改写 `context` 和 `before_provider_request`。重试可从已完成的工具结果续跑，不重复触发原始输入钩子。上下文改写不覆盖历史；启用 Pi 输入或上下文钩子时，不支持的附件会报错，避免绕过清洗。受信任扩展可用 `appendEntry` 保存 JSON 状态，监听 `session_before_compact`、`session_compact` 和 `session_compact_failed`。请勿在扩展数据中写入密钥。安全模式跳过扩展。此接口不是沙箱，也不支持用 Pi 会话记录替换 Fizz 历史或通过扩展注册工具。
+Pi 在安全的步骤边界按 SDK 的实际用量、token 估算和 `shouldCompact` 规则判断是否压缩，默认预留 16,384 个 token，目标保留最近 20,000 个 token，小窗口按容量缩减。只运行一套调度，避免压缩中断正在执行的工具。手动和自动文本压缩共用 Pi 的保留预算、切点和摘要 API，支持合并上次摘要及轮内切分；Fizz 在接受结果前检查工具配对、落盘锚点和 token 预算。
+
+**历史格式已变更：**新会话使用带版本的 `history.json`，会话元信息和配置仍归 Fizz。旧历史不兼容、不迁移，请新建会话；旧文件不会自动删除。ACP 消息继续作为 Fizz 领域记录保存。容器协议升级到 v8，宿主与容器镜像需要同步重新构建。详见[会话历史存储](docs/conversation-history.md)。
+
+原生 Pi 扩展可直接放进 `~/.fizz/pi-extensions/`：支持 `.ts`/`.js`/`.mjs`/`.cjs` 文件，或带 `package.json` 的目录（在 `pi.extensions` 声明入口，缺省读取 `index.ts`/`.js`）。所有内置会话都会加载，修改后下一次请求生效。隐藏项、`node_modules`、符号链接以及越出该目录的路径会被拒绝，安全模式跳过加载。扩展在服务端进程内拥有服务端权限，只应安装可信代码。不会扫描 `~/.pi`、工作区目录，也不接受 HTTP 请求指定路径。服务端代码也可通过 `runAgent({ …, piExtensions })` 显式传入受信任的内联扩展工厂，例如拦截 `tool_call`、清洗 `tool_result`，或在原生请求中改写 `context` 和 `before_provider_request`。重试可从已完成的工具结果续跑，不重复触发原始输入钩子。上下文改写不覆盖历史；启用 Pi 输入或上下文钩子时，不支持的附件会报错，避免绕过清洗。受信任扩展可用 `appendEntry` 保存 JSON 状态，监听 `session_before_compact`、`session_compact` 和 `session_compact_failed`。请勿在扩展数据中写入密钥。安全模式跳过扩展。此接口不是沙箱，也不允许扩展替换宿主管理的历史或注册工具。
 
 同一对话空闲时，可以在输入框的模型选择器里切换内置 Agent 与不同 ACP Agent，不必新建会话。消息保留在统一时间线，每个外部 Agent 单独记住原生 session；切回来只补交它尚未见过的上下文。交接优先使用适配器的原生历史注入能力，不支持时把有长度上限的历史资料附在下一条请求前。当前 ACP v1/v2 适配器使用文本交接；远端和容器工作区仍只支持内置 Agent。
 

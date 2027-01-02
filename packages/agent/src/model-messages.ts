@@ -17,9 +17,8 @@
  */
 import type { Message, AssistantMessage, TextContent, ImageContent, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai'
 import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
-import { PI_TURN_STATE } from '@fizz/contracts/types'
+import { NATIVE_HISTORY, type NativeHistory, type NativeHistoryEntry } from '@fizz/contracts'
 import { isToolContentOutput } from '@fizz/contracts'
-import { parallelPiCalls } from './pi-turn-state'
 import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
 
 /**
@@ -106,9 +105,11 @@ export function isConversationUserMessage(message: Message): boolean {
 }
 
 // 只按真实来源恢复签名，不能用相同的回复文本在其他轮次中猜测来源。
-const sources = new WeakMap<Message, string | undefined>()
-export const projectedPiState = (message: Message) => sources.get(message)
-export const hasProjectedSource = (message: Message) => sources.has(message)
+const sources = new WeakMap<Message, { history: NativeHistory; entry: NativeHistoryEntry }>()
+export const projectedNativeSource = (message: Message) => sources.get(message)
+export function bindNativeSource(message: Message, history: NativeHistory, entry: NativeHistoryEntry) {
+  sources.set(message, { history, entry })
+}
 const summaries = new WeakMap<Message, string>()
 export const projectedSummary = (message: Message) => summaries.get(message)
 
@@ -363,7 +364,7 @@ export async function attachmentParts(
  * `MAX_INLINE_TOTAL_BYTES`（每轮总量），不是单条消息。
  */
 export async function toModelMessageGroups(
-  history: Array<{ id?: string; role: 'user' | 'assistant'; parts: AgentMessagePart[]; [PI_TURN_STATE]?: string }>,
+  history: Array<{ id?: string; role: 'user' | 'assistant'; parts: AgentMessagePart[]; [NATIVE_HISTORY]?: NativeHistory }>,
   opts?: {
     resolveAttachment?: ResolveAttachment
     /** 整轮共享的内联预算；不传 = 不限总量（调用方自己保证） */
@@ -386,7 +387,7 @@ export async function toModelMessageGroups(
   const flat: UploadLikeFile[] = []
   for (let i = 0; i < history.length; i++) {
     const msg = history[i]
-    if (msg.role !== 'user') continue
+    if (msg.role !== 'user' || msg[NATIVE_HISTORY]) continue
     const allFiles = msg.parts.filter(
       (p): p is Extract<AgentMessagePart, { type: 'file' }> => p.type === 'file'
     )
@@ -434,10 +435,79 @@ export async function toModelMessageGroups(
     }
   }
 
+  // 原生记录也按从新到旧分配图片预算；不能让旧图先占满额度。
+  const nativeImages = new Map<NativeHistoryEntry, Set<number>>()
+  for (let i = history.length - 1; i >= firstIndex; i--) {
+    const entries = history[i]![NATIVE_HISTORY]?.messages ?? []
+    const cut = compactedThrough && i <= summaryIndex ? entries.findIndex(e => {
+      const m = e.message as Message
+      return m.role === 'toolResult' && m.toolCallId === compactedThrough
+    }) : -1
+    for (let j = entries.length - 1; j > cut; j--) {
+      const entry = entries[j]!
+      const message = entry.message as Message
+      if (!Array.isArray(message.content)) continue
+      const kept = new Set<number>()
+      for (let k = message.content.length - 1; k >= 0; k--) {
+        const part = message.content[k]!
+        if (part.type !== 'image' || opts?.allowImages === false) continue
+        const key = `native:${entry.id}:${k}`
+        const size = Math.floor(part.data.length * 3 / 4) - (part.data.endsWith('==') ? 2 : part.data.endsWith('=') ? 1 : 0)
+        const budget = opts?.inlineBudget
+        if (budget && !budget.counted.has(key)) {
+          if (size > budget.remainingBytes) continue
+          budget.remainingBytes -= size
+          budget.counted.add(key)
+        }
+        kept.add(k)
+      }
+      nativeImages.set(entry, kept)
+    }
+  }
+
   const groups: Message[][] = history.map(() => [])
   for (let i = firstIndex; i < history.length; i++) {
     const msg = history[i]
     const messages = groups[i]!
+    const native = msg[NATIVE_HISTORY]
+    if (native) {
+      let entries = native.messages
+      if (compactedThrough && i <= summaryIndex) {
+        const cut = entries.findIndex(e => { const m = e.message as Message; return m.role === 'toolResult' && m.toolCallId === compactedThrough })
+        if (cut >= 0) entries = entries.slice(cut + 1)
+      }
+      const pending = new Map<string, string>()
+      const complete = () => {
+        for (const [toolCallId, toolName] of pending) messages.push({ role: 'toolResult', toolCallId, toolName,
+          isError: true, timestamp: 0, content: [{ type: 'text', text: 'This tool call did not complete (it was aborted or the conversation ended).' }] })
+        pending.clear()
+      }
+      for (const entry of entries) {
+        const message = structuredClone(entry.message) as Message
+        if (message.role === 'toolResult') {
+          if (!pending.delete(message.toolCallId)) continue
+        } else {
+          complete()
+          if (message.role === 'assistant') for (const part of message.content) {
+            if (part.type === 'toolCall') pending.set(part.id, part.name)
+          }
+        }
+        if ('content' in message && Array.isArray(message.content)) {
+          // 原生图片同样受当前模型能力与整轮字节预算约束，不重新读取附件或重建正文。
+          const filtered = [] as typeof message.content
+          for (const [index, part] of message.content.entries()) {
+            if (part.type !== 'image') { filtered.push(part as never); continue }
+            if (nativeImages.get(entry)?.has(index)) filtered.push(part as never)
+            else filtered.push({ type: 'text', text: '(Image omitted by current model capability or attachment budget.)' } as never)
+          }
+          message.content = filtered as never
+        }
+        sources.set(message, { history: native, entry })
+        messages.push(message)
+      }
+      complete()
+      continue
+    }
     if (msg.role === 'user') {
       // 引用链接 / 旧版指针行只服务渲染端（跳转 / 高亮），进模型上下文只是噪音：
       // 还原成 `> 原文`（有批注再补一行），模型看到的就是一段普通引用
@@ -491,7 +561,6 @@ export async function toModelMessageGroups(
       pending.clear()
       if (content.length) {
         const assistant = historyAssistant(content)
-        sources.set(assistant, msg[PI_TURN_STATE])
         messages.push(assistant)
       }
       if (results.length) messages.push(...results)
@@ -499,11 +568,10 @@ export async function toModelMessageGroups(
       results = []
     }
 
-    const following = parallelPiCalls(msg[PI_TURN_STATE])
     const visible = compactedThrough && i <= summaryIndex
       ? dropCompactedParts(msg.parts, compactedThrough)
       : msg.parts
-    for (const [index, part] of visible.entries()) {
+    for (const part of visible) {
       if (part.type === 'compaction-summary') {
         continue
       }
@@ -528,9 +596,7 @@ export async function toModelMessageGroups(
             toolCallId: part.toolCallId, toolName: part.toolName,
             content: toToolOutput(part.output, part.isError, opts?.allowImages !== false)
           })
-          const next = visible[index + 1]
-          const sameBatch = next?.type === 'tool-call' && following.get(part.toolCallId) === next.toolCallId
-          if (!pending.size && !sameBatch) flush()
+          if (!pending.size) flush()
         } else {
           pending.add(part.toolCallId)
         }

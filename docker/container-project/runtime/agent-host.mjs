@@ -27,6 +27,7 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import {
   runAgent,
+  decodeConversationHistory,
   rawToolsPlugin,
   buildAgentTools,
   buildWebFetchTool,
@@ -42,7 +43,7 @@ const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
 /** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
-const PROTOCOL_VERSION = 7
+const PROTOCOL_VERSION = 8
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'
 /** SSE 心跳间隔：宿主侧那条 fetch 是长连接，HTTP 空闲超时会把它掐断（同 server 的 15s 心跳） */
@@ -260,6 +261,9 @@ async function handleRuns(req, res) {
     return
   }
 
+  try { body.history = decodeConversationHistory(body.history) }
+  catch (err) { sendJson(res, 400, { error: describeError(err) }); return }
+
   const controller = new AbortController()
   const run = {
     runId,
@@ -336,12 +340,17 @@ async function handleRuns(req, res) {
 
   const model = body.model ?? {}
 
+  // 原生检查点只缓存在内存；收尾发送一次，避免每步重传整轮图片与工具结果。
+  let nativeHistory
   /** 这一轮完成的信号：`runAgent` 自己返回，或 abort 抢先（`undefined` = 被 abort 打断） */
   const agentPromise = runAgent({
     loopGuard: body.loopGuard,
     // 容器里的会话恒定绑定 `/workspace`（global 作用域没有意义：容器本来就是一个工作区）
     scope: { kind: 'workspace', workspace: { id: runId, name: ENV_ID, path: WORKSPACE } },
-    history: Array.isArray(body.history) ? body.history : [],
+    history: body.history,
+    traceTarget: { conversationId: body.conversationId },
+    assistantMessageId: body.assistantMessageId,
+    onNativeHistory: history => { nativeHistory = history },
     historyMcp: body.historyMcp === true,
     evidenceHistory: Array.isArray(body.evidenceHistory) ? body.evidenceHistory : undefined,
     model,
@@ -391,6 +400,7 @@ async function handleRuns(req, res) {
     run.pendingFollowups.clear()
     clearInterval(run.heartbeat)
     // ⚠️ 顺序：`done` 帧必须**先写**、再置 `finished`（writeFrame 对已 finished 的 run 直接返回）
+    if (nativeHistory) writeFrame(run, { type: 'history', history: nativeHistory })
     writeFrame(run, { type: 'done', result })
     run.finished = true
     runs.delete(runId)

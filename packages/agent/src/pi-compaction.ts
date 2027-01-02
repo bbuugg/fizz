@@ -22,7 +22,6 @@ export async function withPiCompaction(opts: CompactOptions,
   const config = opts.piModel
   const signal = opts.signal ?? new AbortController().signal
   const history = piHistory(opts.piSession, config)
-  const manager = history.manager
   const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
     refreshOnCreate: false, allowModelNetwork: false, signal })
   let session: AgentSession | undefined
@@ -41,6 +40,7 @@ export async function withPiCompaction(opts: CompactOptions,
     const previousSummary = projectedSummary(messages[0]!)
     const start = previousSummary ? 1 : 0
     history.seed(messages, input)
+    const manager = history.manager
     const branch = manager.getBranch()
     const previous = branch.findLast(e => e.type === 'compaction')
     const entries = branch.filter(e => e.type === 'message')

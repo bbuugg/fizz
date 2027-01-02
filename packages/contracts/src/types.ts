@@ -1,3 +1,4 @@
+import { NATIVE_HISTORY, type NativeHistory } from './native-history'
 // 共享类型定义：主进程 / preload / 渲染进程共用
 
 /**
@@ -661,7 +662,7 @@ export const CONTAINER_AGENT_TOOL_KEYS: readonly string[] = [
  * 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
  * 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
  */
-export const CONTAINER_PROTOCOL_VERSION = 7
+export const CONTAINER_PROTOCOL_VERSION = 8
 
 /**
  * 创建容器型项目的入参。
@@ -994,12 +995,10 @@ export type AgentHandoff =
       preview?: string
     }
 
-/** Agent 聊天消息（与 AiChatMessage 同构，part 形状一致） */
-export const PI_TURN_STATE = Symbol.for('fizz.pi.turn.v1')
-
+/** Agent 聊天消息：原生记录的客户端投影，part 形状与 AiChatMessage 一致。 */
 export interface AgentChatMessage {
-  /** 仅服务端历史文件序列化；签名与扩展状态不随浏览器视图、SSE 或模型消息发送。 */
-  [PI_TURN_STATE]?: string
+  /** 仅服务端历史文件序列化；签名与扩展状态不随浏览器视图或 SSE 发送；模型直接使用受信任的原生记录。 */
+  [NATIVE_HISTORY]?: NativeHistory
   id: string
   /** 产生此消息的目标；只作来源标记，不进入模型上下文。 */
   agentTarget?: AgentTarget

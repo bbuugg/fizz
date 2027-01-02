@@ -1,3 +1,4 @@
+import type { NativeTurnHistory } from '@fizz/contracts'
 /**
  * 压缩上下文：POST /api/chat/compact
  *
@@ -23,7 +24,7 @@ import {
   modelUserMessageIds,
   toModelMessageGroups
 } from '@fizz/agent'
-import { PI_TURN_STATE, resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
+import { resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
 import { createSSEStream } from '@/app/api/_lib/sse'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { buildAssistantMessage } from '@/lib/server/assistant-message'
@@ -97,7 +98,8 @@ export async function POST(request: Request) {
       /** 摘要块已经立出来了（空首帧已发）：之后失败要用 compaction-abort 把它撤掉 */
       let started = false
       let reported = false
-      let piState: string | undefined
+      const assistantMessageId = body.assistantMessageId ?? randomUUID()
+      let nativeHistory: NativeTurnHistory | undefined
       const result = await withPluginCallContext({
         language: getLanguage() === 'en' ? 'en' : 'zh',
         ...(workspace ? { workspace: { path: workspace.path, name: workspace.name, remote: !!workspace.remote } } : {})
@@ -105,8 +107,8 @@ export async function POST(request: Request) {
         plugin: { hooks, reason: 'manual', engine: 'pi', conversationId: conversation.id },
         signal: request.signal,
         piModel: withModelApiStyle(modelConfig), piWindow: contextWindow,
-        piSession: { id: conversation.id, history: conversation.messages, extensionDir: serverPiExtensionDir(),
-          onSave: state => { piState = state } },
+        piSession: { id: conversation.id, assistantMessageId, history: conversation.messages, extensionDir: serverPiExtensionDir(),
+          onSave: state => { nativeHistory = state } },
         messages,
         // 这些预算由 withPiCompaction 按 Pi 策略统一覆盖。
           maxTailTokens: 0,
@@ -179,10 +181,10 @@ export async function POST(request: Request) {
               after: result.afterTokens,
               ...anchors
             }],
-            id: body.assistantMessageId,
+            id: assistantMessageId,
             contextUsage
-          }), ...(piState ? { [PI_TURN_STATE]: piState } : {}) }
-        ]
+          }) }
+        ], undefined, undefined, nativeHistory
       )
       await send({ type: 'end', requestId, finishReason: 'done' })
     } catch {

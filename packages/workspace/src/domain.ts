@@ -6,6 +6,7 @@
  * 2. 工作区路径必须**显式登记且真实存在**——服务端是给外部连的，
  *    工作区列表就是权限边界（桌面端由本机用户自己选目录，无所谓）。
  */
+import { NATIVE_HISTORY, projectNativeConversationMessage, type NativeTurnHistory } from '@fizz/contracts'
 import { promises as fs } from 'node:fs'
 import {
   conversationSummary,
@@ -1395,7 +1396,8 @@ export class AgentDomain {
     id: string,
     messages: AgentChatMessage[],
     title?: string,
-    usage?: TurnUsage
+    usage?: TurnUsage,
+    nativeHistory?: NativeTurnHistory
   ): AgentConversation {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
@@ -1404,7 +1406,8 @@ export class AgentDomain {
       ...existing,
       title: title ?? existing.title,
       messages: [...existing.messages, ...messages.map((message) => message.agentTarget || message.role !== 'assistant'
-        ? message : { ...message, agentTarget: { backend: existing.backend ?? 'builtin', configId: existing.configId, modelId: existing.modelId } })],
+        ? message : { ...message, agentTarget: { backend: existing.backend ?? 'builtin', configId: existing.configId, modelId: existing.modelId } })]
+        .map(message => nativeHistory?.[message.id] ? projectNativeConversationMessage({ ...message, [NATIVE_HISTORY]: nativeHistory[message.id] }) : message),
       ...(totalUsage ? { totalUsage } : {}),
       updatedAt: Date.now()
     }
@@ -1582,7 +1585,13 @@ export class AgentDomain {
     })
     return this.commitConversation({
       ...created,
-      messages: structuredClone(existing.messages.slice(0, cut + 1)),
+      messages: existing.messages.slice(0, cut + 1).map(message => {
+        const copy = structuredClone(message)
+        // structuredClone 不复制 Symbol；分支保留原生正文与稳定条目，但会话绑定不变，
+        // transport 将移除跨会话签名和 usage 测量，不能借用原会话的凭据状态。
+        if (message[NATIVE_HISTORY]) copy[NATIVE_HISTORY] = structuredClone(message[NATIVE_HISTORY])
+        return copy
+      }),
       unifiedTimeline: true,
       ...(existing.totalUsage ? { totalUsage: existing.totalUsage } : {}),
       ...(existing.acpAgentsUsed?.length ? { acpAgentsUsed: existing.acpAgentsUsed } : {}),

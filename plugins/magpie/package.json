@@ -1,6 +1,6 @@
 {
   "name": "fizz-plugin-magpie",
-  "version": "1.5.7",
+  "version": "1.5.8",
   "private": true,
   "files": [
     "plugin.json",

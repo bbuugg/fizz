@@ -1,6 +1,6 @@
 {
   "name": "fizz-plugin-speech-local",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Fizz 插件：本地 GGUF / sherpa-onnx 语音识别",
   "dependencies": {

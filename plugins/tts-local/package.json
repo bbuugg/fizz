@@ -1,6 +1,6 @@
 {
   "name": "fizz-plugin-tts-local",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Fizz 插件：本地 ONNX 语音合成",
   "dependencies": {

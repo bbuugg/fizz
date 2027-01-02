@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JsonStore } from './store'
 import { AgentDomain, normalizeModelEntries, sameWorkspacePath } from './domain'
+import { NATIVE_HISTORY, type NativeHistory } from '@fizz/contracts'
 import { acpAgentKey } from '@fizz/contracts/agent-api'
 import * as conversationHistory from './conversation-store'
 
@@ -1301,4 +1302,47 @@ describe('已信任主机密钥', () => {
     expect(reopened.listTrustedHostKeys()).toHaveLength(1)
     expect(reopened.listTrustedHostKeys()[0].host).toBe('ok')
   })
+})
+
+
+/** 防回归：原生消息按永久 ID 绑定，重复正文不串记录；签出与清空不能遗失或复活原生内容。 */
+it('原生记录按 ID 绑定已保存的输入，签出隔离复制，清空后重启也不复活', async () => {
+  const workspace = await domain.addWorkspace({ path: dataDir })
+  const conversation = domain.saveConversation({ workspaceId: workspace.id })
+  const native: NativeHistory = { session: 'native-session', custom: [], messages: [
+    { id: 'entry-u', message: { role: 'user', content: 'actual input', timestamp: 1 } }
+  ] }
+  domain.appendMessages(conversation.id, [{ id: 'u', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'same' }] }])
+  domain.appendMessages(conversation.id, [{ id: 'a', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: 'same' }] }], undefined, undefined,
+    { u: native, removed: native })
+  const saved = domain.getConversation(conversation.id)!
+  expect(saved.messages[0]![NATIVE_HISTORY]).toEqual(native)
+  expect(saved.messages[1]![NATIVE_HISTORY]).toBeUndefined()
+  const fork = domain.forkConversation(conversation.id, 'u')
+  expect(fork.messages).toHaveLength(1)
+  expect(fork.messages[0]![NATIVE_HISTORY]).toEqual(native)
+  expect(fork.messages[0]![NATIVE_HISTORY]).not.toBe(saved.messages[0]![NATIVE_HISTORY])
+  domain.clearConversation(conversation.id)
+  await store.flush()
+  const reopened = new AgentDomain(await JsonStore.open(dataDir))
+  expect(reopened.getConversation(conversation.id)!.messages).toEqual([])
+  expect(reopened.getConversation(fork.id)!.messages[0]![NATIVE_HISTORY]).toEqual(native)
+  expect(JSON.stringify(reopened.getConversation(fork.id))).not.toContain('actual input')
+})
+
+/** 防回归：流式副本不是正文真源，刷新前后的历史接口必须都读取同一原生投影。 */
+it('助手历史热缓存与重启后的正文都来自原生消息而非流式副本', async () => {
+  const workspace = await domain.addWorkspace({ path: dataDir })
+  const conversation = domain.saveConversation({ workspaceId: workspace.id })
+  const native: NativeHistory = { session: 's', custom: [], messages: [{ id: 'entry', message: {
+    role: 'assistant', timestamp: 1, api: 'api', provider: 'provider', model: 'model', usage: {}, stopReason: 'stop',
+    content: [{ type: 'text', text: 'native final body', textSignature: 'private-signature' }]
+  } }] }
+  domain.appendMessages(conversation.id, [{ id: 'a', role: 'assistant', createdAt: 1,
+    parts: [{ type: 'text', text: 'stale streamed text' }] }], undefined, undefined, { a: native })
+  expect(domain.getConversation(conversation.id)!.messages[0]!.parts).toEqual([{ type: 'text', text: 'native final body' }])
+  await store.flush()
+  const reopened = new AgentDomain(await JsonStore.open(dataDir))
+  expect(reopened.getConversation(conversation.id)!.messages[0]!.parts).toEqual([{ type: 'text', text: 'native final body' }])
+  expect(JSON.stringify(reopened.getConversation(conversation.id))).not.toContain('private-signature')
 })

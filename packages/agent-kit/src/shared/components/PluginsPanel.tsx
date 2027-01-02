@@ -39,6 +39,7 @@ import {
   Search,
   SlidersHorizontal,
   Square,
+  Tags,
   ToggleLeft,
   Trash2,
   Type,
@@ -96,6 +97,8 @@ import {
 } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { openFilesTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { pluginUpdateVersion } from '@fizz/agent-kit/shared/lib/plugin-update'
+import { groupPluginsByTag, pluginTagsOf } from '@fizz/agent-kit/shared/lib/plugin-tags'
+import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 import { refreshPluginSurfaces, usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import {
   groupAutoPluginSettings,
@@ -131,10 +134,14 @@ import {
 } from './plugin-install-steps'
 import type {
   PluginCatalogItem,
+  PluginDescriptor,
   PluginSettingValue,
   PluginSettingView,
   PluginSettings
 } from '@fizz/plugin'
+
+/** 插件列表按标签分组的本地偏好（设备形态相关，只存本地） */
+const GROUP_BY_TAG_PREF = 'fizz.plugins.groupByTag'
 
 /** 面板固定文案 */
 const COPY = {
@@ -1494,8 +1501,17 @@ export function PluginsPanel({
   const [busyIds, setBusyIds] = useState<string[]>([])
   /** 正在执行卸载的插件 id：开关忙态复用 busyIds，卸载按钮要区分出「正在卸载」显示转圈 */
   const [uninstallingIds, setUninstallingIds] = useState<string[]>([])
-  /** 搜索词（纯前端过滤：名字 / 路径） */
+  /** 搜索词（纯前端过滤：名字 / 路径 / 标签） */
   const [keyword, setKeyword] = useState('')
+  /** 是否按标签分组（偏好持久化在本地） */
+  const [groupByTagPref, setGroupByTagPref] = useState(() => readPref(GROUP_BY_TAG_PREF) === '1')
+  useEffect(() => subscribePrefs(GROUP_BY_TAG_PREF, () => {
+    setGroupByTagPref(readPref(GROUP_BY_TAG_PREF) === '1')
+  }), [])
+  const setGroupByTag = (next: boolean): void => {
+    setGroupByTagPref(next)
+    writePref(GROUP_BY_TAG_PREF, next ? '1' : '0')
+  }
   /** 正在查看详情的那个插件 id（null = 列表页；未受控时用本地 state） */
   const [ownConfigPluginId, setOwnConfigPluginId] = useState<string | null>(null)
   /** 详情页里正在查看的设置分组（null = 详情根页；未受控时用本地 state） */
@@ -2300,16 +2316,20 @@ export function PluginsPanel({
   const disabled = data?.settings.disabled ?? []
   const hiddenActivities = data?.settings.hiddenActivities ?? []
   const kw = keyword.trim().toLowerCase()
-  /** 名字 / 路径都能命中：装多了以后多半记得的是其中之一 */
+  /** 名字 / 路径 / 标签都能命中：装多了以后多半记得的是其中之一 */
   const shown = kw
     ? plugins.filter((p) =>
         [
           pluginNameOf(p.manifest.i18n, p.name),
           pluginDescOf(p.manifest.i18n, p.manifest.description) ?? '',
-          p.file
+          p.file,
+          ...pluginTagsOf(p)
         ].some((v) => v.toLowerCase().includes(kw))
       )
     : plugins
+  const hasTags = plugins.some((p) => pluginTagsOf(p).length > 0)
+  const groupByTag = groupByTagPref && hasTags
+  const tagGroups = groupByTag ? groupPluginsByTag(shown) : []
   /** 安装落盘目录（用户级可写根），供组名右侧「打开安装位置」打开 */
   const installDir = roots[0]?.dir
   /**
@@ -2335,6 +2355,7 @@ export function PluginsPanel({
   const configFromConfig = configPlugin ? !configPlugin.enabled && configEnabled : false
   const configHasActivity = Boolean(configPlugin?.manifest.client?.activity)
   const configShowInActivityBar = configPlugin ? !hiddenActivities.includes(configPlugin.id) : false
+  const configTags = configPlugin ? pluginTagsOf(configPlugin) : []
 
   /**
    * 二次确认后才真正启动安装任务。
@@ -2702,6 +2723,24 @@ export function PluginsPanel({
               configPlugin.file
             }
           />
+          {configTags.length > 0 && (
+            <SettingsRow
+              title={tr('标签')}
+              value={
+                <span className="flex flex-wrap justify-end gap-1">
+                  {configTags.map((tag) => (
+                    <Badge
+                      key={tag}
+                      variant="outline"
+                      className="h-4 px-1.5 text-[0.625rem] font-normal text-muted-foreground"
+                    >
+                      {tag}
+                    </Badge>
+                  ))}
+                </span>
+              }
+            />
+          )}
           <SettingsSwitchRow
             id="plugin-detail-enabled"
             title={tr('启用插件')}
@@ -2949,6 +2988,256 @@ export function PluginsPanel({
     </>
   )
 
+  /** 标签徽章（列表卡片与详情页共用） */
+  const renderTagBadges = (tags: string[]): React.ReactNode => (
+    <div className="flex flex-wrap gap-1">
+      {tags.map((tag) => (
+        <Badge
+          key={tag}
+          variant="outline"
+          className="h-4 px-1.5 text-[0.625rem] font-normal text-muted-foreground"
+        >
+          {tag}
+        </Badge>
+      ))}
+    </div>
+  )
+
+  /** 手机端插件行 */
+  const renderMobilePluginRow = (plugin: PluginDescriptor): React.ReactNode => {
+    const enabled = !disabled.includes(plugin.id)
+    const fromConfig = !plugin.enabled && enabled
+    const pluginIcon = plugin.manifest.icon
+    const pluginName = pluginNameOf(plugin.manifest.i18n, plugin.name)
+    const desc = pluginDescOf(plugin.manifest.i18n, plugin.manifest.description)
+    const tags = pluginTagsOf(plugin)
+    return (
+      <div
+        key={plugin.id}
+        onClick={() => {
+          returnFocusPluginRef.current = plugin.id
+          openPlugin(plugin)
+        }}
+        className="flex min-w-0 cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors active:bg-primary-soft"
+      >
+        {pluginIcon ? (
+          <img
+            src={pluginIcon}
+            alt=""
+            aria-hidden
+            className="size-10 shrink-0 rounded-lg object-contain"
+          />
+        ) : (
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
+            <Puzzle className="size-5 text-muted-foreground" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
+              {pluginName}
+            </span>
+            {fromConfig && (
+              <Badge
+                variant="outline"
+                className="h-5 shrink-0 px-1.5 text-[0.625rem] text-muted-foreground"
+                title={tr('这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用')}
+              >
+                {tr('plugins.yml 停用')}
+              </Badge>
+            )}
+          </div>
+          {desc && (
+            <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">{desc}</div>
+          )}
+          {tags.length > 0 && <div className="mt-1">{renderTagBadges(tags)}</div>}
+          <div
+            className="truncate text-[0.625rem] text-muted-foreground"
+            title={plugin.file}
+          >
+            {plugin.file}
+          </div>
+        </div>
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {renderUpdateAction(plugin.id)}
+          <Switch
+            checked={enabled}
+            disabled={busyIds.includes(plugin.id)}
+            onCheckedChange={(next) => void toggle(plugin.id, next)}
+            aria-label={enabled ? tr('停用插件 {name}', { name: pluginName }) : tr('启用插件 {name}', { name: pluginName })}
+          />
+          <button
+            type="button"
+            title={uninstallingIds.includes(plugin.id) ? tr('正在卸载…') : tr('卸载（把它的文件从磁盘删掉）')}
+            aria-label={
+              uninstallingIds.includes(plugin.id)
+                ? tr('正在卸载 {name}', { name: pluginName })
+                : tr('卸载插件 {name}', { name: pluginName })
+            }
+            aria-busy={uninstallingIds.includes(plugin.id) || undefined}
+            disabled={busyIds.includes(plugin.id)}
+            onClick={() => {
+              setDeletePluginData(false)
+              setPendingUninstall(plugin.id)
+            }}
+            className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {uninstallingIds.includes(plugin.id) ? (
+              <Loader2 className="size-3.5 animate-spin text-destructive" />
+            ) : (
+              <Trash2 className="size-3.5" />
+            )}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  /** 桌面端插件卡片 */
+  const renderDesktopPluginCard = (plugin: PluginDescriptor): React.ReactNode => {
+    const enabled = !disabled.includes(plugin.id)
+    // plugins.yml 里写了 enabled:false 的插件：这里管不到它，标出来免得用户
+    // 对着一个勾了却又不生效的开关反复点
+    const fromConfig = !plugin.enabled && enabled
+    // 插件声明的设置项（`plugin.json` 的 `settings`）：可编辑表单（值存服务端、密钥加密）。
+    // 插件自定义界面在 `plugin.json` 的 `client` 里声明，由前端 bundle 渲染。
+    const decl = data?.ui[plugin.id]
+    const declSettings = decl?.settings ?? []
+    // 插件图标（data URI）：清单里静态声明的 `plugin.json` `icon`（发现时已转成 data URI）。
+    // 只放行 data:image/*，所以这里当图片源用即可（**绝不**把声明内容拼进 DOM）
+    const pluginIcon = plugin.manifest.icon
+    const pluginName = pluginNameOf(plugin.manifest.i18n, plugin.name)
+    const tags = pluginTagsOf(plugin)
+    return (
+      <div
+        key={plugin.id}
+        // `min-w-0`：栅格项默认 `min-width:auto`，那条长路径会把格子撑破（两列时尤其明显）。
+        // 整张卡片点击进插件设置；开关、配置、卸载、复制路径各自 stopPropagation。
+        onClick={() => {
+          returnFocusPluginRef.current = plugin.id
+          openPlugin(plugin)
+        }}
+        className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md border border-border/60 bg-card px-3 py-2.5 transition-colors hover:bg-primary-soft/40"
+      >
+        {/* 40px：24px 时 logo 里的细节根本看不出来（插件作者找的图等于白画）。
+            `object-contain` 让非正方形（常见的横版 logo）不被拉变形；
+            没声明图标时给**同尺寸**占位，免得有图标与没图标的两行文字左边界错开。 */}
+        {pluginIcon ? (
+          <img
+            src={pluginIcon}
+            alt=""
+            aria-hidden
+            className="size-10 shrink-0 rounded-lg object-contain"
+          />
+        ) : (
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
+            <Puzzle className="size-5 text-muted-foreground" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
+                {pluginName}
+              </span>
+              <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
+                v{plugin.manifest.version}
+              </span>
+              {fromConfig && (
+                <Badge
+                  variant="outline"
+                  className="h-5 shrink-0 px-1.5 text-[0.625rem] text-muted-foreground"
+                  title={tr('这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用')}
+                >
+                  {tr('plugins.yml 停用')}
+                </Badge>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
+              {renderUpdateAction(plugin.id)}
+              <Switch
+                checked={enabled}
+                disabled={busyIds.includes(plugin.id)}
+                onCheckedChange={(next) => void toggle(plugin.id, next)}
+                aria-label={enabled ? tr('停用插件 {name}', { name: pluginName }) : tr('启用插件 {name}', { name: pluginName })}
+              />
+            </div>
+          </div>
+
+          {data?.runtimeStatus?.[plugin.id] && (
+            <div className="text-xs text-muted-foreground">
+              {plugin.manifest.runtime ?? 'process'} · {runtimeLabel(data.runtimeStatus[plugin.id])}
+            </div>
+          )}
+          {tags.length > 0 && <div className="mt-1">{renderTagBadges(tags)}</div>}
+          {/* 路径 + 同一行右侧三个同规格图标：复制位置、配置、卸载 */}
+          <div className="flex min-w-0 items-center gap-1">
+            <span
+              className="min-w-0 flex-1 truncate font-mono text-[0.625rem] text-muted-foreground"
+              title={plugin.file}
+            >
+              {plugin.file}
+            </span>
+            <div
+              className="flex shrink-0 items-center gap-0.5"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <button
+                type="button"
+                aria-label={tr('复制插件路径 {name}', { name: pluginName })}
+                title={tr('复制插件目录路径')}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                onClick={() => void copyText(plugin.file, tr('插件路径'))}
+              >
+                <Copy className="size-3.5" />
+              </button>
+              {declSettings.length > 0 && (
+                <button
+                  type="button"
+                  title={tr('配置')}
+                  aria-label={tr('配置')}
+                  data-plugin-config={plugin.id}
+                  onClick={() => {
+                    returnFocusPluginRef.current = plugin.id
+                    openPlugin(plugin)
+                  }}
+                  className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                title={uninstallingIds.includes(plugin.id) ? tr('正在卸载…') : tr('卸载（把它的文件从磁盘删掉）')}
+                aria-label={
+                  uninstallingIds.includes(plugin.id)
+                    ? tr('正在卸载 {name}', { name: pluginName })
+                    : tr('卸载插件 {name}', { name: pluginName })
+                }
+                aria-busy={uninstallingIds.includes(plugin.id) || undefined}
+                disabled={busyIds.includes(plugin.id)}
+                onClick={() => {
+                  setDeletePluginData(false)
+                  setPendingUninstall(plugin.id)
+                }}
+                className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive disabled:cursor-not-allowed"
+              >
+                {uninstallingIds.includes(plugin.id) ? (
+                  <Loader2 className="size-3.5 animate-spin text-destructive" />
+                ) : (
+                  <Trash2 className="size-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     /* `@container`：下面插件列表的列数按**这个面板自己的宽度**算，不看视口（理由见列表那段） */
     <div ref={listRef} className={cn('@container space-y-3', className)}>
@@ -3128,96 +3417,37 @@ export function PluginsPanel({
               </span>
             </div>
 
+            {hasTags && (
+              <div className="flex items-center justify-end px-3.5 pt-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={groupByTagPref ? 'secondary' : 'outline'}
+                  aria-pressed={groupByTagPref}
+                  onClick={() => setGroupByTag(!groupByTagPref)}
+                >
+                  <Tags className="size-3.5" />
+                  {tr('按标签分组')}
+                </Button>
+              </div>
+            )}
+
             <div className="pt-1">
-              {shown.map((plugin) => {
-                const enabled = !disabled.includes(plugin.id)
-                const fromConfig = !plugin.enabled && enabled
-                const pluginIcon = plugin.manifest.icon
-                const pluginName = pluginNameOf(plugin.manifest.i18n, plugin.name)
-                const desc = pluginDescOf(plugin.manifest.i18n, plugin.manifest.description)
-                return (
-                  <div
-                    key={plugin.id}
-                    onClick={() => {
-                      returnFocusPluginRef.current = plugin.id
-                      openPlugin(plugin)
-                    }}
-                    className="flex min-w-0 cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors active:bg-primary-soft"
-                  >
-                    {pluginIcon ? (
-                      <img
-                        src={pluginIcon}
-                        alt=""
-                        aria-hidden
-                        className="size-10 shrink-0 rounded-lg object-contain"
-                      />
-                    ) : (
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
-                        <Puzzle className="size-5 text-muted-foreground" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
-                          {pluginName}
+              {groupByTag
+                ? tagGroups.map((group) => (
+                    <div key={group.tag ?? '__untagged__'}>
+                      <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2">
+                        <span className="text-[0.625rem] font-medium text-muted-foreground">
+                          {group.tag ?? tr('未分组')}
                         </span>
-                        {fromConfig && (
-                          <Badge
-                            variant="outline"
-                            className="h-5 shrink-0 px-1.5 text-[0.625rem] text-muted-foreground"
-                            title={tr('这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用')}
-                          >
-                            {tr('plugins.yml 停用')}
-                          </Badge>
-                        )}
+                        <span className="text-[0.625rem] text-muted-foreground">
+                          {tr('{count} 个', { count: group.plugins.length })}
+                        </span>
                       </div>
-                      {desc && (
-                        <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">{desc}</div>
-                      )}
-                      <div
-                        className="truncate text-[0.625rem] text-muted-foreground"
-                        title={plugin.file}
-                      >
-                        {plugin.file}
-                      </div>
+                      {group.plugins.map(renderMobilePluginRow)}
                     </div>
-                    <div
-                      className="flex shrink-0 items-center gap-1"
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      {renderUpdateAction(plugin.id)}
-                      <Switch
-                        checked={enabled}
-                        disabled={busyIds.includes(plugin.id)}
-                        onCheckedChange={(next) => void toggle(plugin.id, next)}
-                        aria-label={enabled ? tr('停用插件 {name}', { name: pluginName }) : tr('启用插件 {name}', { name: pluginName })}
-                      />
-                      <button
-                        type="button"
-                        title={uninstallingIds.includes(plugin.id) ? tr('正在卸载…') : tr('卸载（把它的文件从磁盘删掉）')}
-                        aria-label={
-                          uninstallingIds.includes(plugin.id)
-                            ? tr('正在卸载 {name}', { name: pluginName })
-                            : tr('卸载插件 {name}', { name: pluginName })
-                        }
-                        aria-busy={uninstallingIds.includes(plugin.id) || undefined}
-                        disabled={busyIds.includes(plugin.id)}
-                        onClick={() => {
-                          setDeletePluginData(false)
-                          setPendingUninstall(plugin.id)
-                        }}
-                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {uninstallingIds.includes(plugin.id) ? (
-                          <Loader2 className="size-3.5 animate-spin text-destructive" />
-                        ) : (
-                          <Trash2 className="size-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )
-              })}
+                  ))
+                : shown.map(renderMobilePluginRow)}
             </div>
             {shown.length === 0 && (
               <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
@@ -3237,6 +3467,18 @@ export function PluginsPanel({
                 `name` + 各类密码管理器的忽略标记再兜一层。 */}
             {searchField}
           </div>
+          {hasTags && (
+            <Button
+              type="button"
+              size="xs"
+              variant={groupByTagPref ? 'secondary' : 'outline'}
+              aria-pressed={groupByTagPref}
+              onClick={() => setGroupByTag(!groupByTagPref)}
+            >
+              <Tags className="size-3.5" />
+              {tr('按标签分组')}
+            </Button>
+          )}
           <span className="shrink-0 text-xs text-muted-foreground">
             {kw ? `${shown.length}/${plugins.length}` : tr('{count} 个', { count: plugins.length })}
           </span>
@@ -3255,146 +3497,29 @@ export function PluginsPanel({
         撑在 20rem 不动，容器一窄就横向溢出。`auto-fill` 按可用宽度自动决定一行几格，
         不必再为「2 格 / 3 格」写死断点。
       */}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2">
-        {shown.map((plugin) => {
-          const enabled = !disabled.includes(plugin.id)
-          // plugins.yml 里写了 enabled:false 的插件：这里管不到它，标出来免得用户
-          // 对着一个勾了却又不生效的开关反复点
-          const fromConfig = !plugin.enabled && enabled
-          // 插件声明的设置项（`plugin.json` 的 `settings`）：可编辑表单（值存服务端、密钥加密）。
-          // 插件自定义界面在 `plugin.json` 的 `client` 里声明，由前端 bundle 渲染。
-          const decl = data?.ui[plugin.id]
-          const declSettings = decl?.settings ?? []
-          // 插件图标（data URI）：清单里静态声明的 `plugin.json` `icon`（发现时已转成 data URI）。
-          // 只放行 data:image/*，所以这里当图片源用即可（**绝不**把声明内容拼进 DOM）
-          const pluginIcon = plugin.manifest.icon
-          const pluginName = pluginNameOf(plugin.manifest.i18n, plugin.name)
-          return (
-            <div
-              key={plugin.id}
-              // `min-w-0`：栅格项默认 `min-width:auto`，那条长路径会把格子撑破（两列时尤其明显）。
-              // 整张卡片点击进插件设置；开关、配置、卸载、复制路径各自 stopPropagation。
-              onClick={() => {
-                returnFocusPluginRef.current = plugin.id
-                openPlugin(plugin)
-              }}
-              className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md border border-border/60 bg-card px-3 py-2.5 transition-colors hover:bg-primary-soft/40"
-            >
-              {/* 40px：24px 时 logo 里的细节根本看不出来（插件作者找的图等于白画）。
-                  `object-contain` 让非正方形（常见的横版 logo）不被拉变形；
-                  没声明图标时给**同尺寸**占位，免得有图标与没图标的两行文字左边界错开。 */}
-              {pluginIcon ? (
-                <img
-                  src={pluginIcon}
-                  alt=""
-                  aria-hidden
-                  className="size-10 shrink-0 rounded-lg object-contain"
-                />
-              ) : (
-                <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
-                  <Puzzle className="size-5 text-muted-foreground" />
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
-                      {pluginName}
-                    </span>
-                    <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
-                      v{plugin.manifest.version}
-                    </span>
-                    {fromConfig && (
-                      <Badge
-                        variant="outline"
-                        className="h-5 shrink-0 px-1.5 text-[0.625rem] text-muted-foreground"
-                        title={tr('这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用')}
-                      >
-                        {tr('plugins.yml 停用')}
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
-                    {renderUpdateAction(plugin.id)}
-                    <Switch
-                      checked={enabled}
-                      disabled={busyIds.includes(plugin.id)}
-                      onCheckedChange={(next) => void toggle(plugin.id, next)}
-                      aria-label={enabled ? tr('停用插件 {name}', { name: pluginName }) : tr('启用插件 {name}', { name: pluginName })}
-                    />
-                  </div>
-                </div>
-
-                {data?.runtimeStatus?.[plugin.id] && (
-                  <div className="text-xs text-muted-foreground">
-                    {plugin.manifest.runtime ?? 'process'} · {runtimeLabel(data.runtimeStatus[plugin.id])}
-                  </div>
-                )}
-                {/* 路径 + 同一行右侧三个同规格图标：复制位置、配置、卸载 */}
-                <div className="flex min-w-0 items-center gap-1">
-                  <span
-                    className="min-w-0 flex-1 truncate font-mono text-[0.625rem] text-muted-foreground"
-                    title={plugin.file}
-                  >
-                    {plugin.file}
-                  </span>
-                  <div
-                    className="flex shrink-0 items-center gap-0.5"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      aria-label={tr('复制插件路径 {name}', { name: pluginName })}
-                      title={tr('复制插件目录路径')}
-                      className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                      onClick={() => void copyText(plugin.file, tr('插件路径'))}
-                    >
-                      <Copy className="size-3.5" />
-                    </button>
-                    {declSettings.length > 0 && (
-                      <button
-                        type="button"
-                        title={tr('配置')}
-                        aria-label={tr('配置')}
-                        data-plugin-config={plugin.id}
-                        onClick={() => {
-                          returnFocusPluginRef.current = plugin.id
-                          openPlugin(plugin)
-                        }}
-                        className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                      >
-                        <SlidersHorizontal className="size-3.5" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      title={uninstallingIds.includes(plugin.id) ? tr('正在卸载…') : tr('卸载（把它的文件从磁盘删掉）')}
-                      aria-label={
-                        uninstallingIds.includes(plugin.id)
-                          ? tr('正在卸载 {name}', { name: pluginName })
-                          : tr('卸载插件 {name}', { name: pluginName })
-                      }
-                      aria-busy={uninstallingIds.includes(plugin.id) || undefined}
-                      disabled={busyIds.includes(plugin.id)}
-                      onClick={() => {
-                        setDeletePluginData(false)
-                        setPendingUninstall(plugin.id)
-                      }}
-                      className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-destructive disabled:cursor-not-allowed"
-                    >
-                      {uninstallingIds.includes(plugin.id) ? (
-                        <Loader2 className="size-3.5 animate-spin text-destructive" />
-                      ) : (
-                        <Trash2 className="size-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
+      {groupByTag ? (
+        <div className="space-y-4">
+          {tagGroups.map((group) => (
+            <section key={group.tag ?? '__untagged__'} className="space-y-2">
+              <div className="flex items-center gap-1.5 px-1">
+                <h4 className="text-xs font-medium text-muted-foreground">
+                  {group.tag ?? tr('未分组')}
+                </h4>
+                <span className="text-[0.625rem] text-muted-foreground">
+                  {tr('{count} 个', { count: group.plugins.length })}
+                </span>
               </div>
-            </div>
-          )
-        })}
-      </div>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2">
+                {group.plugins.map(renderDesktopPluginCard)}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-2">
+          {shown.map(renderDesktopPluginCard)}
+        </div>
+      )}
 
       {plugins.length > 0 && shown.length === 0 && (
         <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
@@ -3516,7 +3641,8 @@ export function PluginsPanel({
                       [
                         pluginNameOf(item.i18n, item.name),
                         item.id,
-                        pluginDescOf(item.i18n, item.description) ?? ''
+                        pluginDescOf(item.i18n, item.description) ?? '',
+                        ...(item.tags ?? [])
                       ].some((field) => field.toLowerCase().includes(query))
                     )
                   : catalogItems

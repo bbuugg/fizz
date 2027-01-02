@@ -32,3 +32,5 @@ export * from './plugin-task'
 export * from './plugin-diagnostics'
 export * from './terminal-agent'
 export * from './orchestration'
+
+export * from './native-history'

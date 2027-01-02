@@ -1,12 +1,13 @@
 {
   "id": "gguf-finder",
   "name": "GGUF 下载",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
   "icon": "icon.svg",
   "description": "搜索 Hugging Face / HF-Mirror / ModelScope 上的 GGUF 量化模型，按量化位宽分组展示文件与体积，生成多源直链，支持一键复制与打开下载。",
+  "tags": ["AI"],
   "i18n": {
     "en": {
       "name": "GGUF Download",

@@ -1,6 +1,6 @@
 {
   "name": "fizz-plugin-speech-cloud",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Fizz 插件：云端语音识别（阿里云 / 百度 / 腾讯云）",
   "dependencies": {

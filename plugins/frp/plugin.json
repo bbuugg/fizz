@@ -1,7 +1,7 @@
 {
   "id": "frp",
   "name": "FRP 面板",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -17,6 +17,7 @@
   },
   "icon": "icon.svg",
   "description": "同时或独立管理 frpc / frps 进程、端口映射和日志，支持手动下载并校验官方二进制。",
+  "tags": ["网络"],
   "settings": [
     {
       "id": "frpcAutoStart",

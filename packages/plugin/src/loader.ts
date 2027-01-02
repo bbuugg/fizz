@@ -61,6 +61,7 @@ const MANIFEST_FIELDS = new Set([
   'entry',
   'icon',
   'description',
+  'tags',
   'i18n',
   'author',
   'client',
@@ -605,6 +606,28 @@ function parseManifestI18n(raw: unknown): PluginManifestI18n | undefined {
   return Object.keys(out).length ? out : undefined
 }
 
+/** 校验 `manifest.tags`：最多 16 个非空短字符串，去首尾空白并按大小写不敏感去重 */
+const PLUGIN_TAG_MAX_COUNT = 16
+const PLUGIN_TAG_MAX_LENGTH = 24
+function parsePluginTags(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) throw new Error('tags 必须是字符串数组')
+  if (raw.length > PLUGIN_TAG_MAX_COUNT) throw new Error(`tags 最多 ${PLUGIN_TAG_MAX_COUNT} 个`)
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new Error('tags 里的每一项都必须是字符串')
+    const tag = item.trim()
+    if (!tag) throw new Error('tags 里不能有空标签')
+    if (tag.length > PLUGIN_TAG_MAX_LENGTH) throw new Error(`标签「${tag}」太长（上限 ${PLUGIN_TAG_MAX_LENGTH} 字符）`)
+    const key = tag.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(tag)
+  }
+  return out.length ? out : undefined
+}
+
 /** `engines.fizz`：作者声明「至少要这个版本的宿主」，不满足就整个不加载 */
 function parseEngines(raw: unknown): { fizz?: string } | undefined {
   if (raw === undefined) return undefined
@@ -701,6 +724,7 @@ export async function readPluginManifest(dir: string): Promise<{
   }
   const description = typeof record.description === 'string' ? record.description.trim() : ''
   const author = typeof record.author === 'string' ? record.author.trim() : ''
+  const tags = parsePluginTags(record.tags)
   const file = resolve(dirAbs, entry)
   if (file !== dirAbs && !file.startsWith(dirAbs + sep)) {
     throw new Error('entry 跳出了插件目录')
@@ -770,6 +794,7 @@ export async function readPluginManifest(dir: string): Promise<{
       entry,
       ...(icon ? { icon } : {}),
       ...(description ? { description } : {}),
+      ...(tags ? { tags } : {}),
       ...(i18n ? { i18n } : {}),
       ...(author ? { author } : {}),
       ...(clientParsed ? { client: clientParsed.client } : {}),

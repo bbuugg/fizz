@@ -245,6 +245,11 @@ export interface PluginManifest {
   icon?: string
   /** 可选说明 */
   description?: string
+  /**
+   * 可选标签（用于插件设置页按标签分组 / 搜索）。字符串数组，最多 16 个，
+   * 每个 1–24 字符；发现时去首尾空白并按大小写不敏感去重。
+   */
+  tags?: string[]
   /** 可选：清单静态文案的多语言词典（`zh` / `en`），宿主 UI 按当前语言取 */
   i18n?: PluginManifestI18n
   /** 可选作者 */
@@ -338,6 +343,8 @@ export interface PluginCatalogItem {
   name: string
   description?: string
   version?: string
+  /** 清单声明的标签（安装弹窗按它展示） */
+  tags?: string[]
   /** 已转成 data URI 的图标 */
   icon?: string
   /** 清单静态文案多语言词典（安装弹窗按当前语言展示） */

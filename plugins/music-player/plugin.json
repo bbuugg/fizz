@@ -1,13 +1,14 @@
 {
   "id": "music-player",
   "name": "音乐播放器",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "activationEvents": [],
   "runtime": "host",
   "icon": "icon.svg",
   "description": "在底部状态栏悬停或点击音符，选择本机音频播放。播放列表仅在当前窗口中保留。",
+  "tags": ["影音"],
   "i18n": {
     "en": {
       "name": "Music Player",

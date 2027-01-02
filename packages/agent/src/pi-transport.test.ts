@@ -5,7 +5,8 @@ import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
 import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
 import { runPiEngine } from './pi-engine'
-import { PI_TURN_STATE } from '@fizz/contracts/types'
+import { NATIVE_HISTORY } from '@fizz/contracts'
+import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { compactionSummaryMessage, toModelMessageGroups } from './model-messages'
 import { compactContext } from './compaction'
 
@@ -304,23 +305,23 @@ describe('Pi native transport', () => {
     const { opts } = options()
     fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
     const starts: unknown[][] = []
-    opts.piSession = { id: 'conversation', history: [] }
+    opts.piSession = { id: 'conversation', assistantMessageId: 'a', history: [] }
     opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => {
       starts.push(ctx.sessionManager.getBranch())
       pi.appendEntry('progress', { step: 1 })
     }) }]
     await runPiEngine(opts).done
     const saved = opts.piSession.pending!
-    expect(saved).not.toContain('test-only')
-    const data = JSON.parse(saved)
-    data.steps[0].content.unshift({ type: 'thinking', thinking: 'thought', thinkingSignature: 'native-signature' })
+    expect(JSON.stringify(saved)).not.toContain('test-only')
+    const data = saved.a!
+    ;(data.messages[0]!.message as AssistantMessage).content.unshift({ type: 'thinking', thinking: 'thought', thinkingSignature: 'native-signature' })
     opts.piSession = { id: 'conversation', history: [{ role: 'assistant', id: 'a', createdAt: 1,
-      parts: [{ type: 'text', text: 'answer' }], [PI_TURN_STATE]: JSON.stringify(data) }] }
+      parts: [{ type: 'text', text: 'answer' }], [NATIVE_HISTORY]: data }] }
     opts.messages.push(...(await toModelMessageGroups(opts.piSession.history)).flat(), { timestamp: 0, role: 'user', content: 'next' })
     expect((await runPiEngine(opts).done).finishReason).toBe('stop')
     expect(starts[1]).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'custom', customType: 'progress', data: { step: 1 } }),
-      expect.objectContaining({ message: expect.objectContaining({ role: 'assistant', content: expect.arrayContaining([expect.objectContaining({ thinkingSignature: 'native-signature' })]),
+      expect.objectContaining({ id: data.messages[0]!.id, message: expect.objectContaining({ role: 'assistant', content: expect.arrayContaining([expect.objectContaining({ thinkingSignature: 'native-signature' })]),
         usage: expect.objectContaining({ output: 3 }) }) })
     ]))
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -328,13 +329,13 @@ describe('Pi native transport', () => {
 
   it.each(['conversation', 'endpoint', 'edited', 'unbound'] as const)('does not borrow a signature after a change to %s', async change => {
     const { opts } = options()
-    opts.piSession = { id: 'original', history: [] }
+    opts.piSession = { id: 'original', assistantMessageId: 'a', history: [] }
     fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
     await runPiEngine(opts).done
-    const data = JSON.parse(opts.piSession.pending!)
-    data.steps[0].content.unshift({ type: 'thinking', thinking: 'hidden', thinkingSignature: 'private-signature' })
+    const data = opts.piSession.pending!.a!
+    ;(data.messages[0]!.message as AssistantMessage).content.unshift({ type: 'thinking', thinking: 'hidden', thinkingSignature: 'private-signature' })
     opts.piSession = { id: change === 'conversation' ? 'different' : 'original', history: [{
-      role: 'assistant', id: 'a', createdAt: 1, [PI_TURN_STATE]: JSON.stringify(data),
+      role: 'assistant', id: 'a', createdAt: 1, ...(change === 'edited' ? {} : { [NATIVE_HISTORY]: data }),
       parts: [{ type: 'text', text: change === 'edited' ? 'revised' : 'answer' }]
     }] }
     if (change === 'endpoint') opts.piModel = { ...opts.piModel!, baseURL: 'https://different.invalid/v1' }
@@ -350,15 +351,15 @@ describe('Pi native transport', () => {
 
   async function measuredHistory(tokens: number) {
     const { opts } = options()
-    opts.piSession = { history: [] }
+    opts.piSession = { assistantMessageId: 'a', history: [] }
     fetchMock.mockResolvedValueOnce(completion(false))
     await runPiEngine(opts).done
-    const state = JSON.parse(opts.piSession.pending!)
-    Object.assign(state.steps[0].usage, { input: tokens - 3, totalTokens: tokens })
+    const state = opts.piSession.pending!.a!
+    Object.assign((state.messages[0]!.message as AssistantMessage).usage, { input: tokens - 3, totalTokens: tokens })
     fetchMock.mockClear()
     return [
       { id: 'old', role: 'user' as const, createdAt: 1, parts: [{ type: 'text' as const, text: 'hello' }] },
-      { id: 'a', role: 'assistant' as const, createdAt: 2, parts: [{ type: 'text' as const, text: 'answer' }], [PI_TURN_STATE]: JSON.stringify(state) },
+      { id: 'a', role: 'assistant' as const, createdAt: 2, parts: [{ type: 'text' as const, text: 'answer' }], [NATIVE_HISTORY]: state },
       { id: 'new', role: 'user' as const, createdAt: 3, parts: [{ type: 'text' as const, text: 'keep this' }] }
     ]
   }
@@ -456,7 +457,7 @@ describe('Pi native transport', () => {
   it('commits a custom native checkpoint once and restores only the projected tail', async () => {
     const { opts } = options()
     const seen: string[] = []
-    const state: NonNullable<typeof opts.piSession> = { id: 'test', history: [] }
+    const state: NonNullable<typeof opts.piSession> = { id: 'test', assistantMessageId: 'summary', history: [] }
     const result = await compactContext({ piModel: opts.piModel, piSession: state,
       piExtensions: [pi => {
         pi.on('session_before_compact', ({ preparation }) => {
@@ -469,7 +470,7 @@ describe('Pi native transport', () => {
     expect(result?.retainedFrom).toBe('b')
     expect(seen).toEqual(['before', 'updated'])
     expect(fetchMock).not.toHaveBeenCalled()
-    opts.piSession = { id: 'test', history: [{ id: 'summary', createdAt: 1, role: 'assistant', parts: [], [PI_TURN_STATE]: state.pending }] }
+    opts.piSession = { id: 'test', history: [{ id: 'summary', createdAt: 1, role: 'assistant', parts: [], [NATIVE_HISTORY]: state.pending!.summary! }] }
     opts.messages = [compactionSummaryMessage(result!.text), ...result!.kept, { timestamp: 0, role: 'user', content: 'next' }]
     const restored = vi.fn()
     opts.piExtensions = [pi => { pi.on('session_start', (_, ctx) => { restored(ctx.sessionManager.getBranch()) }) }]
@@ -701,7 +702,7 @@ describe('Pi native transport', () => {
     expect(summaryRequest.headers.get('authorization')).toBe('Bearer test-only')
     expect(String(fetchMock.mock.calls[2][1]?.body)).toContain('answer')
     expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u1' }))
-    expect(JSON.parse(opts.piSession.pending!).compaction.summary).toBe('answer')
+    expect((Object.values(opts.piSession.pending!).find(h => h.compaction)!.compaction as { summary: string }).summary).toBe('answer')
   })
 
   it('continues after a turn-limit error through an extension boundary compaction', async () => {

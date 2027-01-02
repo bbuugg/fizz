@@ -1,4 +1,4 @@
-/** Fizz 历史是唯一真源。每步从最新 checkpoint 投影 Pi 消息；同轮尽量复用原生签名。 */
+/** Pi 原生记录直接续聊；域消息只用于尚未进入 Pi 的输入或外部 Agent 交接。 */
 import type { AssistantMessage, Context, Message, SimpleStreamOptions } from '@earendil-works/pi-ai'
 import { ModelRuntime, type AgentSession, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { lazyApi, normalizeContext } from '@earendil-works/pi-ai'

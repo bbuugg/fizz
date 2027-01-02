@@ -19,7 +19,7 @@
  * ⚠️ 这里刻意**只放内存**：服务端进程重启后 run 全丢（半截正文不再恢复，用户消息仍在）。
  */
 import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type ConversationQueuePumpInput, type UploadFileRef } from '@fizz/contracts/agent-api'
-import { attachPiSlices, defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
+import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
   isRemoteWorkspace,
   normalizeReasoningEffort,
@@ -28,7 +28,7 @@ import {
   resolveModelSettings,
   type AgentStopInfo
 } from '@fizz/contracts/types'
-import { PI_TURN_STATE } from '@fizz/contracts/types'
+import type { NativeTurnHistory } from '@fizz/contracts'
 import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
 import { buildMcpToolset } from '@fizz/mcp'
 import {
@@ -168,18 +168,18 @@ export function persistAssistantMessage(
   contextUsage?: AcpContextUsage,
   agentTarget?: AgentChatMessage['agentTarget'],
   historyReceipt?: AgentChatMessage['historyReceipt'],
-  piState?: string
+  nativeHistory?: NativeTurnHistory
 ): void {
   try {
     domain.appendMessages(
       conversationId,
       [{ ...buildAssistantMessage({ parts, usage, id, durationMs, contextUsage, ...(stop ?? {}) }),
-        ...(piState ? { [PI_TURN_STATE]: piState } : {}),
         ...(agentTarget ? { agentTarget } : {}), ...(historyReceipt ? { historyReceipt } : {}) }],
       // 标题：助手回复不改标题（由这一轮的用户消息决定）
       undefined,
       // 会话级用量统计：没有 `usage`（中止的轮次）就不累计
-      usage
+      usage,
+      nativeHistory
     )
   } catch (err) {
     console.error('[server] 助手回复落盘失败：', err)
@@ -653,7 +653,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
   const assistantParts: AgentChatMessage['parts'] = []
   let turnUsage: TurnUsage | undefined
   let turnHandoff: AgentChatMessage['handoff']
-  let piState: string | undefined
+  let nativeHistory: NativeTurnHistory | undefined
   let historyReceipt: AgentChatMessage['historyReceipt']
   let turnContextUsage: AcpContextUsage | undefined
   /**
@@ -1071,7 +1071,8 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
 
     return runAgent({
       piExtensionDir: serverPiExtensionDir(),
-      onPiState: state => { piState = state },
+      assistantMessageId,
+      onNativeHistory: state => { nativeHistory = state },
       hasPendingSteer: () => run.steerInbox.length > 0,
       loopGuard: prefs.loopGuard,
       traceTarget: { conversationId: conversation.id, requestId, workspaceId: workspace.id, backend: 'builtin' },
@@ -1347,7 +1348,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         turnContextUsage,
         { backend: backend ?? 'builtin', configId: requestedConfigId, modelId: requestedModelId },
         historyReceipt,
-        piState
+        nativeHistory
       )
       return
     }
@@ -1404,9 +1405,8 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
         ...(turnContextUsage ? { contextUsage: turnContextUsage } : {})
       })
     }
-    if (piState) attachPiSlices(messages, piState)
     try {
-      domain.appendMessages(conversation.id, messages, undefined, turnUsage)
+      domain.appendMessages(conversation.id, messages, undefined, turnUsage, nativeHistory)
     } catch (err) {
       console.error('[server] 助手回复落盘失败：', err)
       appLog.error('chat', '助手回复落盘失败', errorDetail(err))

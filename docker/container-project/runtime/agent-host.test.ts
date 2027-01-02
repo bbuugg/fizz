@@ -1,4 +1,5 @@
 // 防止容器入口遗漏 runAgent 接口迁移，或丢失宿主提示词、工具白名单与交互通道。
+import { decodeConversationHistory, encodeConversationHistory, NATIVE_HISTORY, type NativeHistory } from '@fizz/contracts'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +36,7 @@ vi.mock('node:http', () => ({
 
 vi.mock('./runtime.mjs', () => ({
   ...mocks,
+  decodeConversationHistory,
   CONTAINER_AGENT_TOOL_KEYS,
   MIN_CONTEXT_WINDOW,
   resolveContextWindow: () => 200_000,
@@ -65,7 +67,7 @@ const body = {
   contextWindowMax: 100_000,
   systemPrompt: '宿主提供的完整系统提示词',
   permissionMode: 'confirm',
-  history: [],
+  history: { version: 1, timeline: [] },
   skills: [{ path: '/workspace/.agents/skills/example/SKILL.md', name: 'example', description: '示例' }]
 }
 
@@ -87,6 +89,35 @@ beforeEach(async () => {
 })
 
 describe('容器 Agent 装配', () => {
+  /** 防回归：宿主与容器之间走私有原生历史，而不是把浏览器投影视作模型真源。 */
+  it('原生消息经历史信封进入容器，并通过独立历史帧回传宿主', async () => {
+    const native: NativeHistory = { session: 'conversation', messages: [
+      { id: 'entry', message: { role: 'user', timestamp: 1, content: 'actual native input' } }
+    ], custom: [] }
+    const history = encodeConversationHistory([{ id: 'u', role: 'user', createdAt: 1,
+      parts: [{ type: 'text', text: 'visible original' }], [NATIVE_HISTORY]: native }])
+    mocks.runAgent.mockImplementation(async options => {
+      expect(options.traceTarget).toEqual({ conversationId: 'conversation' })
+      expect(options.assistantMessageId).toBe('assistant')
+      expect(options.history[0]![NATIVE_HISTORY]).toEqual(native)
+      options.onNativeHistory?.({})
+      options.onNativeHistory?.({ u: native })
+      return { finishReason: 'done' }
+    })
+    const res = await post('/runs', { ...body, history, conversationId: 'conversation', assistantMessageId: 'assistant' })
+    expect(res.write.mock.calls.filter(([line]) => String(line).includes('"type":"history"'))).toHaveLength(1)
+    const frame = String(res.write.mock.calls.find(([line]) => String(line).includes('"type":"history"'))?.[0])
+    expect(frame).toContain('actual native input')
+    expect(frame).not.toContain('"type":"event"')
+  })
+
+  it('旧历史形状在运行前拒绝，不作为空消息进入 Pi', async () => {
+    const res = await post('/runs', { ...body, history: [] })
+    expect(res.writeHead).toHaveBeenCalledWith(400, expect.any(Object))
+    expect(res.end).toHaveBeenCalledWith(expect.stringContaining('不支持'))
+    expect(mocks.runAgent).not.toHaveBeenCalled()
+  })
+
   // 防回归：宿主会话覆盖值和运行中调整必须到容器 getter，不能只改宿主 run。
   it('采用宿主解析的窗口，并在运行中通过控制端点更新 getter', async () => {
     mocks.runAgent.mockImplementation(async (options) => {
@@ -175,7 +206,7 @@ describe('容器 Agent 装配', () => {
     }]
     await post('/runs', {
       ...body,
-      history,
+      history: encodeConversationHistory(history as Parameters<typeof encodeConversationHistory>[0]),
       subagents: {
         ids: ['explorer', 'custom-check'],
         defs: [{ id: 'custom-check', name: '自定义核对', description: '检查实现', tools: ['read'] }],
