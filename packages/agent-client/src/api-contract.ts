@@ -30,6 +30,8 @@ export const API_ROUTES = {
   modelsOAuthSession: "/api/models/oauth/sessions/:id",
   modelsOAuthSessionRespond: "/api/models/oauth/sessions/:id/respond",
   modelsOAuthSessionCancel: "/api/models/oauth/sessions/:id/cancel",
+  /** GitHub 凭据（T3 Code 同款）：GET 状态 / PUT 保存 token / DELETE 清除 token */
+  githubOAuth: "/api/github/oauth",
   workspaces: "/api/workspaces",
   /**
    * 从 Git 导入项目：POST /api/workspaces/clone（body: `WorkspaceCloneInput`）

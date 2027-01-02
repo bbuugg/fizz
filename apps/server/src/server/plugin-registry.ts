@@ -47,10 +47,16 @@ type OnlinePluginMetadata = Omit<PluginCatalogItem, 'installed' | 'installedVers
 let cache: { items: OnlinePluginMetadata[]; fetchedAt: number } | null = null
 let inflight: Promise<OnlinePluginMetadata[]> | null = null
 
-async function fetchBytes(url: string, maxBytes = 256 * 1024): Promise<Buffer> {
+async function fetchBytes(url: string, maxBytes = 256 * 1024, githubToken?: string): Promise<Buffer> {
+  // 只给 api.github.com 带凭证：在线目录列表按认证用户算 5000 次/小时，
+  // 避免匿名 60 次/小时/IP 的共享出口限流；raw.githubusercontent.com 不需要 token。
+  const headers: Record<string, string> = { Accept: 'application/vnd.github+json' }
+  if (githubToken && url.startsWith('https://api.github.com/')) {
+    headers.Authorization = `Bearer ${githubToken}`
+  }
   const response = await fetch(url, {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    headers: { Accept: 'application/vnd.github+json' }
+    headers
   })
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`)
   const bytes = Buffer.from(await response.arrayBuffer())
@@ -58,8 +64,8 @@ async function fetchBytes(url: string, maxBytes = 256 * 1024): Promise<Buffer> {
   return bytes
 }
 
-async function fetchText(url: string, maxBytes = 256 * 1024): Promise<string> {
-  return (await fetchBytes(url, maxBytes)).toString('utf8')
+async function fetchText(url: string, maxBytes = 256 * 1024, githubToken?: string): Promise<string> {
+  return (await fetchBytes(url, maxBytes, githubToken)).toString('utf8')
 }
 
 async function mapWithLimit<T, R>(items: T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
@@ -116,8 +122,8 @@ async function loadRepoItem(repo: OrgRepo): Promise<OnlinePluginMetadata | null>
   }
 }
 
-async function fetchOnlineCatalog(): Promise<OnlinePluginMetadata[]> {
-  const repos = JSON.parse(await fetchText(REPOS_API)) as OrgRepo[]
+async function fetchOnlineCatalog(githubToken?: string): Promise<OnlinePluginMetadata[]> {
+  const repos = JSON.parse(await fetchText(REPOS_API, 256 * 1024, githubToken)) as OrgRepo[]
   if (!Array.isArray(repos)) throw new Error('组织仓库列表格式不正确')
   const items = await mapWithLimit(repos, CONCURRENCY, loadRepoItem)
   return items.filter((item): item is OnlinePluginMetadata => item !== null)
@@ -125,10 +131,10 @@ async function fetchOnlineCatalog(): Promise<OnlinePluginMetadata[]> {
 }
 
 /** `refresh` 强制重新拉取；普通请求在缓存有效期内直接复用，失败时回退到上次成功的缓存。 */
-async function loadOnlinePluginMetadata(opts: { refresh?: boolean }): Promise<OnlinePluginMetadata[]> {
+async function loadOnlinePluginMetadata(opts: { refresh?: boolean; githubToken?: string }): Promise<OnlinePluginMetadata[]> {
   if (!opts.refresh && cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) return cache.items
   if (inflight) return inflight
-  inflight = fetchOnlineCatalog().then(items => {
+  inflight = fetchOnlineCatalog(opts.githubToken).then(items => {
     cache = { items, fetchedAt: Date.now() }
     return items
   }).finally(() => { inflight = null })
@@ -140,8 +146,14 @@ async function loadOnlinePluginMetadata(opts: { refresh?: boolean }): Promise<On
   }
 }
 
+/** GitHub 连接状态变化后清掉缓存，让认证额度（或匿名回落）立即生效 */
+export function clearOnlinePluginCatalogCache(): void {
+  cache = null
+  inflight = null
+}
+
 /** 安装 / 更新 / 卸载后即使远端目录命中缓存，本地标记也立即更新。 */
-export async function listOnlinePluginCatalog(opts: { refresh?: boolean } = {}): Promise<PluginCatalogItem[]> {
+export async function listOnlinePluginCatalog(opts: { refresh?: boolean; githubToken?: string } = {}): Promise<PluginCatalogItem[]> {
   const items = await loadOnlinePluginMetadata(opts)
   const installed = new Map((await discoverServerPlugins()).map(item => [item.id, item.manifest?.version]))
   return items.map(item => {

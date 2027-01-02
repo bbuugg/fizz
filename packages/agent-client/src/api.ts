@@ -39,6 +39,7 @@ import type { AcpAgentInput, AcpAgentCheckResult, AcpAgentView, AcpProcessInfo, 
 import type { AssistantSendInput, ChatActiveResult, ChatRequest, ChatStreamFrame, ConfirmReplyInput, ClientToolResultInput, FollowupReplyInput, BackgroundTasksResult, BackgroundTaskDetail, SteerResult, SteerRemoveResult, CommandStopResult, CommandDetachResult, PermissionSetResult, ContextWindowSetResult } from "@fizz/agent"
 import type { CommandHistoryEntry, HostKeyCheckReplyInput, TrustedHostKeyInput, TrustedHostKeyView, ConversationSummary, ConversationInput, ConversationTargetInput, ConversationTargetResult, ConversationQueueOperation, ConversationQueuePumpInput, ConversationQueuePumpResult, ConversationQueueState, UsageSummary, HostMetrics, FsDirsResult, FsListResult, FsSearchResult, FsMkdirInput, FsMkdirResult, FsWorkspaceMkdirInput, ModelInput, ModelView, UpstreamModelsInput, UpstreamModelsResult, UploadInput, UploadResult, WorkspaceCloneInput, WorkspaceCloneResult, WorkspaceDeleteInput, WorkspaceInput, ForkResult } from "@fizz/workspace"
 import type { ModelOAuthLoginState, ModelOAuthProviderStatus } from "@fizz/workspace/model-oauth"
+import type { GithubAuthStatus } from "@fizz/workspace/github-oauth"
 import type { HealthInfo } from "./api-contract"
 import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from "@fizz/mcp"
 import type { GitCommitMessageInput, GitCommitMessageResult, WorktreeInput, WorktreeLoadInput, WorktreeScanEntry } from "@fizz/workspace/git";
@@ -820,6 +821,16 @@ export function createApi(
         method: "POST",
         body: JSON.stringify({ providerId }),
       }),
+
+    // ---------- GitHub 凭据（gh CLI / GH_TOKEN / 保存 token） ----------
+    getGithubAuthStatus: () => request<GithubAuthStatus>(API_ROUTES.githubOAuth),
+    saveGithubToken: (token: string) =>
+      request<GithubAuthStatus>(API_ROUTES.githubOAuth, {
+        method: "PUT",
+        body: JSON.stringify({ token }),
+      }),
+    clearGithubToken: () =>
+      request<GithubAuthStatus>(API_ROUTES.githubOAuth, { method: "DELETE" }),
 
     // ---------- 工作区 / 会话 ----------
     listWorkspaces: () => request<AgentWorkspace[]>(API_ROUTES.workspaces),

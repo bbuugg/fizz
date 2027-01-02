@@ -27,6 +27,7 @@ import type { SkillSettings } from '@fizz/skills'
 import { isPluginSettingValue, type PluginSettingValue, type PluginSettings } from '@fizz/plugin'
 import type { OrchestrationRun, OrchestrationTask, OrchestrationDispatch, OrchestrationMessage } from './orchestration'
 import { normalizeSubagentSettings, type SubagentSettings } from './subagent-settings'
+import { normalizeStoredGithubOAuth } from './github-oauth'
 // 读盘归一化模型清单用（写盘那条路在 domain.ts 里，共用同一个函数，别另写一份）
 import { normalizeModelEntries } from './model-entries'
 import { detectLanguageFromLocale, type AppLanguage } from '@fizz/i18n'
@@ -147,6 +148,16 @@ export interface StoredModelOAuth {
   updatedAt: number
 }
 
+/** 落盘的 GitHub 凭据（token 是 SecretBox 密文，绝不回传前端；其余只是展示信息）。 */
+export interface StoredGithubOAuth {
+  token?: string
+  tokenType?: string
+  login?: string
+  /** GitHub 实际授予的 scope */
+  scopeGranted?: string
+  connectedAt?: number
+}
+
 /** 落盘的数据形状（和桌面端的 electron-store 不同：这里是**服务端自己的**一份） */
 export interface CoreData {
   /** 多智能体编排：Run / Task / Dispatch / Message。新增空数组，旧数据缺省为空。 */
@@ -162,6 +173,10 @@ export interface CoreData {
    * 新增字段，旧数据文件缺了按空表处理（不触发 DATA_VERSION 迁移）。
    */
   modelOAuth?: Record<string, StoredModelOAuth>
+  /**
+   * GitHub 凭据（新增字段，旧数据缺了按空表处理，不触发 DATA_VERSION 迁移）。
+   */
+  githubOAuth?: StoredGithubOAuth
   /** 外部 ACP agent 配置（backend === 'acp' 的会话用） */
   acpAgents: AcpAgentConfig[]
   /** 仅保存预设覆盖与用户新增配置；env 全部为 SecretBox 密文。 */
@@ -316,6 +331,7 @@ function emptyData(): CoreData {
     version: DATA_VERSION,
     models: [],
     modelOAuth: {},
+    githubOAuth: {},
     acpAgents: [],
     mcpServers: [],
     mcpOAuth: {},
@@ -616,6 +632,7 @@ export class JsonStore {
           : [],
         // 模型厂商 OAuth 凭据：新增字段，旧数据文件缺了按空表
         modelOAuth: normalizeModelOAuth(raw.modelOAuth),
+        githubOAuth: normalizeStoredGithubOAuth(raw.githubOAuth),
         // 旧数据文件没有 ACP 字段：读进来时补齐（否则新功能在旧数据上直接崩）
         acpAgents: Array.isArray(raw.acpAgents) ? raw.acpAgents : [],
         cliAgents: arrayOr(raw.cliAgents),

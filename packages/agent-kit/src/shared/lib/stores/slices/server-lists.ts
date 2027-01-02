@@ -13,6 +13,7 @@ import type { AgentFsEntry, AgentFsFile } from '@fizz/workspace/message-types'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { ConversationSummary, FsContentSearchResult, FsListResult, FsScaffoldInput, FsScaffoldResult, FsSearchResult, ModelInput, ModelView, SftpListResult, UpstreamModelsInput, WorkspaceCloneInput } from '@fizz/workspace'
 import type { ModelOAuthLoginState, ModelOAuthProviderStatus } from '@fizz/workspace/model-oauth'
+import type { GithubAuthStatus } from '@fizz/workspace/github-oauth'
 import type { HealthInfo } from '@fizz/agent-client/api-contract'
 import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from '@fizz/mcp'
 import type { AcpProbeResult } from '@fizz/acp'
@@ -440,6 +441,10 @@ export interface ServerListsSlice {
   cancelModelOAuth: (id: string) => Promise<{ ok: true }>
   /** 退出某个厂商的 OAuth 登录 */
   logoutModelOAuth: (providerId: string) => Promise<ModelOAuthProviderStatus[]>
+  /** GitHub 凭据状态 / 保存与清除手填 token */
+  getGithubAuthStatus: () => Promise<GithubAuthStatus>
+  saveGithubToken: (token: string) => Promise<GithubAuthStatus>
+  clearGithubToken: () => Promise<GithubAuthStatus>
   reloadSkills: () => Promise<void>
   /**
    * 读某个技能的 SKILL.md 原文（技能页点开一行的 Markdown 预览）。
@@ -1275,6 +1280,9 @@ export const createServerListsSlice: StateCreator<AgentStore, [], [], ServerList
     respondModelOAuth: (id, value) => requireApi().respondModelOAuth(id, value),
     cancelModelOAuth: (id) => requireApi().cancelModelOAuth(id),
     logoutModelOAuth: (providerId) => requireApi().logoutModelOAuth(providerId),
+    getGithubAuthStatus: () => requireApi().getGithubAuthStatus(),
+    saveGithubToken: (token) => requireApi().saveGithubToken(token),
+    clearGithubToken: () => requireApi().clearGithubToken(),
     reloadSkills: async () => {
       const api = get().getApi()
       if (!api) return

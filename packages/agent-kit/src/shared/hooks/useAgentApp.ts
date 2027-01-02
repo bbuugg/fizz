@@ -611,6 +611,9 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     respondModelOAuth: s.respondModelOAuth,
     cancelModelOAuth: s.cancelModelOAuth,
     logoutModelOAuth: s.logoutModelOAuth,
+    getGithubAuthStatus: s.getGithubAuthStatus,
+    saveGithubToken: s.saveGithubToken,
+    clearGithubToken: s.clearGithubToken,
     addWorkspace: s.addWorkspace,
     /** 从 Git 导入项目：服务端克隆 + 登记；成功返回新项目（列表已刷新），失败 null（原因进 error） */
     cloneWorkspace: s.cloneWorkspace,

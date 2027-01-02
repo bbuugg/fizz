@@ -2,6 +2,7 @@ import { posix, win32 } from 'node:path'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { GitDirectoryMapping } from '@fizz/workspace/workspace-config'
 import type { WorkspaceBackend } from '@fizz/workspace/workspace'
+import { git } from '@fizz/workspace/git'
 import { gitDirectoryMappingsOf } from '../server/services/workspace-config'
 import { gitExecFor, repoBackendFor, workspaceRepoRoot } from './workspace-repo'
 
@@ -52,6 +53,64 @@ async function mappingRoot(
   return root && paths.relative(target, root) === '' ? target : null
 }
 
+/**
+ * 只读解析工作区根 `.gitmodules` 里的 submodule 路径（不写 workspace.json）。
+ *
+ * 用 `git config --file` 而不是自己写 INI 解析：本地 / 远端 SSH 经 `gitExecFor`
+ * 走同一套语义（引号、转义、注释都交给 git）。工作区不是仓库根或没有 `.gitmodules` 时返回空。
+ */
+async function submodulePaths(workspace: Workspace): Promise<string[]> {
+  if (!workspace.path) return []
+  const exec = gitExecFor(workspace)
+  if (!await workspaceRepoRoot(workspace, exec).catch(() => null)) return []
+  const run = await git(
+    workspace.path,
+    ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$'],
+    exec
+  ).catch(() => null)
+  if (!run?.ok) return []
+  const paths: string[] = []
+  for (const line of run.stdout.split(/\r?\n/)) {
+    const match = /^\S+\s+(.+?)\s*$/.exec(line)
+    const raw = match?.[1]?.trim().replace(/\\/g, '/')
+    if (!raw || raw.startsWith('/') || raw.includes('\0')) continue
+    const segments = raw.split('/')
+    if (segments.some(s => !s || s === '.' || s === '..')) continue
+    paths.push(segments.join('/'))
+  }
+  return [...new Set(paths)]
+}
+
+/**
+ * 由 `.gitmodules` 派生的只读映射：取路径末段作显示名，逐一过「真实仓库根」校验。
+ * 未初始化的 submodule（目录不存在 / 没有 `.git` 文件）会被静默跳过；同名末段只保留一个。
+ */
+async function submoduleEntries(
+  workspace: Workspace,
+  backend: WorkspaceBackend
+): Promise<GitDirectoryMapping[]> {
+  const paths = await submodulePaths(workspace)
+  if (paths.length === 0) return []
+  const pathsFlavor = pathFlavor(workspace)
+  const seen = new Set<string>()
+  const candidates: GitDirectoryMapping[] = []
+  for (const path of paths.sort()) {
+    const name = pathsFlavor.basename(path)
+    if (!validName(name) || seen.has(name)) continue
+    seen.add(name)
+    candidates.push({ name, path })
+  }
+  const valid: GitDirectoryMapping[] = []
+  let cursor = 0
+  await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => {
+    while (cursor < candidates.length) {
+      const item = candidates[cursor++]
+      if (await mappingRoot(workspace, backend, item.path).catch(() => null)) valid.push(item)
+    }
+  }))
+  return valid
+}
+
 export async function repositories(workspace: Workspace): Promise<string[]> {
   if (!workspace.path) return []
   const backend = repoBackendFor(workspace, workspace.path)
@@ -74,6 +133,11 @@ export async function repositories(workspace: Workspace): Promise<string[]> {
     if (result.includes(mapping.name)) continue
     if (await mappingRoot(workspace, backend, mapping.path).catch(() => null)) result.push(mapping.name)
   }
+  // `.gitmodules` 派生：submodule 自动出现在选择器里，但不写回 workspace.json
+  for (const item of await submoduleEntries(workspace, backend)) {
+    if (result.includes(item.name)) continue
+    result.push(item.name)
+  }
   return result.sort((a, b) => (a === '.' ? -1 : b === '.' ? 1 : a.localeCompare(b)))
 }
 
@@ -92,6 +156,10 @@ export async function selectedRoot(workspace: Workspace, request: Request): Prom
   }
   if (!validName(name)) return null
   const backend = repoBackendFor(workspace, workspace.path)
+  for (const item of await submoduleEntries(workspace, backend)) {
+    if (item.name !== name) continue
+    return mappingRoot(workspace, backend, item.path).catch(() => null)
+  }
   const entries = await backend.readDir(workspace.path, { withSize: false })
   if (!entries.some(e => e.type === 'dir' && e.name === name)) return null
   return childRoot(workspace, backend, name)

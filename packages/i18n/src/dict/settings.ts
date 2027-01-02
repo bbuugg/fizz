@@ -985,4 +985,29 @@ export const SETTINGS: Record<string, string> = {
   '检测到 PAC 自动配置，暂不支持，请使用手动代理':
     'PAC auto-config detected, which is not supported yet. Use a manual proxy instead.',
   '读取系统代理失败，将保持直连': 'Failed to read the system proxy; staying direct.',
+  // GitHub 凭据（T3 Code 同款：gh CLI / GH_TOKEN / 保存 token）
+  'GitHub 连接': 'GitHub connection',
+  '无需自建 OAuth App：在服务端运行 gh auth login，或设置 GH_TOKEN / 在下方保存 token。在线插件目录等请求走认证额度（5000 次/小时）。':
+    'No OAuth App setup needed: run gh auth login on the server, set GH_TOKEN, or save a token below. Online catalog and other requests use the authenticated quota (5,000/hour).',
+  'GitHub 账号': 'GitHub account',
+  '已连接：@{login}（{source}）': 'Connected as @{login} ({source})',
+  '本机 gh CLI': 'Local gh CLI',
+  '环境变量 GH_TOKEN': 'GH_TOKEN environment variable',
+  '设置页保存的 token': 'Token saved in settings',
+  '检测到本机 gh 登录，点击重新扫描': 'Local gh login detected; click Rescan',
+  '未连接：在服务端执行 gh auth login 后重新扫描':
+    'Not connected: run gh auth login on the server, then rescan',
+  '重新扫描': 'Rescan',
+  '扫描中…': 'Scanning…',
+  '未检测到 GitHub 凭据': 'No GitHub credential detected',
+  '命令行：gh auth login（服务端登录）；git push 如需 HTTPS 凭据再执行 gh auth setup-git。无 gh 的环境可保存 token 或设 GH_TOKEN。':
+    'CLI: gh auth login (on the server); run gh auth setup-git if push needs HTTPS credentials. Without gh, save a token or set GH_TOKEN.',
+  'GitHub token（可选，保存后优先于 GH_TOKEN 与 gh）':
+    'GitHub token (optional; takes precedence over GH_TOKEN and gh)',
+  'GitHub token': 'GitHub token',
+  '保存 token': 'Save token',
+  'GitHub token 已保存': 'GitHub token saved',
+  '清除已保存 token': 'Clear saved token',
+  '已清除保存的 GitHub token': 'Saved GitHub token cleared',
+  'GitHub 已连接': 'GitHub connected',
 }

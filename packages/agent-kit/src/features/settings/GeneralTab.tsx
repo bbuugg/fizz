@@ -25,6 +25,7 @@ import { DefaultFileOpenersTab } from '@fizz/agent-kit/features/settings/Default
 import { DesktopLauncherSwitch } from '@fizz/agent-kit/features/settings/DesktopLauncherSettings'
 import { useFileOpenerDefaults } from '@fizz/agent-kit/shared/lib/file-opener-prefs'
 import { ProxySection } from '@fizz/agent-kit/features/settings/ProxySection'
+import { GithubOAuthSection } from '@fizz/agent-kit/features/settings/GithubOAuthSection'
 import { getAgentHost } from '@fizz/agent-client/host'
 
 const WAKE_LOCK_OPTIONS: ReadonlyArray<{ value: WakeLockMode; label: string }> = [
@@ -99,6 +100,8 @@ export function GeneralTab({ app }: { app: AgentApp }) {
       <SettingsGroup title={tr('网络代理')}>
         <ProxySection app={app} />
       </SettingsGroup>
+
+      <GithubOAuthSection app={app} />
 
       {/* 桌面专属：悬浮命令面板（全局快捷键搜索窗）的开关；全局快捷键录制在「快捷键」设置 */}
       {typeof launcherHost.loadDesktopLauncher === 'function' &&
