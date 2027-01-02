@@ -1,12 +1,13 @@
 /**
  * 内置 agent 引擎的共享类型与流适配：多步执行已统一由 `./pi-engine` 的 `runPiEngine` 驱动。
- * 本文件仅保留宿主工具并发闸与引擎选项 / 结果契约。
+ * 本文件保留宿主工具并发闸、最终失败判定与引擎选项 / 结果契约。
  */
 import { type ToolSet } from '@fizz/plugin'
 import type { Message } from '@earendil-works/pi-ai'
 import type { AgentStreamEvent, AiReasoningEffort } from '@fizz/contracts/types'
 import type { LoopGuard } from './loop-guard'
 import type { StepTiming } from '@fizz/plugin'
+import { streamFailure } from './stream-lifecycle'
 
 /** 一个工具步结束、下一步请求之前：可以改写下一步的 messages（插话注入） */
 export interface EngineStepBoundary {
@@ -96,10 +97,22 @@ export interface AgentEngineResult {
 }
 
 export interface AgentEngine {
-  /** 内容事件流（不含 finish / error：那两个由调用方按自己的口径发） */
+  /** 内容与最终错误展示事件（不含 finish）；最终失败判定以 done 为准。 */
   events: AsyncIterable<AgentStreamEvent>
   /** 流结束（正常 / 中止 / 报错都会 resolve，不会悬挂） */
   done: Promise<AgentEngineResult>
+}
+
+/**
+ * 主 / 子 Agent 都以最终结果为失败真源；流内 error 仅供展示，不再另存一份失败状态。
+ * 调用前先收下 usage、完成必要清理。主动取消交给调用方；空回复、步数与结论回退仍属业务层。
+ */
+export function assertEngineSucceeded(result: AgentEngineResult, signal: AbortSignal): void {
+  if (signal.aborted) return
+  const failure = streamFailure(result.finishReason)
+  if (failure && !failure.retryable) throw new Error(failure.message)
+  if (result.error) throw result.error
+  if (failure) throw new Error(failure.message)
 }
 
 /** 把 tool 的 execute 套一层信号量：并发超限就排队，不改变返回值 */

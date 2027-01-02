@@ -28,7 +28,9 @@ import { defineTool } from '@fizz/plugin'
  */
 import { type ToolSet } from '@fizz/plugin'
 import { LoopGuard } from './loop-guard'
-import { interruptibleStream, streamFailure } from './stream-lifecycle'
+import { interruptibleStream } from './stream-lifecycle'
+import { assertEngineSucceeded } from './engine'
+import { normalizeUsage } from './usage'
 import type { LoopGuardSettings } from '@fizz/contracts'
 import { z } from 'zod'
 import {
@@ -566,28 +568,22 @@ export function makeDelegationStats(): DelegationStats {
 /**
  * 把一次派活的 usage 累加进 `stats`。
  *
- * 字段名做防御式兼容（`inputTokens`/`promptTokens`、`outputTokens`/`completionTokens`）：
- * 主 Agent 与外部委托结果的统计在此统一到 Fizz 用量契约。
+ * 主 / 子 Agent 共用 normalizeUsage；这里只累计派活次数与用量，不维护第二份字段兼容规则。
  */
 function recordSubagentUsage(stats: DelegationStats, id: string, usage: unknown): void {
-  if (!usage || typeof usage !== 'object') return
-  const u = usage as Record<string, unknown>
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-  const input = num(u.inputTokens) || num(u.promptTokens)
-  const output = num(u.outputTokens) || num(u.completionTokens)
-  const total = num(u.totalTokens) || input + output
-  const reasoning = num(u.reasonedTokens) || num(u.reasoningTokens)
+  const u = normalizeUsage(usage)
+  if (!u) return
   // usage 全 0 = 上游没报（部分网关 / 流式聚合缺失），这时仍然记一次 calls：
   // 「派了几次」是无 token 也能回答的问题，别让它变成 0 条。
   const prev = stats.subagents[id] ?? { calls: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   const next: SubagentTurnUsage = {
     calls: prev.calls + 1,
-    inputTokens: prev.inputTokens + input,
-    outputTokens: prev.outputTokens + output,
-    totalTokens: prev.totalTokens + total
+    inputTokens: prev.inputTokens + u.inputTokens,
+    outputTokens: prev.outputTokens + u.outputTokens,
+    totalTokens: prev.totalTokens + u.totalTokens
   }
-  if (reasoning || prev.reasoningTokens) {
-    next.reasoningTokens = (prev.reasoningTokens ?? 0) + reasoning
+  if (u.reasoningTokens || prev.reasoningTokens) {
+    next.reasoningTokens = (prev.reasoningTokens ?? 0) + (u.reasoningTokens ?? 0)
   }
   stats.subagents[id] = next
 }
@@ -1098,16 +1094,11 @@ export function buildDelegationTools(
               allowImages: supportsImages,
               reasoning: modelSettings.reasoning !== false
             })
-            let failure: string | undefined
             /** 逐步累积的正文（回退用）：最后一步只剩工具调用时不能丢掉前面的分析。 */
             const prose: string[] = []
             let finalText = ''
             let stepBreak = false
             for await (const event of interruptibleStream(engine.events, signal)) {
-              if (event.type === 'error') {
-                failure = 'Subagent stream failed before completion.'
-                break
-              }
               if (event.type === 'text-delta') {
                 const delta = event.delta
                 if (delta) {
@@ -1157,9 +1148,7 @@ export function buildDelegationTools(
             const result = await engine.done
             recordSubagentUsage(opts.stats, id, result.totalUsage ?? result.lastStepUsage ?? {})
             if (signal.aborted) return done('aborted', RESULT_TEXT_ABORTED)
-            if (failure || result.error) throw result.error ?? new Error(failure)
-            const finishFailure = streamFailure(result.finishReason)
-            if (finishFailure) throw new Error(finishFailure.message)
+            assertEngineSucceeded(result, signal)
             const loopStop = result.loopStop ?? guard.stop
             if (loopStop) {
               log?.(`检测到循环，已停止：${loopStop.stopReason}`, 'warn')

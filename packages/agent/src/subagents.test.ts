@@ -615,6 +615,47 @@ async function runDelegation(
   return { out, events: built.events }
 }
 
+/** 防止共享收尾重构后漏记失败请求、重复计费，或把缺少 usage 的派活漏出 calls。 */
+describe('子智能体收尾 · 用量', () => {
+  it('失败结束前收到的用量仍然累计，错误详情不交回父上下文', async () => {
+    const built = build()
+    modelStream.mockReturnValueOnce({
+      ...fakeStream('部分结论'),
+      fullStream: (async function* () {
+        yield { type: 'text-delta', text: '部分结论' }
+        yield { type: 'finish', finishReason: 'length' }
+      })(),
+      finishReason: Promise.resolve('length')
+    })
+    const out = await delegate(built)
+    expect(built.stats.subagents.explorer).toMatchObject({ calls: 1, inputTokens: 10, outputTokens: 5, totalTokens: 15 })
+    expect(built.events).toContainEqual(expect.objectContaining({ type: 'subagent-end', status: 'failed' }))
+    expect(out).not.toContain('部分结论')
+  })
+
+  it('同一子智能体执行两次只各记一次，并保留思考用量', async () => {
+    const built = build()
+    modelStream.mockImplementation(() => ({
+      ...fakeStream('完成'),
+      usage: Promise.resolve({ inputTokens: 10, outputTokens: 5, totalTokens: 15,
+        outputTokenDetails: { reasoningTokens: 3 } })
+    }))
+    await delegate(built)
+    await delegate(built, '另一项任务', 'parent-2')
+    expect(built.stats.subagents.explorer).toEqual({
+      calls: 2, inputTokens: 20, outputTokens: 10, totalTokens: 30, reasoningTokens: 6
+    })
+  })
+
+  it('没有用量也记一次调用，不影响成功结论', async () => {
+    const built = build()
+    modelStream.mockReturnValueOnce({ ...fakeStream('完成'), usage: Promise.resolve(undefined) })
+    await delegate(built)
+    expect(built.stats.subagents.explorer).toEqual({ calls: 1, inputTokens: 0, outputTokens: 0, totalTokens: 0 })
+    expect(built.events).toContainEqual(expect.objectContaining({ type: 'subagent-end', status: 'done' }))
+  })
+})
+
 describe('子智能体收尾 · 结论不能被「最后一步是工具调用」吃掉', () => {
   // 防止流内报错或截断时把半截正文当作成功结论交回父模型。
   it.each(['error', 'length', 'content-filter', 'abort'])('已有正文后收到 %s 仍应失败', async reason => {

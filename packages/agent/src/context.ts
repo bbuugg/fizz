@@ -12,29 +12,9 @@ import type { Message } from '@earendil-works/pi-ai'
 import type { EngineContextMeasurement } from './engine'
 
 /**
- * pi 的 `calculateContextTokens`（`core/compaction/compaction.ts`）：把一条助手消息的
- * `usage` 折成「发这条请求时上下文有多大」。
- *
- * ⚠️ 字段映射别照抄 pi 的四项相加：
- * - pi 的 `Usage` 把缓存拆在 `input` **之外**：`input + cacheRead + cacheWrite + output`；
- * - Fizz 流事件的 usage 里 `inputTokens` **已经包含**缓存命中的部分，
- *   `cachedInputTokens` 只是它的子集 —— 再加一遍就是重复计数。
- *
- * 所以等价式是 `totalTokens || inputTokens + outputTokens`。
- *
- * 这正是输入框圆环显示的数：最后一次请求上游**真实上报**的输入 + 输出，
- * 而不是本地按字符估出来的量。pi 的 `estimateContextTokens` 在此基础上再加
- * 「最后一条带 usage 的消息之后那些消息」的估算；一轮结束时后者为空，所以就是本函数。
+ * 计费可保留部分 usage，但上下文真值必须包含完整输入/输出，不能把缺失当 0。
+ * Fizz 的 inputTokens 已包含缓存，不能再加 cachedInputTokens；也不拿 totalTokens 代替缺失项。
  */
-export function calculateContextTokens(usage: {
-  totalTokens?: number
-  inputTokens: number
-  outputTokens: number
-}): number {
-  return usage.totalTokens || usage.inputTokens + usage.outputTokens
-}
-
-/** 计费可保留部分 usage，但上下文真值必须包含完整输入/输出，不能把缺失当 0。 */
 export function measuredContextTokens(usage: unknown): number | undefined {
   if (!usage || typeof usage !== 'object') return undefined
   const u = usage as Record<string, unknown>

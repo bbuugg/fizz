@@ -69,7 +69,7 @@ import {
 import type { AgentTaskBridge } from './task-bridge'
 import { runPiEngine } from './pi-engine'
 import { piCompactionPolicy, type PiSessionState } from './pi-history'
-import { streamFailure } from './stream-lifecycle'
+import { assertEngineSucceeded } from './engine'
 import { LoopGuard } from './loop-guard'
 import { normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
@@ -402,8 +402,8 @@ export function isOutputDelta(event: AgentStreamEvent): boolean {
 /**
  * 把原始用量 + 计时折成对外展示的统计（TPS = 整轮输出 tokens ÷ 生成窗口）。
  *
- * `contextTokens` 是**本轮最后一次请求**的上下文大小（pi 的 `calculateContextTokens` =
- * 最后一步上游上报的 `input + output`），见 `TurnUsage.contextTokens` 的说明
+ * `contextTokens` 是**本轮最后一次请求**的上下文大小：最后一步上游上报的完整输入 + 输出
+ * （Fizz 的输入已含缓存），见 `TurnUsage.contextTokens` 的说明
  * （整轮累计的 `inputTokens` 不能当上下文大小用）。
  *
  * `genMs` 由 `TurnGenClock` 累加得来（不是墙钟）—— 见那边的注释。
@@ -1279,8 +1279,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
   // 一轮只有一个 Pi 会话；连续失败计数、退避与请求恢复由 Pi 管理。
   {
     contextMeasurement = undefined
-    /** 最终失败文案先缓冲，避免空响应被重复报告。 */
-    let attemptError: string | null = null
     /** 用于最终错误展示，不参与 Pi 的重试计数。 */
     let attemptProduced = false
     /**
@@ -1669,9 +1667,8 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       })
       // 引擎在原始 SDK 流上处理中止，生成器退出时会同步结算 engine.done。
       for await (const event of engine.events) {
-        // Pi 已耗尽原生重试才会传来最终 error；无产出时先缓冲，统一在收尾报告。
+        // Pi 已耗尽原生重试才会传来最终 error；无产出时延后展示，最终错误以 engine.done 为准。
         if (event.type === 'error') {
-          attemptError = event.message
           if (!attemptProduced) {
             // 已攒着的工具入参增量要冲出去（`emitEvent` 平时负责这步，这里绕过了它）
             flushDelta()
@@ -1717,17 +1714,11 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       /**
        * Pi 引擎已累计整轮用量（含失败请求）；出错前也要收下，避免最终统计漏掉已消耗 token。
        */
-      if (!rawUsage) {
-        rawUsage = normalizeUsage(finished.totalUsage)
-      }
-      if (!runSignal.aborted) {
-        const failure = streamFailure(finished.finishReason)
-        if (failure && !failure.retryable) throw new Error(failure.message)
-        const message = attemptError ?? failure?.message
-        if (message !== undefined) throw new Error(message)
-        if (!attemptProduced && !finished.loopStop && ['other', 'stop'].includes(finished.finishReason)) {
-          throw new Error(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`)
-        }
+      rawUsage = normalizeUsage(finished.totalUsage)
+      assertEngineSucceeded(finished, runSignal)
+      if (!runSignal.aborted && !attemptProduced && !finished.loopStop &&
+          ['other', 'stop'].includes(finished.finishReason)) {
+        throw new Error(`上游返回空响应（finishReason "${finished.finishReason}"，整轮没有任何内容）`)
       }
       // 与步骤边界完全同口径。部分 usage 只用于计费，不得把圆环覆盖成输出 token 数。
       contextTokens = measured
