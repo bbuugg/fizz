@@ -44,9 +44,6 @@ import { conversationTitle } from '@fizz/agent-kit/shared/lib/conversation-title
 /** 归档会话行只需要这几个字段（`app.conversations` 的一项就是它） */
 type ArchivedConversation = AgentApp['conversations'][number]
 
-/** 项目已经被删掉的归档会话兜到这一组 */
-const ORPHAN_NAME = '未知项目'
-
 /** 一个分组（项目 / 未知项目） */
 interface HistoryGroup {
   id: string
@@ -56,6 +53,7 @@ interface HistoryGroup {
 
 export function HistoryTab({ app }: { app: AgentApp }) {
   const tr = useT()
+  const orphanName = tr('未知项目')
   /** 待确认「彻底删除」的会话 id（取消归档是一键，不需要确认态） */
   const [pendingPurge, setPendingPurge] = useState<string | null>(null)
   /** 正在彻底删除的会话 id：行尾那颗按钮换成转圈，期间这一行不再可点 */
@@ -101,7 +99,7 @@ export function HistoryTab({ app }: { app: AgentApp }) {
       }))
     const orphans = [...byWorkspace.keys()]
       .filter((id) => !app.workspaces.some((workspace) => workspace.id === id))
-      .map((id) => ({ id, name: ORPHAN_NAME, list: byWorkspace.get(id) ?? [] }))
+      .map((id) => ({ id, name: orphanName, list: byWorkspace.get(id) ?? [] }))
     return [...known, ...orphans]
   }, [app.workspaces, byWorkspace])
 

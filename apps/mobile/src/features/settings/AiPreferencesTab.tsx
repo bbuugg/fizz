@@ -350,7 +350,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
             description={tr('分别设置过程组、工具调用和思考内容的默认状态与自动折叠时机；过程组还可在正文开始输出后收起。')}
           >
             <MessageFoldPreferenceRow
-              title="过程组"
+              title={tr('过程组')}
               icon={<MessageSquareText className="size-3.5" />}
               defaultOpen={messageDisplayPrefs.group.defaultOpen}
               autoCollapse={messageDisplayPrefs.group.autoCollapse}
@@ -380,7 +380,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
               })}
             />
             <MessageFoldPreferenceRow
-              title="思考内容"
+              title={tr('思考内容')}
               icon={<Brain className="size-3.5" />}
               defaultOpen={messageDisplayPrefs.reasoning.defaultOpen}
               autoCollapse={messageDisplayPrefs.reasoning.autoCollapse}

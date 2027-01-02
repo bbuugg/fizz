@@ -142,7 +142,8 @@ function PickerPanel({
       <DialogContent
         showCloseButton={false}
         className={cn(
-          'flex h-[min(82dvh,48rem)] max-h-[calc(100dvh-var(--chrome-top,0px))] w-full flex-col gap-0 overflow-hidden rounded-t-2xl p-0',
+          // 高度跟内容走，只在内容长时封顶到 82dvh / 48rem（否则列表只有几项也会撑出大片空白）。
+          'flex max-h-[min(82dvh,48rem,calc(100dvh-var(--chrome-top,0px)))] w-full flex-col gap-0 overflow-hidden rounded-t-2xl p-0',
           className
         )}
       >

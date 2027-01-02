@@ -214,6 +214,9 @@ function PickerGroupHeader({
   )
 }
 
+/** 手机端行高与模型行一致（含右侧收藏星标的高度），避免 Agent 列表比模型列表更紧。 */
+const PICKER_ROW_CLASS = 'min-h-9'
+
 export interface ModelPickerProps {
   /** 宽屏会话输入框并排展示 Agent、模型和选项。 */
   desktopColumns?: boolean
@@ -748,7 +751,7 @@ export function ModelPicker({
     return (
       <PickerItem
         key={row.key}
-        className={columns ? 'h-8' : undefined}
+        className={columns ? 'h-8' : PICKER_ROW_CLASS}
         value={row.key}
         title={row.title}
         hint={row.hint}
@@ -1084,6 +1087,7 @@ export function ModelPicker({
                 <PickerItem
                   icon={<Star aria-hidden />}
                   value="group:favorites"
+                  className={PICKER_ROW_CLASS}
                   onSelect={() => enterGroup({ kind: 'favorites' })}
                 >
                   {t('收藏')}
@@ -1098,7 +1102,7 @@ export function ModelPicker({
                     onClear()
                     if (closeOnSelect) setOpen(false)
                   }}
-                  className="h-8"
+                  className={PICKER_ROW_CLASS}
                 >
                   {clearLabel ?? t('不启用')}
                 </PickerItem>
@@ -1107,7 +1111,7 @@ export function ModelPicker({
               <PickerItem
                 icon={builtinIcon()}
                 value="group:builtin"
-                className="h-8"
+                className={PICKER_ROW_CLASS}
                 active={value?.backend === 'builtin'}
                 hint={
                   value?.backend === 'builtin'
@@ -1127,7 +1131,7 @@ export function ModelPicker({
                       key={agent.id}
                       icon={presetIcon(agent)}
                       value={`group:acp:${agent.id}`}
-                      className="h-8"
+                      className={PICKER_ROW_CLASS}
                       active={active}
                       hint={
                         active

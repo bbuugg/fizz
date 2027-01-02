@@ -2,7 +2,7 @@
 import { useRef } from 'react'
 import { CalendarClock, House, Puzzle, Settings } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
 import { SlidingHighlight } from '@/ui/sliding-highlight'
 
 export type MobileBottomTab = 'home' | 'plugins' | 'settings' | 'triggers'
@@ -21,7 +21,13 @@ export function MobileBottomNav({
   onTriggers: () => void
 }) {
   const tr = useT()
+  const language = useLanguage()
   const itemsRef = useRef<HTMLDivElement>(null)
+  /**
+   * 英文「Scheduled tasks」在四等分胶囊里会折成两行、把整条胶囊撑高；
+   * 导航标签用短词「Tasks」，中文仍保留完整的「定时任务」。
+   */
+  const triggersLabel = tr(language === 'en' ? '任务' : '定时任务')
   const item = (selected: boolean) =>
     cn(
       'relative z-10 flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-full px-1 py-1 text-xs leading-tight font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -55,7 +61,7 @@ export function MobileBottomNav({
               className={item(active === 'home')}
             >
               <House className="size-5" />
-              <span>{tr('首页')}</span>
+              <span className="max-w-full truncate">{tr('首页')}</span>
             </button>
             <button
               type="button"
@@ -64,7 +70,7 @@ export function MobileBottomNav({
               className={item(active === 'plugins')}
             >
               <Puzzle className="size-5" />
-              <span>{tr('插件')}</span>
+              <span className="max-w-full truncate">{tr('插件')}</span>
             </button>
             <button
               type="button"
@@ -73,7 +79,7 @@ export function MobileBottomNav({
               className={item(active === 'triggers')}
             >
               <CalendarClock className="size-5" />
-              <span>{tr('定时任务')}</span>
+              <span className="max-w-full truncate">{triggersLabel}</span>
             </button>
             <button
               type="button"
@@ -82,7 +88,7 @@ export function MobileBottomNav({
               className={item(active === 'settings')}
             >
               <Settings className="size-5" />
-              <span>{tr('设置')}</span>
+              <span className="max-w-full truncate">{tr('设置')}</span>
             </button>
           </div>
         </nav>

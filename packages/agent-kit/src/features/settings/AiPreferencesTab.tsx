@@ -365,7 +365,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
               })}
             />
             <MessageFoldPreferenceRow
-              title="工具调用"
+              title={tr('工具调用')}
               icon={<Wrench className="size-3.5" />}
               defaultOpen={messageDisplayPrefs.tool.defaultOpen}
               autoCollapse={messageDisplayPrefs.tool.autoCollapse}
@@ -380,7 +380,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
               })}
             />
             <MessageFoldPreferenceRow
-              title="思考内容"
+              title={tr('思考内容')}
               icon={<Brain className="size-3.5" />}
               defaultOpen={messageDisplayPrefs.reasoning.defaultOpen}
               autoCollapse={messageDisplayPrefs.reasoning.autoCollapse}

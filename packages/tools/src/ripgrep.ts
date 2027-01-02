@@ -80,7 +80,13 @@ interface RipgrepRun {
   code: number
 }
 
-/** 跑一次 rg；`--json` 的 stdout 可能很大，这里只按需要收集（调用方给上限） */
+/**
+ * 跑一次 rg；`--json` 的 stdout 可能很大，这里只按需要收集（调用方给上限）。
+ *
+ * `cwd` **必须是目录**：grep / glob 的搜索起点可以是一个文件（工具文档明确允许），
+ * 把它当 cwd 时 `spawn` 会直接报 `ENOTDIR`（模型一传文件路径就失败）。搜索目标本身
+ * 已经在 argv 的 `-- <start>` 里，所以这里统一把 cwd 落在工作区根。
+ */
 function runRg(bin: string, args: string[], cwd: string, signal?: AbortSignal): Promise<RipgrepRun> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd, windowsHide: true, ...(signal ? { signal } : {}) })
@@ -150,7 +156,7 @@ export async function ripgrepSearch(
   const bin = await resolveRgPath()
   if (!bin) return null
   const args = buildSearchArgs(opts)
-  const run = await runRg(bin, args, opts.start, opts.signal)
+  const run = await runRg(bin, args, opts.root, opts.signal)
   // rg: 0 = 有命中，1 = 无命中，2 = 出错（无效正则 / 路径不存在等）
   if (run.code === 1) return []
   if (run.code !== 0) throw new Error(`ripgrep failed: ${run.stderr.trim() || `exit ${run.code}`}`)
@@ -223,7 +229,7 @@ export async function ripgrepFind(opts: RipgrepFindOptions): Promise<string[] | 
   const bin = await resolveRgPath()
   if (!bin) return null
   const args = buildFindArgs(opts)
-  const run = await runRg(bin, args, opts.start, opts.signal)
+  const run = await runRg(bin, args, opts.root, opts.signal)
   if (run.code === 1) return []
   if (run.code !== 0) throw new Error(`ripgrep failed: ${run.stderr.trim() || `exit ${run.code}`}`)
   const out: string[] = []

@@ -136,6 +136,7 @@ export const COMMON: Record<string, string> = {
   '运行日志': 'Runtime logs',
   '本机引擎未提供连接凭据': 'The local engine did not provide connection credentials',
   '首次打开会解压 APK 内的 Linux 和 Node 环境，无需电脑、服务器或 Termux。模型服务仍需要网络。': 'On first launch, Linux and Node are extracted from the APK. No computer, server or Termux is required. Model services still need a network connection.',
+  '首页': 'Home',
   '设置': 'Settings',
   '关闭': 'Close',
   '展开侧栏': 'Expand sidebar',

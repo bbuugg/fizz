@@ -152,7 +152,7 @@ onClick={() => {
 
       <SettingsGroup title={tr('用量统计')}>
       {error ? (
-        <p className="mx-3.5 my-3 rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
+        <p className="mx-3.5 my-3 rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive break-words whitespace-pre-wrap">
           {tr('统计失败：{error}', { error })}
         </p>
       ) : summary && (

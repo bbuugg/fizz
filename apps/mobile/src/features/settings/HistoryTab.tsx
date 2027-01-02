@@ -101,7 +101,7 @@ export function HistoryTab({ app }: { app: AgentApp }) {
       }))
     const orphans = [...byWorkspace.keys()]
       .filter((id) => !app.workspaces.some((workspace) => workspace.id === id))
-      .map((id) => ({ id, name: ORPHAN_NAME, list: byWorkspace.get(id) ?? [] }))
+      .map((id) => ({ id, name: orphanName, list: byWorkspace.get(id) ?? [] }))
     return [...known, ...orphans]
   }, [app.workspaces, byWorkspace])
 

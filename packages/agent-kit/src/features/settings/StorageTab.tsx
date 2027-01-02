@@ -32,20 +32,20 @@ export function StorageSettingsGroup({ app }: { app: AgentApp }) {
         prefKey="fizz.agent.worktreeRoot"
         defaultKey="defaultWorktreeRoot"
         fallbackDefault="<数据目录>/worktrees"
-        title="worktree 根目录"
-        help="新工作树的默认存放位置，不影响已有目录"
-        pickTitle="选择服务端上的 worktree 根目录"
-        savedMessage="worktree 目录已保存"
+        title={tr('worktree 根目录')}
+        help={tr('新工作树的默认存放位置，不影响已有目录')}
+        pickTitle={tr('选择服务端上的 worktree 根目录')}
+        savedMessage={tr('worktree 目录已保存')}
       />
       <ServerPathSetting
         app={app}
         prefKey="fizz.agent.projectsRoot"
         defaultKey="defaultProjectsRoot"
         fallbackDefault="<数据目录>/projects"
-        title="默认项目根目录"
-        help="新建项目的默认存放位置，不影响已有项目"
-        pickTitle="选择服务端上的项目根目录"
-        savedMessage="默认项目根目录已保存"
+        title={tr('默认项目根目录')}
+        help={tr('新建项目的默认存放位置，不影响已有项目')}
+        pickTitle={tr('选择服务端上的项目根目录')}
+        savedMessage={tr('默认项目根目录已保存')}
       />
     </SettingsGroup>
   )

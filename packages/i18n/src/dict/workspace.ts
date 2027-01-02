@@ -154,6 +154,16 @@ export const WORKSPACE: Record<string, string> = {
   '这台机器上没有可用的 docker': 'No usable docker on this machine',
   '请确认 Docker 已安装且守护进程正在运行': 'Make sure Docker is installed and the daemon is running',
   '重建基础层后，环境镜像需各自重建': 'After rebuilding the base layer, each environment image must be rebuilt too',
+
+  // ---- 运行环境设置页（ContainerTab）----
+  '公网入口、Docker 连接与运行环境镜像。': 'Public gateway, Docker connection, and runtime images.',
+  '项目预览的域名与访问入口': 'Domain names and access entries for project previews',
+  '自动检测失败时手动指定 socket 或 TCP 地址': 'Manually specify a socket or TCP address when auto-detection fails',
+  '容器启动等待超时与镜像 tag 覆盖': 'Container startup timeout and image tag override',
+  '检测、构建与重建运行环境镜像': 'Detect, build, and rebuild runtime images',
+  'Docker 可用': 'Docker available',
+  'Docker 不可用': 'Docker unavailable',
+
   '选中的目录会登记为项目。': 'The selected directory will be registered as a project.',
   '选择文件夹…': 'Choose folder…',
   '选择目录': 'Choose directory',
