@@ -137,7 +137,7 @@ export function DesktopLauncherShortcutRow() {
         trailing={
           <Button
             size="sm"
-            variant={recording ? 'default' : 'outline'}
+            variant="floating"
             disabled={busy}
             onClick={() => {
               setWarning(null)

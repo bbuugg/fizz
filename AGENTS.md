@@ -84,6 +84,7 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 ### 前端
 
 - 组件库统一 **shadcn/ui + `cn()`**、lucide 图标、`sonner` 通知。**禁止原生 `window.confirm` / `alert`**。新原语写进 `packages/ui/src`（手工抄 shadcn 源，不走 `shadcn add`）。
+- **页面 / 弹窗里的状态与错误提示一律用 `sonner` toast，不要内联成一行文案**（如「部分插件库读取失败，更新列表可能不完整」）：内联提示容易被当成正文忽略，弹窗关掉也看不到。字段级校验错误与空状态说明除外。
 - **输入框 / Select 没有明确设计要求时一律用 `muted` 变体**：复用公共 `Input` / `SelectTrigger` 并显式传 `variant="muted"`，不要裸写 input 或自行拼背景、描边来仿造；有明确特殊样式要求才例外。
 - **手机端 UI 是 `apps/mobile/src/ui` 下的独立副本**，与 `packages/ui` 不自动同步，改公共原语时按需同步手机副本，别以为改了一边另一边会自动生效；手机端 shadcn 配置见 `apps/mobile/components.json`（`npm run ui:add:mobile`）。Chrome 扩展**整棵复用手机版源码**（`apps/extension` 的 `@` 别名指向 `apps/mobile/src`，不再有独立 UI 快照），只保留 `host.ts` / `bootstrap.ts` / `server-url.ts` / `runtime/remote-connection.ts` 这些扩展胶水与 alias 精确覆盖。
 - **设置页有共享与手机/扩展两份源码**：共享在 `packages/agent-kit/src/features/settings`，手机/扩展在 `apps/mobile/src/features/settings`（扩展别名复用手机源码，不单独维护）。**改任意一端的设置页 / 设置项 / 文案 / 交互时，必须同时检查并修改另一端**，并按对方的 UI 适配布局（手机/扩展保留移动端形态，但功能、文案与行为逻辑保持一致；平台独有的设置项用 `capabilities` / `platform` 条件隐藏）。无平台差异的组件优先精确别名共用共享实现，避免新增副本。

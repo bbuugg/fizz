@@ -75,6 +75,7 @@ import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { taskHandoffPrompt } from '@fizz/agent-kit/shared/lib/task-handoff'
+import { refreshPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { closedTaskPanel, reconcileTaskPanel } from '@fizz/agent-kit/shared/lib/background-task-panel'
 import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fizz/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
@@ -263,6 +264,9 @@ export function BackgroundTasksBadge({
   /** `app.refresh` 每次渲染都是新引用，放进 effect 依赖会把轮询重启一遍 —— 用 ref 拿最新那个 */
   const refreshRef = useRef(app.refresh)
   refreshRef.current = app.refresh
+  /** 转到后台的插件安装 / 更新完成后刷新界面清单（图标栏 / 侧栏缓存） */
+  const surfacesAppRef = useRef(app)
+  surfacesAppRef.current = app
 
   // `open` 进依赖：打开弹层时立刻再拉一次，弹层里看到的就是最新清单
   useEffect(() => {
@@ -293,8 +297,12 @@ export function BackgroundTasksBadge({
         const finishedWithWorkspace = next.some(
           (t) => t.status === 'done' && !!t.workspaceId && runningRef.current.has(t.id)
         )
+        const finishedPluginInstall = next.some(
+          (t) => t.kind === 'plugin-install' && t.status === 'done' && runningRef.current.has(t.id)
+        )
         runningRef.current = new Set(next.filter((t) => t.status === 'running').map((t) => t.id))
         if (finishedWithWorkspace) void refreshRef.current()
+        if (finishedPluginInstall) refreshPluginSurfaces(surfacesAppRef.current)
         if (downloading || runningRef.current.size > 0) delay = POLL_ACTIVE_MS
       } catch {
         // 拉不到就按空闲节奏重试：这是一个徽标，不该为它弹错误

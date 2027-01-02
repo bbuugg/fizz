@@ -1282,14 +1282,16 @@ type InstallTaskDialogProps = {
     logs: BackgroundTaskLogLine[]
     cancelling: boolean
     cancelable?: boolean
+    backgrounded?: boolean
   }
   tr: ReturnType<typeof useT>
   onCancel: () => void
   onReplace: (id: string) => void
+  onBackground: () => void
   onClose: () => void
 }
 
-function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: InstallTaskDialogProps) {
+function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onBackground, onClose }: InstallTaskDialogProps) {
   const logsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = logsRef.current
@@ -1409,16 +1411,21 @@ function PluginInstallTaskDialog({ task, tr, onCancel, onReplace, onClose }: Ins
               <Button variant="destructive" onClick={() => onReplace(conflict[1]!)}>{tr('强制覆盖')}</Button>
             </>
           ) : running ? (
-            <Button variant="outline" onClick={onCancel} disabled={task.cancelling || task.cancelable === false}>
-              {task.cancelling ? (
-                <>
-                  <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
-                  {tr('取消中…')}
-                </>
-              ) : (
-                tr(task.updating ? '取消更新' : '取消安装')
-              )}
-            </Button>
+            <>
+              <Button variant="ghost" onClick={onCancel} disabled={task.cancelling || task.cancelable === false}>
+                {task.cancelling ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" />
+                    {tr('取消中…')}
+                  </>
+                ) : (
+                  tr(task.updating ? '取消更新' : '取消安装')
+                )}
+              </Button>
+              <Button variant="outline" disabled={task.cancelling} onClick={onBackground}>
+                {tr('转到后台')}
+              </Button>
+            </>
           ) : (
             <Button onClick={requestClose}>{tr('完成')}</Button>
           )}
@@ -2048,7 +2055,24 @@ export function PluginsPanel({
     refreshAfterInstallRef.current()
   }
 
-  const installTaskDialog = installTask ? (
+  /** 人不等了，任务继续在服务端跑；进度与结果改在状态栏后台任务清单里看。 */
+  const moveInstallTaskToBackground = (): void => {
+    if (!installTask || installTask.status !== 'running') return
+    setInstallTask(prev => (prev ? { ...prev, backgrounded: true } : prev))
+  }
+
+  const backgroundedInstallTask = installTask?.backgrounded ? installTask : null
+  useEffect(() => {
+    if (!backgroundedInstallTask || backgroundedInstallTask.status === 'running') return
+    if (backgroundedInstallTask.status === 'failed') {
+      toast.error(backgroundedInstallTask.error || tr('更新失败'))
+    } else if (backgroundedInstallTask.status === 'canceled') {
+      toast.info(tr('更新已取消'))
+    }
+    closeInstallTaskDialog()
+  }, [backgroundedInstallTask?.taskId, backgroundedInstallTask?.status])
+
+  const installTaskDialog = installTask && !installTask.backgrounded ? (
     <PluginInstallTaskDialog
       task={installTask}
       tr={tr}
@@ -2058,6 +2082,7 @@ export function PluginsPanel({
         if (input?.taskId !== installTask.taskId) return
         void launchInstallTask(installTask.name, async taskId => ({ ...input, taskId }), id)
       }}
+      onBackground={moveInstallTaskToBackground}
       onClose={closeInstallTaskDialog}
     />
   ) : null
@@ -2095,10 +2120,8 @@ export function PluginsPanel({
     if (!api || !ready) return
     const gen = ++onlineGenRef.current
     if (refresh) setOnlineRefreshing(true)
-    else {
-      setOnlineLoading(true)
-      setOnlineError(null)
-    }
+    else setOnlineLoading(true)
+    setOnlineError(null)
     try {
       const result = await api.listOnlinePluginCatalog(refresh)
       if (gen === onlineGenRef.current) {
@@ -2108,14 +2131,13 @@ export function PluginsPanel({
     } catch (err) {
       if (gen !== onlineGenRef.current) return
       setOnlineError(messageOf(err))
-      if (refresh) toast.error(tr('刷新在线插件列表失败：{error}', { error: messageOf(err) }))
     } finally {
       if (gen === onlineGenRef.current) {
         setOnlineLoading(false)
         setOnlineRefreshing(false)
       }
     }
-  }, [api, ready, tr])
+  }, [api, ready])
 
   useEffect(() => {
     // 连接变化时先废弃旧请求；未连接时 loadCatalog / loadOnlineCatalog 会直接返回。
@@ -2126,6 +2148,18 @@ export function PluginsPanel({
     setOnlineItems(null)
     void loadOnlineCatalog()
   }, [loadCatalog, loadOnlineCatalog])
+
+  const catalogWarningShownRef = useRef(false)
+  useEffect(() => {
+    const failed = catalogError !== null || onlineError !== null
+    if (!failed) {
+      catalogWarningShownRef.current = false
+      return
+    }
+    if (catalogWarningShownRef.current) return
+    catalogWarningShownRef.current = true
+    toast.warning(tr('部分插件库读取失败，更新列表可能不完整。请刷新重试。'))
+  }, [catalogError, onlineError, tr])
 
   const openCatalogDialog = (): void => {
     setCatalogKeyword('')
@@ -2651,9 +2685,6 @@ export function PluginsPanel({
           </DialogDescription>
         </DialogHeader>
         <p className="text-xs text-muted-foreground">{tr('统一更新随包与在线插件；同一插件选择较新版本，相同版本优先随包插件。')}</p>
-        {(catalogError || onlineError) && (
-          <p role="alert" className="text-xs text-muted-foreground">{tr('部分插件库读取失败，更新列表可能不完整。请刷新重试。')}</p>
-        )}
         <ul role="list" className="max-h-60 space-y-2 overflow-y-auto text-sm">
           {pendingUpdates?.map(item => (
             <li key={item.id} className="flex items-start justify-between gap-3">
@@ -3484,10 +3515,6 @@ export function PluginsPanel({
             </button>
           </div>
         </div>
-      )}
-
-      {(catalogError || onlineError) && (
-        <p role="alert" className="text-xs text-muted-foreground">{tr('部分插件库读取失败，更新列表可能不完整。请刷新重试。')}</p>
       )}
 
       {/* 首屏加载：列表区给一个明确的加载态，别让用户对着一片空白以为「没有插件」 */}

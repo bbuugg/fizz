@@ -195,10 +195,10 @@ export function ShortcutsTab({
                     setRecording(isRecording ? null : meta.action)
                   }}
                   title={accelerator || undefined}
-                  variant={isRecording ? 'default' : 'outline'}
+                  variant="floating"
                   className={cn(
                     'min-w-28 shrink-0 justify-center text-[0.75rem] font-medium tabular-nums',
-                    isConflict && !isRecording && 'border-destructive/50 text-destructive'
+                    isConflict && !isRecording && 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
                   )}
                 >
                   {isRecording ? tr('按下按键…') : display || tr('点击设置')}
