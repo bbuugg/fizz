@@ -13,7 +13,8 @@
  * 所以这类脏规则会静悄悄地留在 CSS 里（真要去翻，搜产物里的 `data-size` 就能看到那条）。
  *
  * Monaco 资源不走 CDN：`vs` 指向本地静态目录 `/monaco-editor/vs`
- * （由 scripts/copy-monaco.cjs 在 dev / build 前复制到 public/monaco-editor）。
+ * （`scripts/monaco-assets.mjs` 插件在 dev 直接从 `node_modules/monaco-editor/min` 提供，
+ * build 时写进各端 outDir/monaco-editor，不经过源码树 public/）。
  * 这份路径配置搬到了 `shared/lib/monaco-loader`，编辑器与启动预热（`useMonacoWarmup`）
  * 共用同一份，这里只负责在模块加载时先把它设好。
  *
@@ -68,8 +69,8 @@ configureMonacoLoader()
  * CSP **不允许** `worker-src blob:`（Chrome 装扩展时直接拒："Insecure CSP value \"blob:\"
  * in directive 'worker-src'"）。
  *
- * `scripts/copy-monaco.cjs` 在拷贝时生成了两个替代品：
- * `vs/worker-map.json`（带哈希的 worker 文件名 → 语义名，哈希随版本变只能拷贝时扫出来）
+ * `scripts/monaco-assets.mjs` 在 dev 中间件与构建产物里生成了两个替代品：
+ * `vs/worker-map.json`（带哈希的 worker 文件名 → 语义名，哈希随版本变只能现扫）
  * 和 `vs/worker-proxy.js`（同源的经典脚本壳，从 `?u=` 读目标地址，语义与 blob 壳逐行一致）。
  * 这里把 `MonacoEnvironment.getWorker` 换成「查 map → 拼代理地址」的实现。
  *

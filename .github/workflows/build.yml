@@ -300,7 +300,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # 内含 copy:monaco（扩展的 public/monaco-editor 是生成物，不入库）
+      # Monaco 资源由 Vite 插件写进 dist/monaco-editor，不再生成 public/monaco-editor
       - name: Build extension
         run: npm run build:extension
         env:

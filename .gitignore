@@ -15,25 +15,22 @@ apps/*/dist
 .vscode
 release
 .merkle-snapshot.json
-# 由 scripts/copy-monaco.cjs 生成的 Monaco 资源
-src/renderer/public/monaco-editor
 .workbuddy-ai
 .workbuddy
 # 临时验证产物（resolve-model 单文件打包 / 导出的明文配置），用完即弃
 .tooltest
 # build:plugins 的中间目录（构建失败时会留下，别入库）
 plugins/*/.build
-# mobile 的 Capacitor 生成物（P5 起壳加载自己的 dist，www 那套已废弃；老目录留着不碍事）
+# mobile 的 Capacitor 生成物（P5 起壳加载自己的 dist；www 是已废弃的老产物目录，不再生成）
 apps/mobile/www
 apps/mobile/android
 apps/mobile/runtime/out/
 apps/mobile/runtime/release/
 # mobile 插件的 Android Gradle 编译产物（插件自身无 .gitignore，build/ 会漏出来）
 apps/mobile/plugins/*/android/build/
-# mobile 的 Monaco 资源同样是 copy:monaco 的生成物（不重复入库 152 个 vendored 文件）
-apps/mobile/public/monaco-editor
-# Chrome 扩展（apps/extension）的 Monaco 资源，同一个脚本生成、同样不入库
-apps/extension/public/monaco-editor
+# Monaco 资源不再拷进源码树 public/（由 scripts/monaco-assets.mjs 在 dev 直出 / build 写进
+# outDir）；这里只兜底清理老工作区里遗留的生成物
+apps/*/public/monaco-editor
 # mobile 的「server 托管」版产物（build --mode hosted → base=/m/），与 APK 的 dist/ 分家
 apps/mobile/dist-server
 # 内置插件只随包分发源码（用户手动安装时依赖装进用户级插件目录），不在仓库 plugins/ 里装依赖

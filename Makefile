@@ -72,9 +72,9 @@ install:
 # -----------------------------------------------------------------------------
 # 构建
 # -----------------------------------------------------------------------------
-# build:web = copy:monaco + vite build -c apps/web/vite.config.ts
+# build:web = vite build -c apps/web/vite.config.ts（monaco 由 Vite 插件直接写进产物）
 #   → apps/web/dist（静态文件，由 server 同源托管；含 monaco 资源）
-#   ⚠️ dist 不清空（保住 public 拷来的 monaco），过期哈希由 vite 插件在构建开始时清
+#   dist 每次清空，monaco 由 Vite 插件在构建收尾时写入 dist/monaco-editor
 web:
 	$(NPM) run build:web
 

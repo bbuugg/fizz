@@ -73,7 +73,7 @@ COPY . .
 
 # build:server = vite build -c apps/server/vite.config.ts
 #   → apps/server/dist/index.js（单文件 ESM；第三方依赖保持 external，运行时靠 node_modules）
-# build:web    = copy:monaco + vite build -c apps/web/vite.config.ts
+# build:web    = vite build -c apps/web/vite.config.ts（monaco 由 Vite 插件直接写进产物）
 #   → apps/web/dist（静态文件，由 server 同源托管；含 monaco 资源）
 RUN npm run build:server && npm run build:web
 

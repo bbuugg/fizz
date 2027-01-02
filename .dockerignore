@@ -7,10 +7,8 @@ node_modules
 apps/desktop/out
 release
 
-# 由 scripts/copy-monaco.cjs 从 node_modules/monaco-editor 复制生成（600+ 文件），
-# build:web 会自己重新拷一遍
-apps/web/public/monaco-editor
-apps/desktop/public/monaco-editor
+# 旧脚本遗留的源码树 Monaco 生成物（现已改由 Vite 插件直接写进 outDir）
+apps/*/public/monaco-editor
 
 # 本地配置：镜像里绝不带 .env（token / API key 由 compose 注入，真实环境变量优先）
 .env

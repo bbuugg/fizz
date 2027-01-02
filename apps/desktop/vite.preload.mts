@@ -10,7 +10,7 @@ import { defineConfig } from 'vite'
  */
 export default defineConfig({
   root: import.meta.dirname,
-  // lib 构建：public/（monaco-editor 等渲染端静态资源）不参与，拷进去只会拖慢构建
+  // lib 构建：public/（渲染端静态资源）不参与，拷进去只会拖慢构建
   publicDir: false,
   resolve: {
     alias: {

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { SPLASH_LOGO_DP } from './scripts/splash-brand.mjs'
+import { monacoAssets } from '../../scripts/monaco-assets.mjs'
 
 /**
  * hosted 版（挂在 server 的 `/m/`）才注入 PWA 的 manifest / 图标 / 主题色 —— 让手机浏览器
@@ -154,6 +155,16 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      /*
+       * Monaco 资源：dev 由插件直接从 `node_modules/monaco-editor/min` 提供，build 只写进
+       * 本次 outDir，不再提前拷进 `public/monaco-editor`。
+       *
+       * hosted 版不生成 `dist-server/monaco-editor`：运行时 loader 用的是根路径
+       * `/monaco-editor/vs`（不是 `/m/monaco-editor`），这份资源实际由同源 server 的
+       * web 产物提供；`dist-server` 里再存一份既不会被请求，也白占磁盘/安装包。
+       * APK 版（`dist/`）是自包含的，照常写出，`cap sync` 随 `dist` 一起进 assets。
+       */
+      monacoAssets({ emit: !hosted }),
       // 首屏启动屏的 logo（见 bootSplashLogo）：构建 / dev 都要先换上
       bootSplashLogo(),
       // hosted 版挂上 PWA 头（manifest / 图标），APK 版不挂 —— 见 hostedPwaHead 的说明

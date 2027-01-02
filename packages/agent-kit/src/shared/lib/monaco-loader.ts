@@ -4,7 +4,7 @@
  * - web（http）下用绝对路径 `/monaco-editor/vs`；
  * - 桌面端是 `file://` 加载（`loadFile`），绝对路径会被解析成文件系统根
  *   （`file:///C:/monaco-editor/...`）→ `ERR_FILE_NOT_FOUND`，必须相对 index.html 解析
- *   （`public/monaco-editor` 会随构建拷到 renderer 产物旁边）；
+ *   （构建产物会由 `scripts/monaco-assets.mjs` 写到 renderer 产物旁边的 `monaco-editor/`）；
  * - 若以后 web 配了 basePath，`/monaco-editor/vs` 这里要跟着加前缀。
  *
  * 抽成独立模块是为了让「启动预热」（`useMonacoWarmup`）也能设：预热只 import
