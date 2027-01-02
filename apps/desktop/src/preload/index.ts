@@ -124,8 +124,16 @@ const windowBridge: DesktopWindowBridge = {
   }
 }
 
-// 挂件窗口不暴露退出、更新、远程访问及主窗口控制等桌面管理接口。
+// 挂件窗口 / 悬浮命令面板都只暴露自己那一小块能力，不拿主窗口管理接口。
+const launcherBridge = {
+  widgetKey: null,
+  launcher: true,
+  launcherHide: windowBridge.launcherHide,
+  launcherCommand: windowBridge.launcherCommand,
+  launcherVisible: windowBridge.launcherVisible,
+  onLauncherShown: windowBridge.onLauncherShown
+}
 contextBridge.exposeInMainWorld('fizzWindow', widgetArg ? {
   widgetKey: windowBridge.widgetKey, widgetRequest: windowBridge.widgetRequest,
   widgetInfo: windowBridge.widgetInfo, onWidget: windowBridge.onWidget
-} : windowBridge)
+} : launcherArg ? launcherBridge : windowBridge)

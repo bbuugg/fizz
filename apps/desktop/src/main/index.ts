@@ -964,17 +964,16 @@ void app.whenReady().then(() => {
   // 传输桥先注册：窗口一加载就可能发请求
   registerAgentTransportIpc()
   registerWindowIpc()
-  registerDesktopWidgets(() => mainWindow, sharedWebPreferences, loadRenderer)
+  const desktopWindows = registerDesktopWidgets(() => mainWindow, sharedWebPreferences, loadRenderer)
   // 屏幕共享：不注册 handler 时 getDisplayMedia 会直接抛 NotSupportedError: Not supported
   installDisplayMediaPicker({ getParentWindow: () => mainWindow })
   createTray()
   // 后端装配失败不阻塞 UI（渲染端只会看到请求报错），与根应用一致
   void backendManager.start()
   createWindow()
-  // 悬浮命令面板（Alt+Space）：全局快捷键 + 独立透明小窗；动作转发给主窗口执行
+  // 悬浮命令面板（Alt+Space）：作为宿主内置窗口注册到同一个桌面窗口管理器
   registerDesktopLauncher({
-    preferences: sharedWebPreferences,
-    load: loadRenderer,
+    windows: desktopWindows,
     revealMain: showMainWindow,
     getMainWindow: () => mainWindow,
     isQuitting: () => quitting
