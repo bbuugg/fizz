@@ -1,1 +1,0 @@
-var e;function t(t){e=t}var n={success:t=>e?.success(t),error:t=>e?.error(t),info:t=>e?.info(t),warning:t=>e?.warning(t)};Object.defineProperty(exports,"n",{enumerable:!0,get:function(){return n}}),Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return t}});

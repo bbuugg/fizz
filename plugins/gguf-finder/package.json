@@ -1,7 +1,0 @@
-{
-  "private": true,
-  "devDependencies": {
-    "dompurify": "3.5.0",
-    "marked": "14.0.0"
-  }
-}

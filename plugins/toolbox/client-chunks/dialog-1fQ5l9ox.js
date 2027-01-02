@@ -1,1 +1,0 @@
-let e=require("@fizz/plugin-sdk/components/dialog");const t=require("./utils-BoUwLAWd.js"),n=require("./jsx-runtime-BeDa4FqA.js");function r({className:r,...i}){return n.n(e.DialogContent,{...i,className:t.t(`fizz-toolbox-portal`,r)})}Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return r}});
