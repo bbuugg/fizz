@@ -1,8 +1,0 @@
-{
-  "name": "fizz-plugin-multi-emulator",
-  "version": "1.8.2",
-  "private": true,
-  "scripts": {
-    "build": "vite build"
-  }
-}

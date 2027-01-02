@@ -11,9 +11,9 @@ const arch = { arm64: ['aarch64', 'arm64-v8a'], amd64: ['x86_64', 'x86_64'] }[pr
 if (!arch) throw new Error('运行环境只支持 arm64 / amd64')
 const [termuxArch, abi] = arch
 const packages = [
-  ['proot', '5.1.107.106', 'p', {
-    aarch64: '0ac16044ed235e085e9f18ad834ae96220ef46d60a81449b60a65aa18de7c5fa',
-    x86_64: 'e7d830fac451b3af5de9b86fb1aa593d6b63cd3c31794b794342f80347e60dfc'
+  ['proot', '5.1.107.107', 'p', {
+    aarch64: '5436ecca1fa271ec1dfb8e48dd5df9bd2a6eba4e29c7f5066a07bddc7906beb3',
+    x86_64: '0a50677953d87827cd24dc7c049496dc5fdd823656096cac74630b2a7ca32f93'
   }],
   ['libtalloc', '2.6.0', 'libt', {
     aarch64: '9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d',
@@ -65,7 +65,7 @@ for (const pkg of inspected) {
   for (const [name, content] of Object.entries(pkg.notices)) await writeFile(`notices/${name}`, content)
 }
 await writeFile('notices/SOURCES.txt', `Android launcher components (run as separate processes):
-PRoot 5.1.107.106, GPL-2.0: https://github.com/termux/proot/tree/v5.1.107.106
+PRoot 5.1.107.107, GPL-2.0: https://github.com/termux/proot/tree/v5.1.107.107
 libtalloc 2.6.0, LGPL-3.0-or-later: https://download.samba.org/pub/talloc/talloc-2.6.0.tar.gz
 libandroid-shmem 0.7, BSD-3-Clause: https://github.com/termux/libandroid-shmem/tree/v0.7
 Termux build recipes and Android patches: https://github.com/termux/termux-packages
