@@ -1,5 +1,5 @@
 /**
- * 远端工作区的 git 执行器：把 `@fizz/git` 的 `GitExec` 实现成「在 SSH 主机上跑 git」。
+ * 远端工作区的 git 执行器：把 `@fizz/workspace/git` 的 `GitExec` 实现成「在 SSH 主机上跑 git」。
  *
  * 命令仍然是普通的 `git <args>` —— 与 localGitExec 完全同一批参数，差异只有四处：
  * - 每条参数逐段单引号转义（远端 exec 收的是整条命令字符串，不转义等于开了注入口）；
@@ -15,11 +15,11 @@
  * 字符；面板本来就会对 diff（400k）与改动列表（2000 条）做截断，这里只防内存爆掉。
  * 超时沿用面板口径（300 秒），`pruneRemoteRefs` 这类列表路径会显式传更短的超时。
  */
-import type { GitExec, GitRun } from '@fizz/git'
+import type { GitExec, GitRun } from '@fizz/workspace/git'
 import { remoteExecService } from './exec'
 import { shellQuote } from './remote-command'
 
-/** 与 packages/git 的 GIT_TIMEOUT_MS 对齐（面板命令都允许这么久） */
+/** 与 packages/workspace/src/git 的 GIT_TIMEOUT_MS 对齐（面板命令都允许这么久） */
 const GIT_TIMEOUT_MS = 300_000
 
 /** 单条输出流的缓存上限 */

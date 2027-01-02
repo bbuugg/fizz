@@ -1,6 +1,6 @@
 /** 防回归：状态接口把暂存 / 更改两组统计送到客户端；子目录工作区、本地与 SSH 共用执行器和文件后端。全程 mock，无真实 Git / SFTP。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GitStatusResult } from '@fizz/git'
+import type { GitStatusResult } from '@fizz/workspace/git'
 
 const mock = vi.hoisted(() => ({
   workspace: { id: 'ws', path: '/repo/src', remote: { hostId: 'ssh' } },

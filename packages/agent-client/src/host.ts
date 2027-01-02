@@ -121,7 +121,7 @@ export interface ZmodemFile {
  * ZMODEM 传文件的三个「碰本机文件系统」的动作。**归宿主**，因为它必须落在
  * 用户手边那台机器上：
  *
- * - desktop：Electron 系统对话框（主进程 IPC，见 `agent-host/src/transport-ipc.ts`），
+ * - desktop：Electron 系统对话框（主进程 IPC，见 `apps/desktop/src/host/transport-ipc.ts`），
  *   保存位置是真实绝对路径；
  * - web：浏览器自己的能力 —— 选文件用 `<input type="file">`，保存用 Blob + `<a download>`
  *   （浏览器里**没有路径概念**，`askSavePath` 退化成「用清理过的文件名当落点」，

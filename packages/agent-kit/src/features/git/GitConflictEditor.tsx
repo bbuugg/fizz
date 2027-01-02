@@ -1,7 +1,7 @@
 /** 三方输入只读，合并结果用可编辑的 Monaco DiffEditor（对比当前侧或传入侧）；带指纹校验后保存并暂存，绝不自动继续合并。 */
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import type { GitConflictContent, GitWorkbenchAction } from '@fizz/git'
+import type { GitConflictContent, GitWorkbenchAction } from '@fizz/workspace/git'
 import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'

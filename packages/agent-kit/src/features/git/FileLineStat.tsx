@@ -1,5 +1,5 @@
 /** 历史提交、暂存、更改三份文件列表共用的行数展示；未知时不拿零行冒充。 */
-import type { GitLineStat } from '@fizz/git'
+import type { GitLineStat } from '@fizz/workspace/git'
 import { t } from '@fizz/i18n'
 
 export function FileLineStat({ stat }: { stat?: GitLineStat }) {

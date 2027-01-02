@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { GitImageDiff } from '@fizz/git'
+import type { GitImageDiff } from '@fizz/workspace/git'
 import { GitImageDiffView, type GitImageDiffSource } from './GitImageDiffView'
 import { FileDiffView } from './FileDiffView'
 

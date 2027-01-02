@@ -10,7 +10,7 @@
  * 判定只看 `VITE_DEV_SERVER_URL`（`scripts/dev.mjs` 注入）：`electron .` 直接跑构建产物
  * 时没有这个变量，仍与安装版共用 profile —— 那是「本机试运行」，语义上就该是同一个应用。
  *
- * ⚠️ 必须在 `@fizz/agent-host` 之前求值：`agent-host/env` 在模块初始化阶段就把
+ * ⚠️ 必须在 `src/host` 之前求值：`src/host/env.ts` 在模块初始化阶段就把
  * `FIZZ_DATA_DIR` 定下来（见 index.ts 的第一条 import，不要调整顺序）。
  */
 import { join } from 'node:path'

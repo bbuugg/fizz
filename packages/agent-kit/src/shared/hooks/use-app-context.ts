@@ -19,7 +19,7 @@
  * 单视图时那层状态唯一的作用是让每个入口都多写一句 `setActiveView('chat')`。
  */
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
-import type { ShellDetectResult } from '@fizz/shells'
+import type { ShellDetectResult } from '@fizz/workspace/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'

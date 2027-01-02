@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowLeft, ArrowRight, CloudDownload, List, ListTree, MoreHorizontal, Network, RefreshCw, Settings, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import type { GitActionInput, GitBranchesResult, GitCommit, GitOperationState, GitStashEntry, GitStatusResult } from '@fizz/git'
+import type { GitActionInput, GitBranchesResult, GitCommit, GitOperationState, GitStashEntry, GitStatusResult } from '@fizz/workspace/git'
 import { Alert, AlertTitle } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@fizz/ui/dropdown-menu'

@@ -198,12 +198,11 @@ server 是 Hono，Next 风格的 `route.ts` 文件按路径自动挂载——加
 
 | 位置 | 职责 |
 | --- | --- |
-| `packages/contracts` | 领域类型与 HTTP/SSE 契约，零运行时依赖 |
-| `packages/workspace` | JSON 存储、会话真源、领域逻辑 |
+| `packages/workspace` | JSON 存储、会话真源、领域逻辑，含 git worktree 与 shell 探测 |
 | `packages/agent` | 模型解析、流式循环、上下文压缩、子智能体 |
 | `packages/tools` | 工作区工具，外加 MCP / ACP / 浏览器 / 项目工具集 |
-| `packages/skills` `plugin` `mcp` `acp` `git` `shells` `win-sandbox` | 技能、插件、MCP、外部 Agent、worktree、shell 探测、Windows 沙箱 |
-| `packages/agent-client` `agent-kit` `agent-ui` `ui` `i18n` | 宿主契约、共用外壳、业务面板、无状态原语、中英文案 |
+| `packages/skills` `plugin` `mcp` `acp` `win-sandbox` | 技能、插件、MCP、外部 Agent、Windows 沙箱 |
+| `packages/agent-client` `agent-kit` `ui` `i18n` | 宿主契约、共用外壳、业务面板、无状态原语、中英文案 |
 | `apps/server` | Hono、SSE、WebSocket、同源托管网页 |
 | `apps/web` `apps/desktop` `apps/mobile` `apps/extension` | 浏览器、Electron、Capacitor 安卓、Chrome 扩展壳 |
 

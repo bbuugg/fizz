@@ -2,10 +2,10 @@
  * Git 设置弹窗的纯数据逻辑（无 React）：把服务端返回的三层配置变成每个作用域一份草稿，
  * 再把草稿与初始值做差得到要提交的更新。
  *
- * 键表在这里用 `Record<GitConfigKey, true>` 写全：`@fizz/git` 增删白名单键时类型检查会立刻报错，
- * 又不需要在前端运行时引入整个 `@fizz/git`（它带 simple-git / Node 依赖，只能 type-only 引）。
+ * 键表在这里用 `Record<GitConfigKey, true>` 写全：`@fizz/workspace/git` 增删白名单键时类型检查会立刻报错，
+ * 又不需要在前端运行时引入整个 `@fizz/workspace/git`（它带 simple-git / Node 依赖，只能 type-only 引）。
  */
-import type { GitConfigKey, GitConfigResult, GitConfigScope, GitConfigUpdate } from '@fizz/git'
+import type { GitConfigKey, GitConfigResult, GitConfigScope, GitConfigUpdate } from '@fizz/workspace/git'
 
 const CONFIG_KEYS: Record<GitConfigKey, true> = {
   'user.name': true,

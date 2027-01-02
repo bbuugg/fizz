@@ -9,8 +9,8 @@
  * 只允许选择服务端重新扫描得到的目录。
  */
 import { scanProjectWorktrees } from '@/lib/server/projects'
-import type { WorktreeLoadInput } from '@fizz/git'
-import { WORKTREE_IDENTIFIER_RE } from '@fizz/git/worktree-id'
+import type { WorktreeLoadInput } from '@fizz/workspace/git'
+import { WORKTREE_IDENTIFIER_RE } from '@fizz/workspace/git/worktree-id'
 import { domain } from '@/lib/server/state'
 import { remoteUnsupported } from '@/lib/server/remote-guard'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'

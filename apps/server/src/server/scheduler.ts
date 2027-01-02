@@ -36,7 +36,7 @@ import { appLog, startTriggerRun, type TriggerRunWriter } from '@fizz/workspace'
 import { realpath, stat } from 'node:fs/promises'
 import { resolveInside } from '@fizz/workspace/workspace'
 import { createLocalBackend, resolveShellSpawn } from '@fizz/tools'
-import { maskRepoUrl } from '@fizz/git'
+import { maskRepoUrl } from '@fizz/workspace/git'
 import { startBackgroundTask, type BackgroundTaskLogger } from './background-tasks'
 import { validateTriggerAction, scriptCommand } from './trigger-actions'
 

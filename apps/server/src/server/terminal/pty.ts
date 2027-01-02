@@ -9,7 +9,7 @@ import { sendAgentMessage, serializeAgentInput } from './agent-input'
 import { homedir } from 'node:os'
 import * as pty from 'node-pty'
 import { appLog, killPtyTree, startTerminalTranscript } from '@fizz/workspace'
-import { resolveShell } from '@fizz/shells'
+import { resolveShell } from '@fizz/workspace/shells'
 import {
   applyTerminalHookEvent,
   getTerminalAgentStatus,
@@ -80,7 +80,7 @@ let globalClaudeHookReady = false
 /**
  * 连**整棵进程树**一起收掉（实现在 `@fizz/workspace` 的 `host-process.ts`）。
  *
- * 这里曾经自己写了一份，而 desktop 的 `agent-host/pty.ts` 只调了 `IPty.kill()`（只杀 shell）
+ * 这里曾经自己写了一份，而 desktop 的 `src/host/pty.ts` 只调了 `IPty.kill()`（只杀 shell）
  * —— 于是 `npx vite --port 30000` 这类**前台子进程**在桌面上「停不下来」。两份实现合成
  * 一处之后，两边都按树杀：Windows `taskkill /T /F`、POSIX 先 SIGHUP 整组再升级 SIGKILL。
  */

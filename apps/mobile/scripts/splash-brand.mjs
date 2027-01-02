@@ -20,7 +20,7 @@
 export const SPLASH_LOGO_DP = 128
 
 /**
- * 启动屏底色：与 `ui-tokens` 的 `--background` 同值（亮 `oklch(1 0 0)` / 暗
+ * 启动屏底色：与 `@fizz/ui` 的 `--background` 同值（亮 `oklch(1 0 0)` / 暗
  * `oklch(0.145 0 0)`），也就是 App 界面本身的底色 —— 启动屏和它后面那一屏必须是同一个颜色。
  *
  * ## 为什么要分亮暗两份（以前只有暗色，是个 bug）

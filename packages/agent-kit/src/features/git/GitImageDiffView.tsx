@@ -1,7 +1,7 @@
 /** 图片专用 diff：并排 / 单侧、透明底、原尺寸与全屏缩放；SVG 永远作为 img 资源而非可执行文档。 */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Columns2, FileImage, PanelLeft, PanelRight, RefreshCw } from 'lucide-react'
-import type { GitImageDiff, GitImageSide } from '@fizz/git'
+import type { GitImageDiff, GitImageSide } from '@fizz/workspace/git'
 import { Button } from '@fizz/ui/button'
 import { ImageViewer } from '@fizz/ui/image-viewer'
 import { Spinner } from '@fizz/ui/spinner'

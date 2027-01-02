@@ -1,6 +1,6 @@
 /** 防回归：文件暂存后再从工作区删除，已暂存组也不能显示「打开文件」入口。 */
 import { describe, expect, it } from 'vitest'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { gitChangeOpenPath, repoPathOpenPath } from './open-file-policy'
 
 describe('gitChangeOpenPath', () => {

@@ -224,11 +224,11 @@ The server is Hono with Next-style `route.ts` files mounted by path — adding a
 
 | Path | Role |
 | --- | --- |
-| `packages/workspace` | JSON storage, session source of truth, domain logic and domain types |
+| `packages/workspace` | JSON storage, session source of truth, domain logic and domain types, git worktree layer, shell detection |
 | `packages/agent` | Model resolution, streaming loop, context compaction, subagents |
 | `packages/tools` | Workspace tools plus MCP / ACP / browser / project tool sets |
-| `packages/skills` `plugin` `mcp` `acp` `git` `shells` `win-sandbox` | Skills, plugins, MCP, external agents, worktrees, shell detection, Windows sandbox |
-| `packages/agent-client` `agent-kit` `agent-ui` `ui` `i18n` | Host contract + shared HTTP endpoints, shared shell, panels, primitives, EN/ZH copy |
+| `packages/skills` `plugin` `mcp` `acp` `win-sandbox` | Skills, plugins, MCP, external agents, Windows sandbox |
+| `packages/agent-client` `agent-kit` `ui` `i18n` | Host contract + shared HTTP endpoints, shared shell, panels, primitives, EN/ZH copy |
 | `apps/server` | Hono, SSE, WebSocket, same-origin web hosting |
 | `apps/web` `apps/desktop` `apps/mobile` `apps/extension` | Browser, Electron, Capacitor Android and Chrome extension shells |
 

@@ -12,9 +12,7 @@
   "dependencies": {
     "@fizz/agent-client": "*",
     "@fizz/agent-kit": "*",
-    "@fizz/shells": "*",
     "@fizz/ui": "*",
-    "@fizz/ui-tokens": "*",
     "lucide-react": "^1.48.0",
     "react": "^19.3.0",
     "react-dnd": "^16.0.1",

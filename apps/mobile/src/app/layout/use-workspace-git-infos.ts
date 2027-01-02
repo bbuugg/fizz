@@ -6,7 +6,7 @@
  * 会话行第三行由 `conversationRowMeta` 先取分支，再回落到模型名。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { GitStatus } from '@fizz/git'
+import type { GitStatus } from '@fizz/workspace/git'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { WorkspaceGitInfo } from '@fizz/agent-kit/features/chat/workspace-git-line'
 import { subscribeWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'

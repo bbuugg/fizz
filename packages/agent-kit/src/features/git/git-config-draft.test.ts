@@ -1,6 +1,6 @@
 /** 防回归：Git 设置草稿只提交真正变化的键；清空 = 该作用域取消设置（null），并只在变化时提交。 */
 import { describe, expect, it } from 'vitest'
-import type { GitConfigResult } from '@fizz/git'
+import type { GitConfigResult } from '@fizz/workspace/git'
 import { buildGitConfigUpdates, gitConfigDraftFrom, hasGitIdentity } from './git-config-draft'
 
 const snapshot: GitConfigResult = {

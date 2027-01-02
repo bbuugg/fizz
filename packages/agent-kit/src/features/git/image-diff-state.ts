@@ -1,5 +1,5 @@
-/** 图片 diff 的格式与刷新判据；不把 @fizz/git 的运行时代码引进浏览器。 */
-import type { GitImageDiff, GitImageSide } from '@fizz/git'
+/** 图片 diff 的格式与刷新判据；不把 @fizz/workspace/git 的运行时代码引进浏览器。 */
+import type { GitImageDiff, GitImageSide } from '@fizz/workspace/git'
 
 export function isImageDiffPath(path: string): boolean {
   return /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|apng|tiff?)$/i.test(path)

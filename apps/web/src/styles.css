@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fizz/ui-tokens/index.css";
+@import "@fizz/ui/styles.css";
 
 /* Streamdown 的工具类生成：类名只在它的 dist 里，而 Turbopack（next dev / next build
    默认管线）会静默忽略指向 node_modules 的 @source（独立 postcss 管线不忽略）——
@@ -32,7 +32,7 @@
  * ════ 模态遮罩铺满整屏 + 浮层顶部让位（web） ════
  *
  * `--overlay-top` 是 Dialog / AlertDialog / Sheet / Drawer 那层遮罩的上沿（定义见
- * `@fizz/ui-tokens` 的 tokens.css，默认 = 顶栏下沿）。web 与 desktop 都覆盖成 `0px`：
+ * `@fizz/ui` 的 tokens.css，默认 = 顶栏下沿）。web 与 desktop 都覆盖成 `0px`：
  * 弹窗打开时整屏压暗，连标题栏 / 面板标签栏一起盖住，避免弹窗打开还能切面板。
  * 手机端与扩展吃默认值（= 安全区），仍是整屏。
  *
@@ -119,7 +119,7 @@
   }
 }
 
-/* ════ 以下从 agent-ui/styles.css 迁入：旧项目的观感覆盖 ════ */
+/* ════ 以下为旧项目的观感覆盖 ════ */
 
 /* 桌面软件式全屏高度链：html/body 钉满视口。
 

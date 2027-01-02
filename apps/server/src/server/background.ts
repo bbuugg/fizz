@@ -3,7 +3,7 @@
  * 工作区目录巡检、SSH 隧道、容器型项目的公网入口。
  *
  * 为什么抽出来：这些服务过去只在独立服务入口（`index.ts`）启动；桌面端的进程内后端
- * （`@fizz/agent-host` 的 `BackendManager`）只装配了 Hono 应用 —— 同一份路由代码，
+ * （`apps/desktop/src/host` 的 `BackendManager`）只装配了 Hono 应用 —— 同一份路由代码，
  * 却**没有任何后台服务在跑**，定时任务建了永远不触发。抽成共享模块后两个形态各自调一次。
  *
  * 幂等：每个 start 内部自带防重入（调度器的 `started` 标记 / supervisor 的定时器句柄 /
@@ -61,7 +61,7 @@ export function startBackgroundServices(): void {
   // `configureDockerConnection` 会把单例与探测缓存清掉，下一次就是正确的连接。
   //
   // ⚠️ 动态 import：`state` 带顶层 await 打开数据存储，静态引它会拖住整个主进程的求值
-  // （与 agent-host/manager.ts 里那条注释同一个理由）。
+  // （与 apps/desktop/src/host/manager.ts 里那条注释同一个理由）。
   run('docker-connection', () =>
     Promise.all([import('./state'), import('./lib/docker')]).then(
       ([{ domain }, { configureDockerConnection }]) => {

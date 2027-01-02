@@ -2,12 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('node:fs/promises', () => ({ mkdir: vi.fn(), mkdtemp: vi.fn(async () => '/plugins/.preview-test'), readdir: vi.fn(async () => []), stat: vi.fn(), rm: vi.fn() }))
-vi.mock('@fizz/git', () => ({ cloneRepo: vi.fn(async () => ({ code: 0 })), gitOrThrow: vi.fn(async () => 'abc123\n'), maskRepoUrl: (text: string) => text }))
+vi.mock('@fizz/workspace/git', () => ({ cloneRepo: vi.fn(async () => ({ code: 0 })), gitOrThrow: vi.fn(async () => 'abc123\n'), maskRepoUrl: (text: string) => text }))
 vi.mock('@fizz/plugin/loader', () => ({ readPluginManifest: vi.fn(async () => ({ manifest: { id: 'demo', name: 'Demo', version: '1.2.0', description: 'Demo plugin', icon: 'data:image/png;base64,AA==' } })) }))
 vi.mock('./plugin-roots', () => ({ serverPluginRoots: () => [{ dir: '/plugins' }] }))
 
 import { readdir, rm, stat } from 'node:fs/promises'
-import { cloneRepo } from '@fizz/git'
+import { cloneRepo } from '@fizz/workspace/git'
 import { readPluginManifest } from '@fizz/plugin/loader'
 import { discardGitPluginPreview, leaseGitPluginPreview, previewGitPlugin } from './plugin-git-preview'
 

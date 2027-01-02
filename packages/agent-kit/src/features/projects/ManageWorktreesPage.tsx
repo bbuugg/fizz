@@ -16,7 +16,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { Check, FolderOpen, Loader2, RefreshCw } from 'lucide-react'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { WorkspaceDeleteInput } from '@fizz/workspace'
-import type { WorktreeScanEntry } from '@fizz/git'
+import type { WorktreeScanEntry } from '@fizz/workspace/git'
 import { Button } from '@fizz/ui/button'
 import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'

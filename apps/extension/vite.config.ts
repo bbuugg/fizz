@@ -149,6 +149,7 @@ export default defineConfig({
       // 手机专属 UI 副本（逐条展开）。`@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成
       // **底部抽屉**（与 `apps/mobile/vite.config.ts` 同一套替换规则）
       ...withMobileModals(moduleAliases('src/ui', '@fizz/ui')),
+      '@fizz/ui/styles.css': resolve(REPO_ROOT, 'packages/ui/src/styles/index.css'),
       '@fizz/ui': resolve(MOBILE_ROOT, 'src/ui/index.ts'),
 
       // 客户端能力层（API + 宿主契约 + 浏览器兜底）

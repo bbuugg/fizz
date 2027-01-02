@@ -213,7 +213,7 @@ import {
 } from "@fizz/agent-kit/shared/components/RowAction";
 import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import type { ContainerProjectState, ContainerProjectsSnapshot } from "@fizz/workspace/container-types";
-import type { GitStatus } from "@fizz/git";
+import type { GitStatus } from "@fizz/workspace/git";
 import { useRecoveringConversations, useRunningConversations } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useAgentStore } from "@fizz/agent-kit/shared/lib/stores/agent-store";

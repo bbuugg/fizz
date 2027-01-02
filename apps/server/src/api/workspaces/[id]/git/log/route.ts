@@ -6,7 +6,7 @@ import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
-import { gitLog, type GitLogResult } from '@fizz/git'
+import { gitLog, type GitLogResult } from '@fizz/workspace/git'
 
 export async function GET(
   request: Request,
@@ -26,7 +26,7 @@ export async function GET(
   const rawSkip = Number(url.searchParams.get('skip') ?? 0)
   const skip = Number.isFinite(rawSkip) ? Math.max(0, Math.trunc(rawSkip)) : 0
 
-  // %aI 是作者时间的严格 ISO 8601；自定义 format 里的字段由 @fizz/git 的 parseLogOutput 切。
+  // %aI 是作者时间的严格 ISO 8601；自定义 format 里的字段由 @fizz/workspace/git 的 parseLogOutput 切。
   // 空仓库（unborn HEAD）上 git log 会失败 —— gitLog 按空列表返回，与旧实现一致
   const commits = await gitLog(root, limit, exec, skip)
   return Response.json({ commits } satisfies GitLogResult)

@@ -1,5 +1,5 @@
 /** Git 工作台的按需只读数据。写操作仍只有 action + 后台任务一条路径。 */
-import { readGitWorkbench, type GitWorkbenchQuery } from '@fizz/git'
+import { readGitWorkbench, type GitWorkbenchQuery } from '@fizz/workspace/git'
 import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage, repoBackendFor } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'

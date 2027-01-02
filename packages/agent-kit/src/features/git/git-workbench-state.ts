@@ -1,5 +1,5 @@
 /** 纯状态：文件 / diff 来源是数据，不是新的标签身份。 */
-import type { GitChange, GitCommit } from '@fizz/git'
+import type { GitChange, GitCommit } from '@fizz/workspace/git'
 export type GitPreviewTarget =
   | { kind: 'local'; path: string; staged: boolean; deleted?: boolean; untracked?: boolean; openPath?: string }
   | { kind: 'compare'; path: string; from: string; to: string; deleted?: boolean }

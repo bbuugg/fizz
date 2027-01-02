@@ -8,7 +8,7 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { ChangeRow } from './ChangeRow'
 
 // SSR 下 useLayoutEffect 只报警告；换成 useEffect 让输出干净（与 GitHistory.test 同款处理）

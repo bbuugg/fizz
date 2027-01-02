@@ -3,10 +3,10 @@
  *
  * 这里只放**零件**：消息渲染、会话列表、终端、文件树、流程画布、设置页……
  * **不放装配好的 `<App>`** —— 外壳（侧栏 + 主区域 + 活动栏怎么拼）属于各宿主自己的
- * `apps/<端>/src/(app|renderer/app)`（P4 之后每个端各写一份，原 `packages/agent-ui` 已删除）。
+ * `apps/<端>/src/(app|renderer/app)`（每个端各写一份）。
  *
  * 数据层（`@fizz/agent-client`）在它下面，界面原语（`@fizz/ui`）也在它下面；
- * 本包**不得**反向依赖 `agent-host` / `apps`（`check-boundaries` 的
+ * 本包**不得**反向依赖 `apps`（`check-boundaries` 的
  * `kit-no-upward` 会拦）。
  *
  * 下面这批导出是**给宿主用的公共 API**（不只是给 app-shell 内部用）：desktop 的自绘

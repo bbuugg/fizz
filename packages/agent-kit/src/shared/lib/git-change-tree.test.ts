@@ -1,6 +1,6 @@
 /** 防回归：变更列表摊平后顺序与树状递归一致，折叠目录的子节点不出现；平铺不带目录行。 */
 import { describe, expect, it } from 'vitest'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { changeListRows } from './git-change-tree'
 
 function change(path: string): GitChange {

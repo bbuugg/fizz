@@ -2,7 +2,7 @@
  * 宿主进程（PTY 里跑着 shell）的**整棵进程树**的收掉方式。
  *
  * 为什么集中在这一处：仓库里有**两份** PTY 实现 —— `apps/server` 的
- * `openTerminalSession`（web 端打 `/api/terminal`）与 `packages/agent-host` 的
+ * `openTerminalSession`（web 端打 `/api/terminal`）与 `apps/desktop/src/host` 的
  * `openPtySession`（桌面端本机终端）。它们各自手写过一份「怎么杀」，其中 desktop 那份
  * 只调了 `IPty.kill()`（杀 shell 自己），于是 `npx vite --port 30000` 这种**前台子进程**
  * 会活下来 —— 用户报的「手动停止都停不下来」「端口还占着」。

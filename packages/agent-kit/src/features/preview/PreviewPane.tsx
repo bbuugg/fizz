@@ -207,7 +207,7 @@ function LoadingVeil({ loading }: { loading: boolean }): ReactElement {
       {/*
         自绘的「呼吸 + 三点」加载符（不用 spinner 的 Lucide 转圈）：外圈一圈主色辉光
         慢慢胀缩，里面三个点错峰上浮 —— 与对话里的 `TypingBubble` 同一套令牌
-        （`--animate-preview-*`，见 `@fizz/ui-tokens` 的 theme.css）。
+        （`--animate-preview-*`，见 `@fizz/ui` 的 theme.css）。
       */}
       <span className="relative inline-flex size-9 items-center justify-center">
         <span className="absolute inset-0 rounded-full bg-primary/10 animate-preview-halo" />

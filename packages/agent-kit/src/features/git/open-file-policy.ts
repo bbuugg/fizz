@@ -1,5 +1,5 @@
 /** Git 行内「打开文件」的路径判据：在「仓库相对」与「工作区相对」之间互转。 */
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { workspaceRelativePath } from '@fizz/agent-kit/shared/lib/workspace-path'
 
 /** 仓库相对路径转文件面板使用的工作区相对路径。 */

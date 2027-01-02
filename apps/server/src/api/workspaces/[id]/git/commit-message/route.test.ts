@@ -18,7 +18,7 @@ vi.mock('@/app/api/_lib/auth', () => ({
   jsonError: (status: number, error: string) => Response.json({ error }, { status })
 }))
 vi.mock('@fizz/tools', () => ({ cleanLogLine: (line: string) => line }))
-vi.mock('@fizz/git', () => ({ stagedContext: mock.staged }))
+vi.mock('@fizz/workspace/git', () => ({ stagedContext: mock.staged }))
 vi.mock('@fizz/agent', () => ({
   resolveModel: () => 'resolved',
   generateGitCommitMessage: mock.generate,

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { GitConfigKey, GitConfigResult, GitConfigScope } from '@fizz/git'
+import type { GitConfigKey, GitConfigResult, GitConfigScope } from '@fizz/workspace/git'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,

@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react'
 import { ClipboardPaste, Copy, History, ScrollText, Sparkles, SquareTerminal } from 'lucide-react'
-import type { ShellDetectResult } from '@fizz/shells'
+import type { ShellDetectResult } from '@fizz/workspace/shells'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import {
   setTerminalCommandHistoryEnabled,

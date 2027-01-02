@@ -1,7 +1,7 @@
 /** 防回归：图片比较复用只读 Git 查询和选仓库/远端 backend，不另开无鉴权媒体旁路。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({ read: vi.fn(), exec: vi.fn(), backend: {}, workspace: { id: 'ws', path: '/remote/project', remote: { hostId: 'host' } } }))
-vi.mock('@fizz/git', () => ({ readGitWorkbench: state.read }))
+vi.mock('@fizz/workspace/git', () => ({ readGitWorkbench: state.read }))
 vi.mock('@/lib/server/state', () => ({ domain: { getWorkspace: () => state.workspace } }))
 vi.mock('@/lib/workspace-repo', () => ({ gitExecFor: () => state.exec, repoBackendFor: () => state.backend, notRepoMessage: () => 'not repo' }))
 vi.mock('@/lib/git-repositories', () => ({ selectedRoot: async () => '/remote/project/nested' }))

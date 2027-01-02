@@ -2,10 +2,10 @@
  * desktop 的 preload：暴露 Agent 传输桥 + 窗口桥两个对象。
  *
  * `contextIsolation: true` 下渲染端拿不到 `ipcRenderer`，所有与主进程的往来都必须
- * 经过这里暴露的纯函数（见 packages/agent-host/src/preload.ts）。
+ * 经过这里暴露的纯函数（见 src/host/preload.ts）。
  */
 import { contextBridge, ipcRenderer } from 'electron'
-import { createAgentTransportBridge } from '@fizz/agent-host/preload'
+import { createAgentTransportBridge } from '../host/preload'
 import {
   WINDOW_IPC,
   type AppUpdateStatus,

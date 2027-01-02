@@ -6,7 +6,7 @@
  *
  * 这是给人在浏览器里开一个独立工作树的普通项目,与容器型项目(系统分配的目录)无关。
  */
-import type { WorktreeInput } from '@fizz/git'
+import type { WorktreeInput } from '@fizz/workspace/git'
 import { createWorktree, projectError, scanProjectWorktrees } from '@/lib/server/projects'
 import { domain } from '@/lib/server/state'
 import { remoteUnsupported } from '@/lib/server/remote-guard'

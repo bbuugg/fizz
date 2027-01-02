@@ -26,7 +26,7 @@ import {
 } from '@fizz/agent-kit/features/git/file-row-scroll'
 import { changeTreeIndent } from '@fizz/agent-kit/shared/lib/git-change-tree'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 
 /** git 状态码 → 人话（鼠标悬停时显示） */
 const STATUS_LABEL: Record<string, string> = {

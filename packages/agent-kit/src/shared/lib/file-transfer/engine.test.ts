@@ -9,7 +9,7 @@
  *    `ul-${Date.now()}-${name}` 这种每片都不同的临时 key，`POST /api/sftp/abort`
  *    永远命中不了：取消只剩「客户端不发下一片」，远端还留着半份文件。
  * 2. **分片循环不看 `signal.aborted`** —— desktop 的 IPC 桥不转发 `AbortSignal`
- *    （`agent-host/src/transport-ipc.ts`），那边 `abort()` 对已经发出去的那一片是空转，
+ *    （`apps/desktop/src/host/transport-ipc.ts`），那边 `abort()` 对已经发出去的那一片是空转，
  *    取消只能等整份文件传完。
  *
  * 只 mock store（引擎从 `useAgentStore.getState()` 取 api 与写入方法），**不** mock 传输

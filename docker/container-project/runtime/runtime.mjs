@@ -2599,12 +2599,12 @@ var init_model_messages = __esmMin((() => {
 	MAX_INLINE_TOTAL_BYTES = 0xf00000;
 	MAX_ATTACHMENT_TEXT_CHARS = 1e5;
 }));
-// packages/shells/src/shells.ts
+// packages/workspace/src/shells.ts
 /**
 * 本地可用 shell 的探测与解析（**Node 专用**，零运行时依赖）。
 *
 * 历史位置说明：这份代码原先在 contracts（当时「桌面主进程不能静态 import 内核」的
-* 折中），包化后独立成 `@fizz/shells`——终端（app 侧 `lib/server/terminal/`）与
+* 折中），并入 `@fizz/workspace/shells` 后——终端（app 侧 `lib/server/terminal/`）与
 * agent 工具集（`@fizz/tools`）共用同一份判定，谁也不欠谁。
 *
 * 只做**只读探测**：按平台在固定安装位置与 PATH 上找可执行文件，绝不启动任何进程 ——

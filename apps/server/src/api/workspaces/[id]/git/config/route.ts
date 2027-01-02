@@ -3,7 +3,7 @@
  * GET  /api/workspaces/:id/git/config
  * POST /api/workspaces/:id/git/config  body: GitConfigSaveInput
  *
- * 配置键只认 `@fizz/git` 的白名单（见 config.ts），原始配置里的远端凭据等不会下发给前端。
+ * 配置键只认 `@fizz/workspace/git` 的白名单（见 config.ts），原始配置里的远端凭据等不会下发给前端。
  * 写操作与 `git action` 共用同一把仓库写锁（同一 common-dir 含 worktree 一起串行）。
  */
 import {
@@ -14,7 +14,7 @@ import {
   type GitConfigSaveInput,
   type GitConfigScope,
   type GitConfigUpdate
-} from '@fizz/git'
+} from '@fizz/workspace/git'
 import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'

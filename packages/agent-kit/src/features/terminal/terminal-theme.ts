@@ -12,7 +12,7 @@ import { toHex } from '@fizz/agent-kit/shared/hooks/useColorTheme'
  * 读一个 CSS 变量并换算成 xterm 认得的颜色。
  *
  * ⚠️ **必须换算，不能把变量原值直接喂给 xterm**：本项目主题变量是 `oklch(...)`
- * （`packages/ui-tokens/src/themes.css`），xterm 自带的颜色解析只认 hex / `rgb()` /
+ * （`packages/ui/src/styles/themes.css`），xterm 自带的颜色解析只认 hex / `rgb()` /
  * `hsl()` / 具名色 —— 喂 `oklch()` 进去**不报错**，它内部解析失败后静默退回默认值
  * （背景 `#000000`、前景 `#ffffff`），于是「亮色主题下终端仍是黑底」。这正是
  * 「终端背景不跟主题」的根因。换算交给 canvas（`toHex`），色彩管理由浏览器做。

@@ -18,7 +18,7 @@
 import { useState, type ReactNode } from 'react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { toast } from 'sonner'
-import { WORKTREE_IDENTIFIER_RE } from '@fizz/git/worktree-id'
+import { WORKTREE_IDENTIFIER_RE } from '@fizz/workspace/git/worktree-id'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,

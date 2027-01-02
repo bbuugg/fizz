@@ -63,37 +63,31 @@ const RULES = [
     from: 'workspace',
     why: '存储层要能被任意宿主复用，值依赖 agent 运行时会把 Node 侧整包拖进渲染进程',
     allowTypeOnly: true,
-    ban: /^(electron|react|react-dom|@fizz\/(agent|tools|agent-kit|agent-client|agent-host|ui)(\/|$))/
+    ban: /^(electron|react|react-dom|@fizz\/(agent|tools|agent-kit|agent-client|ui)(\/|$))/
   },
   {
     from: 'agent',
     why: 'agent 运行时零 Electron：它要能跑在纯 Node（容器 / 服务端）里',
     allowTypeOnly: false,
-    ban: /^(electron|@fizz\/(agent-host|agent-kit|ui)(\/|$))/
+    ban: /^(electron|@fizz\/(agent-kit|ui)(\/|$))/
   },
   {
     from: 'agent-client',
     why: '能力层是 web / desktop / mobile 三端共用的**纯逻辑**，混进 React 或 UI 包就再也分不开',
     allowTypeOnly: false,
-    ban: /^(react|react-dom|@fizz\/(agent-kit|ui|ui-tokens|agent-host)(\/|$))/
+    ban: /^(react|react-dom|@fizz\/(agent-kit|ui)(\/|$))/
   },
   {
     from: 'agent-kit',
-    why: '外壳层不得依赖 agent-host 与 apps：那两层依赖它，反向依赖会成环（打包直接炸）；包内也没有 `@/*` 别名',
+    why: '外壳层不得依赖 apps：app 依赖它，反向依赖会成环（打包直接炸）；包内也没有 `@/*` 别名',
     allowTypeOnly: false,
-    ban: /^(@fizz\/agent-host(\/|$)|@\/(?!.*\.css$))/
+    ban: /^@\/(?!.*\.css$)/
   },
   {
     from: 'ui',
     why: 'ui 是无业务原语包：只吃 props 与设计令牌，不发请求、不读领域状态',
     allowTypeOnly: true,
-    ban: /^(electron|@fizz\/(agent-client|agent-kit|agent-host|workspace|agent|tools)(\/|$))/
-  },
-  {
-    from: 'ui-tokens',
-    why: '设计令牌是零依赖的常量层，被所有端（含构建脚本）直接读',
-    allowTypeOnly: true,
-    ban: /^(electron|react|react-dom|@fizz\/)/
+    ban: /^(electron|@fizz\/(agent-client|agent-kit|workspace|agent|tools)(\/|$))/
   },
   {
     from: 'i18n',
@@ -105,43 +99,31 @@ const RULES = [
     from: 'plugin',
     why: '插件宿主是能力底座（被 agent / workspace 反过来依赖），不能反向引用上层',
     allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
+    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|ui|workspace)(\/|$))/
   },
   {
     from: 'mcp',
     why: 'MCP 客户端只依赖协议与 AI SDK（被 agent / workspace 使用），不能反向依赖它们',
     allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
+    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|ui|workspace)(\/|$))/
   },
   {
     from: 'skills',
     why: '技能加载是零 Electron 的纯 Node 能力，被 agent / tools 使用',
     allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
+    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|ui|workspace)(\/|$))/
   },
   {
     from: 'tools',
-    why: '工具集被 agent 挂载；它可以读存储（workspace）与 git / shells / skills，但不能反过来依赖 agent',
+    why: '工具集被 agent 挂载；它可以读存储（workspace 及其 git / shells）与 skills，但不能反过来依赖 agent',
     allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui)(\/|$))/
-  },
-  {
-    from: 'git',
-    why: 'git 能力是零 Electron 的纯 Node 封装，被 tools / agent 使用',
-    allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
-  },
-  {
-    from: 'shells',
-    why: 'shell 探测是零 Electron 的纯 Node 能力，被 tools / agent 使用',
-    allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
+    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|ui)(\/|$))/
   },
   {
     from: 'acp',
     why: 'ACP 是外部 agent 协议层（被 agent 引用），不能反向依赖它们',
     allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
+    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|ui|workspace)(\/|$))/
   }
 ]
 
@@ -151,11 +133,6 @@ const RULES = [
  * 每条都要带出处，否则半年后没人敢删。加例外之前先确认「改依赖」真的比「记一笔」贵。
  */
 const EXCEPTIONS = [
-  {
-    unit: 'packages/agent-host',
-    spec: /^@fizz\/server(\/|$)/,
-    why: 'desktop 经 agent-host **进程内直连同一个 server**（AGENTS.md：没有第二条对话链路），这是那条设计的落点'
-  },
   {
     unit: 'packages/skills',
     spec: /^@fizz\/workspace\/workspace$/,

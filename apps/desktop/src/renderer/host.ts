@@ -23,17 +23,17 @@ import type { SshConnectProgress } from '@fizz/workspace'
 import { SPEECH_WS_PATH } from '@fizz/plugin/speech'
 import { agentBrowserSessionId } from '@fizz/workspace/browser-types'
 import { widgetBridge } from './widget-bridge'
-import { invokeWithAbort } from '@fizz/agent-host/channels'
+import { invokeWithAbort } from '../host/channels'
 import type {
   AgentTransportBridge,
   AgentTransportRequest,
   PtyDataEvent,
   PtyExitEvent
-} from '@fizz/agent-host/channels'
+} from '../host/channels'
 
 declare global {
   interface Window {
-    /** preload 经 contextBridge 暴露的传输桥（见 packages/agent-host/src/preload.ts） */
+    /** preload 经 contextBridge 暴露的传输桥（见 src/host/preload.ts） */
     fizzHost: AgentTransportBridge
   }
 }
@@ -857,14 +857,14 @@ export const desktopHost: AgentHost = {
   getPathForFile: (file) => window.fizzHost.getPathForFile(file),
   /**
    * 图片查看器右键「复制图片」：渲染端写 image/png 到剪贴板不可靠，交给主进程
-   * `clipboard.writeImage`（见 agent-host 的 AGENT_IPC.copyImage）。
+   * `clipboard.writeImage`（见 src/host/channels.ts 的 AGENT_IPC.copyImage）。
    */
   copyImageToClipboard: (png) => window.fizzHost.copyImage(png),
   /** 纯文本写系统剪贴板：主进程原生通道，异步复制不依赖用户激活 */
   copyTextToClipboard: (text) => window.fizzHost.copyText(text),
   /**
    * ZMODEM（rz/sz）的文件能力：全部走主进程的系统对话框 / 写盘
-   * （`agent:zmodem:*` 三条通道，见 agent-host 的 transport-ipc）。
+   * （`agent:zmodem:*` 三条通道，见 src/host/transport-ipc.ts）。
    */
   zmodem: {
     pickFiles: () => window.fizzHost.zmodemPickFiles(),

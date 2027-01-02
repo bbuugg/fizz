@@ -6,7 +6,7 @@
  *   或已写入的目标目录被撤回删除，不留半成品目录。
  */
 import { cp, lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
-import { cloneRepo, gitOrThrow, maskRepoUrl } from '@fizz/git'
+import { cloneRepo, gitOrThrow, maskRepoUrl } from '@fizz/workspace/git'
 import { discardGitPluginPreview, leaseGitPluginPreview, pluginGitUrl } from './plugin-git-preview'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import {

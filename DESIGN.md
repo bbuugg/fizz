@@ -24,7 +24,7 @@
 | 阴影 | 直接复用玻璃组件的镜面边缘及景深，不另叠工具条投影 |
 | 适配 | shadcn 语义令牌、Tailwind v4、lucide 图标，不新增字体或主题令牌 |
 
-色彩的 OKLCH 定义和主题覆盖仍以 `packages/ui-tokens/src/tokens.css`、`themes.css` 为准；玻璃材质以 `packages/ui/src/liquid-glass.tsx` 为准。本次不调整全局字号比例、颜色或阴影系统。
+色彩的 OKLCH 定义和主题覆盖仍以 `packages/ui/src/styles/tokens.css`、`themes.css` 为准；玻璃材质以 `packages/ui/src/liquid-glass.tsx` 为准。本次不调整全局字号比例、颜色或阴影系统。
 
 ## 布局、状态与交互
 

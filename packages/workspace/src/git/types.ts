@@ -1,5 +1,5 @@
 /**
- * @fizz/git 的领域类型：git 面板 HTTP 契约（status / branches / log / diff / action）
+ * @fizz/workspace/git 的领域类型：git 面板 HTTP 契约（status / branches / log / diff / action）
  * 与 git 可用性探测。类型真源在本包，前端一律 `import type` 引用（类型会被编译期擦除，
  * 不会把 simple-git 拖进浏览器产物）。
  */

@@ -11,7 +11,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { Folder } from 'lucide-react'
 import { GitChevron, GitDisclosure } from './GitDisclosure'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@fizz/ui/context-menu'
 import { HoverRevealRow } from '@fizz/agent-kit/shared/components/HoverRevealRow'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'

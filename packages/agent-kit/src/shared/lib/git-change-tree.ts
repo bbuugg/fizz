@@ -11,7 +11,7 @@
  * 层级、排序、缩进完全一样 —— 不要再抄一份。
  */
 import type { CSSProperties } from 'react'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { treeIndent } from './tree-indent'
 
 /** 建树只要求一个仓库根相对路径（`/` 分隔），其余字段原样挂在节点上 */
@@ -23,7 +23,7 @@ export interface TreePathItem {
 export interface ChangeTreeDir<T extends TreePathItem = GitChange> {
   kind: 'dir'
   name: string
-  /** 目录路径（不含文件名，如 `packages/git/src`）；折叠状态按它索引 */
+  /** 目录路径（不含文件名，如 `packages/workspace/src/git`）；折叠状态按它索引 */
   path: string
   /**
    * 这棵子树里所有改动的文件（扁平，忽略层级）。

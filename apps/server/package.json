@@ -12,10 +12,8 @@
   "dependencies": {
     "@fizz/acp": "*",
     "@fizz/agent": "*",
-    "@fizz/git": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",
-    "@fizz/shells": "*",
     "@fizz/skills": "*",
     "@fizz/tools": "*",
     "@fizz/workspace": "*",

@@ -3,7 +3,7 @@
  *
  * ## 结构与归属
  *
- * 1. **内置主题**：色值在 `@fizz/ui-tokens` 的 `themes.css`（`[data-theme='ocean']`），
+ * 1. **内置主题**：色值在 `@fizz/ui` 的 `themes.css`（`[data-theme='ocean']`），
  *    这里只登记 id / 名字（`COLOR_THEMES`）。用户给内置主题改的东西（**包括背景**）
  *    存在 `overrides[id]` 覆盖层里 —— 删键即恢复出厂，不复制整份变量表。
  * 2. **自定义主题**：用户在设置里逐项改色 / 换背景，存 localStorage。它们不可能预先写进

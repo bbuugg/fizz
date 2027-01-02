@@ -41,14 +41,14 @@
  * 输出里看不到，只有这里能看到）。落盘在 `<dataDir>/logs/app.log` 与
  * `<dataDir>/logs/terminal/<会话 id>.log`。不需要这个能力时，去掉三个接入点对 `input()`
  * 的调用即可（`apps/server/.../terminal/pty.ts`、`apps/server/.../ssh/session.ts`、
- * `agent-host/src/pty.ts`）。
+ * `apps/desktop/src/host/pty.ts`）。
  *
  * ## 为什么放在 `packages/workspace`（而不是 `apps/server`）
  *
  * 终端有**三份**独立实现，都要记同一份日志：web 的服务端终端（`apps/server`）、SSH 终端
- * （`apps/server`）、桌面端的本机终端（`agent-host`，跑在主进程）。日志本体 `appLog` 就在
- * 本包，转录放这里三边都能直接引 —— 放 `apps/server` 的话 `agent-host` 够不着（跨 app 引
- * 源码是不允许的）。桌面端 server 是**进程内**装配的（`agent-host/src/manager.ts`），
+ * （`apps/server`）、桌面端的本机终端（`apps/desktop/src/host`，跑在主进程）。日志本体 `appLog` 就在
+ * 本包，转录放这里三边都能直接引 —— 放 `apps/server` 的话 `apps/desktop/src/host` 够不着（跨 app 引
+ * 源码是不允许的）。桌面端 server 是**进程内**装配的（`apps/desktop/src/host/manager.ts`），
  * 主进程与 server 拿到的是同一个 `appLog` 单例，所以主进程记的终端日志在日志面板里读得到。
  */
 import { appendFile, mkdir, rm } from 'node:fs/promises'

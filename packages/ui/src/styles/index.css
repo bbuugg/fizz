@@ -1,5 +1,5 @@
 /*
- * @fizz/ui-tokens —— 设计令牌总入口。
+ * @fizz/ui/styles.css —— 设计令牌总入口。
  *
  * ⚠️ 引用顺序：`tokens.css`（默认值）→ `themes.css`（命名主题）→ `theme.css`（Tailwind
  * `@theme` 映射）。前两者都是自定义属性，但**主题块必须排在默认值之后**：亮色块与 `:root`

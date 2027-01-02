@@ -3,14 +3,14 @@
  *
  * 与根应用（`src/main/index.ts`）刻意保持最小差别：没有终端 / SSH / 插件，也不 seed
  * 本地数据 —— 智能体客户端只需要
- * 「窗口 → preload 传输桥 → 进程内 Hono（`@fizz/agent-host`）」这一条链路。
+ * 「窗口 → preload 传输桥 → 进程内 Hono（`src/host/`）」这一条链路。
  * 托盘是唯一「比根应用多」的东西：关闭按钮默认把窗口收进托盘而不是退出进程。
  *
- * 数据目录由 `@fizz/agent-host/env` 兜底为 `~/.fizz-server`（与 web / server 共用一份）。
+ * 数据目录由 `src/host/env.ts` 兜底为 `~/.fizz-server`（与 web / server 共用一份）。
  * dev 态（`npm run dev:desktop`）另用 `Fizz Dev` 的 userData 与数据目录，见 `./dev-profile`
  * —— 安装版与 dev 版因此可以同时运行。
  */
-// ⚠️ 必须排在所有 `@fizz/*` 导入之前：dev-profile 要在 agent-host/env 读取 FIZZ_DATA_DIR 之前求值
+// ⚠️ 必须排在所有 `@fizz/*` 与 host/env 导入之前：dev-profile 要在 host/env 读取 FIZZ_DATA_DIR 之前求值
 import { IS_DEV_INSTANCE } from './dev-profile'
 import { registerDesktopWidgets } from './desktop-widgets'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -35,7 +35,7 @@ import {
   registerAgentTransportIpc,
   startRemoteAccess,
   stopRemoteAccess
-} from '@fizz/agent-host'
+} from '../host'
 import { listInstalledIdes, openFileManagerAt, openIdeWith, revealInFileManager } from './opener'
 import { installDisplayMediaPicker } from './display-picker'
 import {
@@ -210,7 +210,7 @@ function saveWindowPrefs(): void {
 // 远程访问：把进程内后端暴露到一个真实端口给 web 用（desktop 专属，见 WindowPrefs）
 // ---------------------------------------------------------------------------
 
-/** 组装渲染端要显示的状态（info 是 agent-host 里那份「服务器实况」） */
+/** 组装渲染端要显示的状态（info 是 src/host 里那份「服务器实况」） */
 function remoteAccessState(): RemoteAccessState {
   const info = getRemoteAccessInfo()
   const cfg = windowPrefs.remoteAccess
@@ -231,7 +231,7 @@ function remoteAccessState(): RemoteAccessState {
  * 密码不在这里设置：`FIZZ_AUTH_PASS` 存的是哈希，为空时第一次从浏览器登录
  * 输入的密码即成为新密码，哈希由 `persistPasswordHash` 回调写回 `window-prefs.json`。
  *
- * ⚠️ 鉴权参数是**启动时**写进 `process.env.FIZZ_AUTH_*` 的（见 agent-host 的
+ * ⚠️ 鉴权参数是**启动时**写进 `process.env.FIZZ_AUTH_*` 的（见 src/host 的
  * `remote-access.ts`），所以改完必须 `startRemoteAccess` 重启一遍才生效 —— 它内部
  * 先 `stopRemoteAccess`，顺带把旧值撤掉。
  */
@@ -509,7 +509,7 @@ function registerWindowIpc(): void {
   ipcMain.on(WINDOW_IPC.loadRemoteAccess, (event) => {
     event.returnValue = remoteAccessState()
   })
-  // 端口合法性 / 占用由 agent-host 兜（listen 失败会把 error 带回来显示在设置里）；
+  // 端口合法性 / 占用由 src/host 兜（listen 失败会把 error 带回来显示在设置里）；
   // 凭据改动也走这里 —— 会重启监听，见 applyRemoteAccess
   ipcMain.handle(WINDOW_IPC.setRemoteAccess, (_e, input: RemoteAccessInput) =>
     applyRemoteAccess(input)

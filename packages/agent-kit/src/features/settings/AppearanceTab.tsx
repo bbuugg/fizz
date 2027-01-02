@@ -2,7 +2,7 @@
  * 外观：**明暗** + **配色主题**（内置 + 自定义，三端同一份）。
  *
  * - 配色主题：`<html data-theme="…">` 换整套中性面（背景 / 卡片 / 侧栏 / 边框 / 文字 / 圆角）。
- *   内置那几套的色值在 `@fizz/ui-tokens` 的 `themes.css`；**自定义**那几套存在 localStorage，
+ *   内置那几套的色值在 `@fizz/ui` 的 `themes.css`；**自定义**那几套存在 localStorage，
  *   由 `useColorTheme` 生成 `<style>` 注入（`[data-theme="custom-x"]`）。预览小卡**就地**带
  *   `data-theme` 渲染 —— 显示的就是真的那套变量，不是另抄一份色块（抄一份必然会跟 CSS 漂）。
  * - **内置主题也能直接编辑**（统一走 `ThemeEditor`）：改动写进 `overrides[id]` 覆盖层，

@@ -54,7 +54,7 @@ export function pipeRun(request: Request, run: ChatRun): Response {
        * 客户端拿它做一件事：把「正在回放现场」这个状态撤掉。断线重连的回放是
        * 「先清空这一轮的 parts、再从头部逐帧重建」，内容高度先塌后长 —— 这段时间用
        * 平滑滚动跟随，用户看到的就是「消息列表像在重新加载、一直从顶部往下滚」
-       * （见 `packages/agent-ui` 的 `ConvSlice.replaying`）。
+       * （见 `@fizz/agent-kit` 会话 store 的 `replaying` 状态）。
        */
       await writer.write({
         event: 'replay-end',

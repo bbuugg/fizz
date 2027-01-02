@@ -7,7 +7,7 @@
  */
 import type { ComponentType, ReactNode } from 'react'
 import { CalendarClock, FileDiff, GitBranch, Hash, User } from 'lucide-react'
-import type { GitCommit, GitCommitDiffResult } from '@fizz/git'
+import type { GitCommit, GitCommitDiffResult } from '@fizz/workspace/git'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 /** 时间来自列表或已就绪的详情；触屏展开后也能直接查看，不依赖悬停提示。 */

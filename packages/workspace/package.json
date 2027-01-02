@@ -14,6 +14,18 @@
       "types": "./src/env.ts",
       "default": "./src/env.ts"
     },
+    "./git": {
+      "types": "./src/git.ts",
+      "default": "./src/git.ts"
+    },
+    "./git/*": {
+      "types": "./src/git/*.ts",
+      "default": "./src/git/*.ts"
+    },
+    "./shells": {
+      "types": "./src/shells.ts",
+      "default": "./src/shells.ts"
+    },
     "./*": {
       "types": "./src/*.ts",
       "default": "./src/*.ts"
@@ -31,7 +43,9 @@
     "@fizz/mcp": "*",
     "@fizz/plugin": "*",
     "@fizz/skills": "*",
-    "dotenv": "^16.6.1"
+    "dotenv": "^16.6.1",
+    "@simple-git/argv-parser": "3.0.0",
+    "simple-git": "^4.0.2"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",

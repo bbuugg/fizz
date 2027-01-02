@@ -28,7 +28,6 @@ const BUNDLED_DEPS = [
  *
  * 本地模块（相对路径 / 盘符绝对路径 / @fizz workspace 包）参与打包，
  * 其余 bare import（electron / node 内置 / 第三方）保持 external。
- * `@fizz/agent-host` 的子路径必须逐条列在 `@fizz/agent-host` 之前（前缀匹配）。
  *
  * ⚠️ external 的 bare 依赖（hono / @modelcontextprotocol/sdk /
  * Pi / zod / @agentclientprotocol/sdk / @hono/node-server /
@@ -68,24 +67,6 @@ export default defineConfig({
       '@/lib/server': resolve(import.meta.dirname, '../../apps/server/src/server'),
       '@/lib': resolve(import.meta.dirname, '../../apps/server/src/lib'),
       '@/app/api': resolve(import.meta.dirname, '../../apps/server/src/api'),
-      '@fizz/agent-host/env': resolve(import.meta.dirname, '../../packages/agent-host/src/env.ts'),
-      '@fizz/agent-host/manager': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/manager.ts'
-      ),
-      '@fizz/agent-host/transport-ipc': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/transport-ipc.ts'
-      ),
-      '@fizz/agent-host/preload': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/preload.ts'
-      ),
-      '@fizz/agent-host/channels': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/channels.ts'
-      ),
-      '@fizz/agent-host': resolve(import.meta.dirname, '../../packages/agent-host/src/index.ts'),
       // ⚠️ `server/ws`（WS 分流器）必须列在 `server`（app.ts）之前：进程内后端要靠它挂 WS
       '@fizz/server/ws': resolve(import.meta.dirname, '../../apps/server/src/server/ws.ts'),
       // 公网预览入口：远程访问那个监听按 Host 分派给容器（与独立部署同一套）

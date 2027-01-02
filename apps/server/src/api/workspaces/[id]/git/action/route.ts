@@ -18,11 +18,11 @@ import {
   type GitActionInput,
   type GitExec,
   type GitRun
-} from '@fizz/git'
-import { writeGitWorkbench, type GitWorkbenchAction, type GitTaskActionInput } from '@fizz/git'
+} from '@fizz/workspace/git'
+import { writeGitWorkbench, type GitWorkbenchAction, type GitTaskActionInput } from '@fizz/workspace/git'
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { serializeGitWrite } from '@/lib/git-write-queue'
-import { maskRepoUrl } from '@fizz/git'
+import { maskRepoUrl } from '@fizz/workspace/git'
 import {
   gitExecFor,
   notRepoMessage,

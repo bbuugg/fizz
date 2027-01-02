@@ -18,7 +18,7 @@ vi.mock('./state', () => ({
 vi.mock('./plugin-models', () => ({ refreshPluginModels: mocks.model }))
 vi.mock('node:fs/promises', () => ({ realpath: mocks.paths, stat: mocks.fileStat }))
 vi.mock('@fizz/workspace', () => ({ appLog: { error: vi.fn(), warn: vi.fn() }, startTriggerRun: mocks.history }))
-vi.mock('@fizz/git', () => ({ maskRepoUrl: (s: string) => s }))
+vi.mock('@fizz/workspace/git', () => ({ maskRepoUrl: (s: string) => s }))
 vi.mock('@fizz/tools', () => ({ createLocalBackend: () => ({ exec: mocks.exec }), resolveShellSpawn: () => ({ shellArgs: ['-lc'] }) }))
 vi.mock('./background-tasks', () => ({ startBackgroundTask: (input: { id: string; run: (signal: AbortSignal, log: () => void) => Promise<unknown> }) => {
   mocks.start(input)

@@ -1,6 +1,6 @@
 /** Git 变更树只整理可见目录 / 文件行，滚动与测量交给通用虚拟列表。 */
 import { useMemo, type ReactNode } from 'react'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { changeListRows, type ChangeTreeDir, type TreePathItem } from '@fizz/agent-kit/shared/lib/git-change-tree'
 import { VirtualList } from '@fizz/ui/virtual-list'
 import { ChangeTreeList, ChangeTreeRow } from '@fizz/agent-kit/features/git/GitChangeTree'

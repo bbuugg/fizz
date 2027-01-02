@@ -4,7 +4,7 @@
  * shell 全部登记后台任务，前台等待与显式后台执行共用日志、取消和清理路径。
  */
 import { posix } from 'node:path'
-import { maskRepoUrl } from '@fizz/git'
+import { maskRepoUrl } from '@fizz/workspace/git'
 import type { WorkspaceBackend, WorkspaceExecOptions, WorkspaceExecResult } from '@fizz/workspace/workspace'
 import { startBackgroundTask } from '../background-tasks'
 import { createRemoteBackend } from './workspace-backend'

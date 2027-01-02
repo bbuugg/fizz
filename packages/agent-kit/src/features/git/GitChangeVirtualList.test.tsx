@@ -1,7 +1,7 @@
 /** 防回归：暂存 / 更改区只挂载视口附近的行，长变更列表不一次性铺出全部 DOM。 */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { VirtualChangeList } from './GitChangeVirtualList'
 
 function changes(count: number): GitChange[] {

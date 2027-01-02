@@ -40,10 +40,8 @@
       "@fizz/agent-client": ["../../packages/agent-client/src/index.ts"],
       "@fizz/i18n": ["../../packages/i18n/src/index.ts"],
       "@fizz/acp": ["../../packages/acp/src/index.ts"],
-      "@fizz/git": ["../../packages/git/src/index.ts"],
       "@fizz/mcp": ["../../packages/mcp/src/index.ts"],
       "@fizz/mcp/types": ["../../packages/mcp/src/types.ts"],
-      "@fizz/shells": ["../../packages/shells/src/index.ts"],
       "@fizz/skills": ["../../packages/skills/src/index.ts"]
     }
   },

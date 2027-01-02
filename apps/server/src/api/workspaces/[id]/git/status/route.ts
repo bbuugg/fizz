@@ -2,7 +2,7 @@
  * 源代码管理（git）：仓库状态。
  * GET /api/workspaces/:id/git/status
  *
- * git 调用走 @fizz/git 的 git-panel.ts：本地默认 simple-git，远端工作区由路由层注入
+ * git 调用走 @fizz/workspace/git 的 git-panel.ts：本地默认 simple-git，远端工作区由路由层注入
  * SSH 执行器（`gitExecFor`），两条路径共用这里的解析。status 保留自有的 porcelain v2
  * 解析器 —— 不用 simple-git 的 status()，原因见 git-panel.ts 头注释第 4 条。
  */
@@ -19,7 +19,7 @@ import {
   type GitChange,
   type GitStashEntry,
   type GitStatusResult
-} from '@fizz/git'
+} from '@fizz/workspace/git'
 
 /** 改动列表最多回这么多条 */
 const MAX_CHANGES = 2000
@@ -157,7 +157,7 @@ export async function GET(
   if (prefix) statusArgs.push('--', prefix)
   const [res, remotes, stashRes] = await Promise.all([
     git(root, statusArgs, exec),
-    // `git remote -v` 的解析在 @fizz/git 里（本地 / 远端同一份）：
+    // `git remote -v` 的解析在 @fizz/workspace/git 里（本地 / 远端同一份）：
     // 取 fetch 地址，与旧的 getRemotes(true) 同口径
     gitRemotes(root, exec),
     // 还没有任何贮藏时 `git stash list` 输出为空但退出码是 0；真出错（没装 git 等）就当没有，别把状态页拖垮。

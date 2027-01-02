@@ -4,26 +4,13 @@ import { defineConfig } from 'vite'
 /**
  * desktop preload 构建：CJS 输出 index.cjs（沙箱 preload 仅支持 CJS）。
  *
- * ⚠️ `@fizz/agent-host/preload` 与 `@fizz/agent-host/channels` 必须 alias 到源码
- * 并参与打包：它们是 workspace 包，没有构建产物，运行时 `require` 不到。
- * alias 后是盘符绝对路径，命中下面的 external 排除条件 → 打包进来。
+ * preload 与传输通道（`src/host/preload.ts` / `src/host/channels.ts`）是相对导入，
+ * 参与打包；`@fizz/*` 也必须留在打包内（源码即入口，没有构建产物）。
  */
 export default defineConfig({
   root: import.meta.dirname,
   // lib 构建：public/（渲染端静态资源）不参与，拷进去只会拖慢构建
   publicDir: false,
-  resolve: {
-    alias: {
-      '@fizz/agent-host/preload': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/preload.ts'
-      ),
-      '@fizz/agent-host/channels': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/channels.ts'
-      )
-    }
-  },
   build: {
     // 绝对路径：相对 outDir 会按 config root 解析，可能覆盖根应用的 out/preload
     outDir: resolve(import.meta.dirname, 'out/preload'),
@@ -37,8 +24,7 @@ export default defineConfig({
     },
     rollupOptions: {
       // ⚠️ `@fizz` 必须排除在外：external 判定发生在 alias 解析**之前**，
-      // 否则 `@fizz/agent-host/preload` 会被原样 external 成
-      // `require("@fizz/agent-host/preload")`（workspace 包没有产物，运行时必炸）。
+      // 否则 `@fizz/*` 会被原样 external 成 require(...)（workspace 包没有产物，运行时必炸）。
       external: (id) =>
         !id.startsWith('.') &&
         !id.startsWith('/') &&

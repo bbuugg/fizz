@@ -374,7 +374,7 @@ export async function runDownload(input: RunDownloadInput): Promise<DownloadOutc
  * 是**引擎循环自己查 `signal.aborted`** 做到的（`runUpload` / `runDownload` 每片开头）。
  *
  * ⚠️ 为什么不靠 `abort()` 打断在途请求：desktop 的 IPC 桥**不转发 `AbortSignal`**
- * （只有 SSE 那条路有，见 `agent-host/src/transport-ipc.ts`）。在桌面端 `abort()` 对
+ * （只有 SSE 那条路有，见 `apps/desktop/src/host/transport-ipc.ts`）。在桌面端 `abort()` 对
  * 已经发出去的那一片是空转 —— 曾经因此出现「点了取消，进度一路涨到 100% 变成已完成」：
  * 循环不查 signal、服务端也收不到取消（分片没带 `transferId`，见 `runUpload` 里的说明）。
  *

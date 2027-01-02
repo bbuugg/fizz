@@ -5,7 +5,7 @@
  * （有的只丢工作区改动，有的**直接删文件**），而文案写错的代价是用户误删东西。
  * 主组件只负责把它算出来的结果塞进 AlertDialog。
  */
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import { t } from '@fizz/i18n'
 
 /**

@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowDownUp, Check, ChevronDown, ChevronLeft, Copy, GitBranch, GitBranchPlus, GitCompare, GitMerge, Pencil, Tag, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import type { GitBranchesResult, GitBranchTracking } from '@fizz/git'
+import type { GitBranchesResult, GitBranchTracking } from '@fizz/workspace/git'
 import {
   AlertDialog,
   AlertDialogAction,

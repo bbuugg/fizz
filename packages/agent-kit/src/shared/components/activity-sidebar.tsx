@@ -36,7 +36,7 @@
  * 看起来仍是「不可点」的。
  *
  * ⚠️ 左边那条内缩读的是 **`--sidebar-mobile-inset`**（定义在
- * `ui-tokens/src/tokens.css`，默认 `2.5rem` = 竖条宽度）。**安卓壳**整个不要活动栏，
+ * `packages/ui/src/styles/tokens.css`，默认 `2.5rem` = 竖条宽度）。**安卓壳**整个不要活动栏，
  * 由它自己的 `styles.css` 把这个 token 覆盖成 `0` —— 形态差异走 token，不给这个组件加
  * 「有没有竖条」的 prop，否则每端一种形态，API 就会长成一串 `xxxRail` 开关。
  */
@@ -112,7 +112,7 @@ export function ActivitySidebar({
     <>
       {/* 手机：固定定位的覆盖抽屉（选中即收起）；桌面：占位侧栏 + 可拖拽宽度 */}
       {/*
-        `data-fizz-sidebar`：主题层的**作用域钩子**（规则在 `ui-tokens/src/themes.css`）。
+        `data-fizz-sidebar`：主题层的**作用域钩子**（规则在 `packages/ui/src/styles/themes.css`）。
         侧栏里的文字 / 分隔线 / 悬停底用的是通用变量（`text-foreground`、`border-border`、
         `hover:bg-accent`），不是 shadcn 那套 `--sidebar-*`；没有这个属性的话，主题里改
         「侧栏文字」永远没人听（踩过：用户报「侧栏文字改了不起作用」）。

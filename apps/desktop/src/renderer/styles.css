@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fizz/ui-tokens/index.css";
+@import "@fizz/ui/styles.css";
 
 /* Streamdown 的工具类生成：类名只在它的 dist 里，而 Turbopack（next dev / next build
    默认管线）会静默忽略指向 node_modules 的 @source（独立 postcss 管线不忽略）——
@@ -41,7 +41,7 @@ html[data-fizz-widget] #fizz-bg-video {
 /*
  * ════ 模态遮罩铺满整屏（desktop） ════
  *
- * `--overlay-top` 默认 = 顶栏下沿（定义见 `@fizz/ui-tokens` 的 tokens.css）。这里覆盖成
+ * `--overlay-top` 默认 = 顶栏下沿（定义见 `@fizz/ui` 的 tokens.css）。这里覆盖成
  * `0px`：弹窗打开时遮罩连自绘标题栏与主面板标签栏（viewpanel）一起盖住。
  *
  * 为什么必须盖住：融合布局里主面板从窗口顶端起、标签栏就画在标题栏那条带内（`md:pt-1.5`
@@ -124,7 +124,7 @@ html[data-fizz-widget] #fizz-bg-video {
   }
 }
 
-/* ════ 以下从 agent-ui/styles.css 迁入：旧项目的观感覆盖 ════ */
+/* ════ 以下为旧项目的观感覆盖 ════ */
 
 /* 桌面软件式全屏高度链：html/body 钉满视口。
 

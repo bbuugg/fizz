@@ -230,6 +230,7 @@ export default defineConfig(({ mode }) => {
         // 手机专属 UI 副本（逐条展开，见 moduleAliases 的注释：通配写法在这里不生效）；
         // `@fizz/ui/dialog` 已被上面的 uiAliases 换成手机抽屉版
         ...uiAliases,
+        '@fizz/ui/styles.css': resolve(import.meta.dirname, '../../packages/ui/src/styles/index.css'),
         '@fizz/ui': resolve(import.meta.dirname, 'src/ui/index.ts'),
         // 客户端能力层（API + 宿主契约 + 浏览器兜底）
         ...moduleAliases('../../packages/agent-client/src', '@fizz/agent-client'),

@@ -53,7 +53,7 @@ import type {
   GitStashEntry,
   GitStatusResult,
   GitBranchesResult
-} from '@fizz/git'
+} from '@fizz/workspace/git'
 import {
   AlertDialog,
   AlertDialogAction,

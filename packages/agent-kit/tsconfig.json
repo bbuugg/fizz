@@ -33,10 +33,8 @@
       "@fizz/agent-client": ["../agent-client/src/index.ts"],
       "@fizz/i18n": ["../i18n/src/index.ts"],
       "@fizz/acp": ["../acp/src/index.ts"],
-      "@fizz/git": ["../git/src/index.ts"],
       "@fizz/mcp": ["../mcp/src/index.ts"],
       "@fizz/mcp/types": ["../mcp/src/types.ts"],
-      "@fizz/shells": ["../shells/src/index.ts"],
       "@fizz/skills": ["../skills/src/index.ts"]
     }
   },

@@ -16,7 +16,7 @@ import {
   DialogTitle
 } from '@fizz/ui/dialog'
 import { openExternal } from '@fizz/agent-client/web-host'
-import type { GitStatus } from '@fizz/git'
+import type { GitStatus } from '@fizz/workspace/git'
 
 const INSTALL_LINK = 'https://git-scm.com/downloads'
 

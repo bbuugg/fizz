@@ -92,7 +92,7 @@ export interface ToolTab {
    * 本机终端：shell 的**展示名**（`PowerShell 7` / `Git Bash` …）。
    *
    * 存打开时的快照而不是渲染时拿 `shellId` 去清单里反查：同一台机器可能检出好几种
-   * shell（见 `@fizz/shells` 的 `detectShells`），标签名 / 悬停提示要能分辨它们；
+   * shell（见 `@fizz/workspace/shells` 的 `detectShells`），标签名 / 悬停提示要能分辨它们；
    * 而清单是**可变的**（卸掉一个 shell 就没了），反查会在那时退化成光秃秃的「终端」。
    */
   shellName?: string

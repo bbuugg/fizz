@@ -1,6 +1,6 @@
 /** 防回归：图片含 SVG/GIF/ICO 都走可视 diff；刷新不变时保留对象，不把图片摘要相同当成图片相同。 */
 import { describe, expect, it } from 'vitest'
-import type { GitImageDiff } from '@fizz/git'
+import type { GitImageDiff } from '@fizz/workspace/git'
 import { isImageDiffPath, sameImageDiff } from './image-diff-state'
 
 describe('image diff state', () => {

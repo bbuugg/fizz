@@ -59,7 +59,7 @@ export function GitDiffPreview({ api, workspaceId, repo, target, refreshed, open
       setError('')
     }
     // 服务端工作台自己补未跟踪文件的全文 diff，并返回块级操作所需的指纹。
-    const read = isImageDiffPath(path) ? Promise.resolve({ diff: '' } as import('@fizz/git').GitWorkbenchResult)
+    const read = isImageDiffPath(path) ? Promise.resolve({ diff: '' } as import('@fizz/workspace/git').GitWorkbenchResult)
       : api.gitWorkbench(workspaceId, { view: kind === 'compare' ? 'compare' : 'diff', path, staged, from, to }, repo)
     void read.then(value => {
       if (disposed) return

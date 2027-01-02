@@ -12,7 +12,7 @@ import {
 } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
-import { git, type GitDiffResult, type GitExec } from '@fizz/git'
+import { git, type GitDiffResult, type GitExec } from '@fizz/workspace/git'
 
 const MAX_DIFF_CHARS = 400_000
 const MAX_UNTRACKED_BYTES = 1024 * 1024

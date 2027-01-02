@@ -1,7 +1,7 @@
 /** 历史 / 贮藏分区各自滚动，右侧预览由外层承接。 */
 import { GitChevron, GitDisclosure, GitSection, useGitHeaderResize } from './GitDisclosure'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { GitBranchesResult, GitCommit, GitStashEntry, GitStatusResult, GitActionInput, GitWorkbenchResult } from '@fizz/git'
+import type { GitBranchesResult, GitCommit, GitStashEntry, GitStatusResult, GitActionInput, GitWorkbenchResult } from '@fizz/workspace/git'
 import { Archive, ArchiveRestore, Copy, GitBranch, GitCommitHorizontal, GitCompareArrows, Hash, RefreshCw, RotateCcw, Search, SlidersHorizontal, Trash2, TriangleAlert, Undo2 } from 'lucide-react'
 import { Alert, AlertDescription } from '@fizz/ui/alert'
 import { Button } from '@fizz/ui/button'

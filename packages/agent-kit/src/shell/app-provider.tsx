@@ -22,7 +22,7 @@ import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agen
 import { findFilePreview } from '@fizz/agent-kit/shared/lib/file-openers'
 import { openWorkspaceFileWithPlugin } from '@fizz/agent-kit/features/files/open-file'
 import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
-import type { ShellDetectResult } from '@fizz/shells'
+import type { ShellDetectResult } from '@fizz/workspace/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { localSessionOf, localSessionsByTab } from '@fizz/agent-kit/shared/lib/stores/slices/conversation/session-index'

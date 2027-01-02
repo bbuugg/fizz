@@ -63,7 +63,7 @@
       首屏启动屏（body 里的 #boot-splash）的样式：**必须内联在这一层**，
       不能等打包后的 CSS —— 它要在页面第一帧就生效，而 `index.css` 里的主题变量
       要等样式表加载后才在。所以底色写死成与默认主题的 `--background` 同值
-      （亮 #ffffff / 暗 #0a0a0a，见 packages/ui-tokens/src/tokens.css），亮暗跟着
+      （亮 #ffffff / 暗 #0a0a0a，见 packages/ui/src/styles/tokens.css），亮暗跟着
       上面那段内联脚本给 <html> 挂的 class 走 —— 用户在设置里选的主题，第一帧就对。
 
       logo 的边长由 vite.config.ts 的 bootSplashLogo 插件填（取值在

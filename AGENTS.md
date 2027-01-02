@@ -19,16 +19,16 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 
 | 位置 | 职责 | 硬约束 |
 | --- | --- | --- |
-| `packages/workspace` | 存储（JsonStore）、会话真源、领域逻辑与领域类型（消息 / 会话 / 工作区 / 模型设置等） | 零 Electron、零 agent 运行时依赖 |
+| `packages/workspace` | 存储（JsonStore）、会话真源、领域逻辑与领域类型（消息 / 会话 / 工作区 / 模型设置等），含 git worktree 与 shell 探测 | 零 Electron、零 agent 运行时依赖 |
 | `packages/agent` | `resolveModel`、agent 循环（`engine.ts`）、对话编排 | 零 Electron |
 | `packages/tools` | Agent 工具集 + 项目级工具 | `project-tools` 只准挂给项目管理助手 |
-| `packages/skills` `plugin` `mcp` `acp` `git` `shells` | 技能 / 插件 / MCP / 外部 agent / worktree / shell 探测 | 零 Electron |
+| `packages/skills` `plugin` `mcp` `acp` | 技能 / 插件 / MCP / 外部 agent | 零 Electron |
 | `packages/win-sandbox` | Windows 写受限沙箱（受限令牌 + capability SID）与 runner 产物 | 零 Electron；koffi 懒加载，非 win32 不碰原生层；**runner 必须独立进程**（崩了不能拖主进程） |
 | `packages/agent-client` | 能力层：api / host 契约 / 宿主兜底 + 前后端共用 HTTP 端点契约（`api-contract.ts`） | **零 React、零 JSX**；不得反向依赖 kit / ui / host / apps |
-| `packages/agent-kit` | `src/shell`（web+desktop 外壳）+ `src/features`（业务面板） | 不得依赖 `agent-host` / `apps`；包内**没有 `@/*` 别名**，用 `@fizz/agent-kit/...` 互引 |
-| `packages/ui` `ui-tokens` `i18n` | 无业务原语、设计令牌、中英文案 | `ui` 只吃 props 与令牌，不发请求、不读领域状态 |
+| `packages/agent-kit` | `src/shell`（web+desktop 外壳）+ `src/features`（业务面板） | 不得依赖 `apps`；包内**没有 `@/*` 别名**，用 `@fizz/agent-kit/...` 互引 |
+| `packages/ui` `i18n` | 无业务原语、设计令牌（`src/styles`）、中英文案 | `ui` 只吃 props 与令牌，不发请求、不读领域状态 |
 | `apps/server` | Hono + SSE + WS，同源托管 web 产物 | 只做 Agent 能力 |
-| `apps/web` `apps/desktop` `apps/mobile` | 浏览器 / Electron 壳 / 安卓壳 | desktop 经 `agent-host` 进程内直连同一 server，**没有第二条对话链路** |
+| `apps/web` `apps/desktop` `apps/mobile` | 浏览器 / Electron 壳 / 安卓壳 | desktop 经 `apps/desktop/src/host` 进程内直连同一 server，**没有第二条对话链路** |
 | `docker/` | 随包分发的容器资产（非 workspace 包） | 容器内行为改这里，别在 `apps/server` 长第二份运行时 |
 
 - `npm run check:boundaries` **必须保持 0 违规**。加新规则前先跑基线，否则一上线就红的检查会被习惯性忽略。
@@ -91,7 +91,7 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 - **`app` 对象每次渲染都是新的，绝不写进 `useEffect` 依赖数组**：流式期间每来一个 token 就重渲染，effect 每帧重跑（曾把接口刷屏）。`useCallback` / `useMemo` 依赖里放 `app` 是对的，别一起改。
 - 可拖拽宽度有现成三份实现，**别起第四份**：宽度与开合同作用域用 `panel-width.ts`，全局一份用 `files-pane-width.ts` / `terminal-assistant-width.ts`；一律复用 `ResizeHandle.tsx`。
 - 表单弹窗一律 `sm:max-w-md`，别为摊两列而加宽；手机（<640px）表单行上下排。
-- 开外链只有一条路：`openExternal`（`@fizz/agent-client`），**别裸调 `window.open`**；协议白名单只在 `agent-host/src/external-link.ts` 一份。
+- 开外链只有一条路：`openExternal`（`@fizz/agent-client`），**别裸调 `window.open`**；协议白名单只在 `apps/desktop/src/host/external-link.ts` 一份。
 - **`IconTip` 不能直接套自带 `data-state` 的 Radix 原语**（`Switch` / `Checkbox` / `Toggle`）：`TooltipTrigger asChild` 会注 `data-state="closed"`，而这些原语把外部 props 排在自带 `data-state` 之后 → `checked` 被盖掉、`data-checked:` 规则全失效，控件整个透明只剩 tooltip（2026-11-01 定时任务那颗启停开关就是这么「消失」的）。包一层 `<span className="inline-flex">` 再套。
 - 往终端写多行输入，行分隔符必须是裸回车 `\r`（用 `toTerminalInput()`）：PowerShell 的 LF 会把行插到上方，顺序整个反过来。
 - **标签 key 是身份，不是地址**：每颗主区域标签的 key 终生不变；对话标签是不透明的 `chat:<n>`，指向哪条会话记在 `panel-store` 的指向表（草稿 = `null`）。**别写 `openTab(会话 id)`**，对话标签只走 `openChatTab` / `openDraftTab` / `alignConversationTab`；「会话 id ↔ 标签 key」只用 `conversationOfTab` / `tabOfConversation` 互查。草稿发出第一条消息只改指向、不改 key，所以落位缓存 / 刷新代号 / 守卫 / 面板现场 / 终端登记表**一张都不需要迁移**——需要「交接」就说明哪里又把地址编进了身份。新对话从打开起就有永久 UUID (`app.sessionId`)，首次发送只持久化，不迁移面板宽度、输入正文或浏览器现场。标签现场按 tabKey，持久偏好按 sessionId；`activeConversationId` 用于已绑定的服务端操作。`sessionIdsByTab` 只保存本地标签到 UUID 的映射；按 UUID 读 `sessionById`，未绑定时取 `localSessions`，绑定后从正式清单派生，不另存全局待定配置。常规配置走 `scopedSettingsOf` / `updateSettings`，不得自行实现草稿交接。ACP 控件用 `app.acpFor()` 操作当前回合，模型选择器用 `app.acpFor(agentId)` 编辑下一轮；不要在组件里判断落库状态或直调草稿写入方法。

@@ -1,5 +1,5 @@
 /**
- * `@fizz/agent-host`：桌面侧 Agent 宿主（Node / Electron，无 React）。
+ * 桌面侧 Agent 宿主（Node / Electron，无 React），已从 `@fizz/agent-host` 并入 `apps/desktop/src/host`。
  *
  * 两个宿主共用：
  * - `manager`：把共享的 `@fizz/server` 装进**进程内**（根应用与 apps/desktop 都用它）；
@@ -7,7 +7,7 @@
  *   （根应用不用它 —— 根应用的渲染端走自己的 `src/main/ipc/agent.ts` relay）。
  *
  * `./env` 是副作用模块，**必须先于任何 `@fizz/server` 导入求值**，所以单独一个入口
- * （`@fizz/agent-host/env`），由 manager 内部第一时间 import。
+ * （`./env`），由 manager 内部第一时间 import。
  */
 export {
   BackendUnavailableError,

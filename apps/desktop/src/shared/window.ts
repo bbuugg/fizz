@@ -1,7 +1,7 @@
 /**
  * desktop 自有窗口桥：自定义标题栏的通道名与渲染端可用的类型。
  *
- * 放 desktop 自己这里（不进 agent-host）：窗口控制是桌面壳的事，agent-ui 不需要，
+ * 放 desktop 自己这里（不进共享宿主层）：窗口控制是桌面壳的事，共享界面层不需要，
  * 而且 preload / 渲染端两边的 tsconfig 都能直接 include 这个纯类型文件。
  */
 import type { ZoomAction } from './keys'
@@ -118,8 +118,8 @@ export const WINDOW_IPC = {
 } as const
 
 /**
- * 主题模式（与 `@fizz/agent-ui` 的 `ThemeMode` **同构**）。刻意在这里再声明一份
- * 而不是 import：preload 绝不能顺着类型把 `@fizz/agent-ui`（进而 React 全家）
+ * 主题模式（与 `@fizz/agent-client` 的 `ThemeMode` **同构**）。刻意在这里再声明一份
+ * 而不是 import：preload 绝不能顺着类型把界面层（进而 React 全家）
  * 拖进 preload 产物（与 `RemoteAccessState` 同一处理）。
  */
 export type DesktopThemeMode = 'light' | 'dark' | 'system'
@@ -131,9 +131,9 @@ export type DesktopThemeMode = 'light' | 'dark' | 'system'
 */
 
 /**
- * 远程访问的状态（与 `@fizz/agent-ui` 的 `RemoteAccessState` **同构**）。
+ * 远程访问的状态（与 `@fizz/agent-client` 的 `RemoteAccessState` **同构**）。
  *
- * 刻意在这里再声明一份而不是 import：preload 绝不能顺着类型引把 `@fizz/agent-ui`
+ * 刻意在这里再声明一份而不是 import：preload 绝不能顺着类型引把界面层
  * （进而 React 全家）拖进 preload 产物，而 `shared/window.ts` 是纯类型文件、两边
  * tsconfig 都能直接 include（与 `SystemNotice` 同一处理）。
  */
@@ -181,7 +181,7 @@ export interface DesktopAppInfo {
 }
 
 /**
- * 应用内更新的状态机档位（与 `@fizz/agent-ui` 的 `AppUpdateState` **同构**）。
+ * 应用内更新的状态机档位（与 `@fizz/agent-client` 的 `AppUpdateState` **同构**）。
  *
  * - `idle`：还没查过（或 dev 态 / 不支持自动更新的平台，此时 `supported` 为 false）
  * - `checking`：正在查
@@ -199,9 +199,9 @@ export type AppUpdateState =
   | 'downloaded'
 
 /**
- * 更新状态快照（与 `@fizz/agent-ui` 的 `AppUpdateStatus` **同构**）。
+ * 更新状态快照（与 `@fizz/agent-client` 的 `AppUpdateStatus` **同构**）。
  *
- * 刻意在这里再声明一份而不是 import：preload 绝不能顺着类型引把 `@fizz/agent-ui`
+ * 刻意在这里再声明一份而不是 import：preload 绝不能顺着类型引把界面层
  * （进而 React 全家）拖进 preload 产物（与 `RemoteAccessState` 同一处理）。
  */
 export interface AppUpdateStatus {

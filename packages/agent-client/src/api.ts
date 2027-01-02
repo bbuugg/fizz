@@ -9,7 +9,7 @@
  * - `url` 留空 = 同源；填了地址就是跨源，需要 server 侧自行处理跨域。
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
-import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/git'
+import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/workspace/git'
 import { API_ROUTES, FILES_API } from "./api-contract"
 import { FS_UPLOAD_CHUNK_BYTES, FS_UPLOAD_MAX_BYTES, normalizeUploadMediaType } from "@fizz/workspace/upload"
 import { speechProviderPath } from "@fizz/plugin/speech"
@@ -40,7 +40,7 @@ import type { AssistantSendInput, ChatActiveResult, ChatRequest, ChatStreamFrame
 import type { CommandHistoryEntry, HostKeyCheckReplyInput, TrustedHostKeyInput, TrustedHostKeyView, ConversationSummary, ConversationInput, ConversationTargetInput, ConversationTargetResult, ConversationQueueOperation, ConversationQueuePumpInput, ConversationQueuePumpResult, ConversationQueueState, UsageSummary, HostMetrics, FsDirsResult, FsListResult, FsSearchResult, FsMkdirInput, FsMkdirResult, FsWorkspaceMkdirInput, ModelInput, ModelView, UpstreamModelsInput, UpstreamModelsResult, UploadInput, UploadResult, WorkspaceCloneInput, WorkspaceCloneResult, WorkspaceDeleteInput, WorkspaceInput, ForkResult } from "@fizz/workspace"
 import type { HealthInfo } from "./api-contract"
 import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from "@fizz/mcp"
-import type { GitCommitMessageInput, GitCommitMessageResult, WorktreeInput, WorktreeLoadInput, WorktreeScanEntry } from "@fizz/git";
+import type { GitCommitMessageInput, GitCommitMessageResult, WorktreeInput, WorktreeLoadInput, WorktreeScanEntry } from "@fizz/workspace/git";
 import type { AiPermissionMode, AiReasoningEffort } from "@fizz/workspace/model-settings";
 import type { ScriptArrangeInput, ScriptEntry, ScriptGroup, ScriptGroupInput, ScriptInput, ScriptsAndGroups } from "@fizz/workspace/script-types";
 import type { TransferExportResult, TransferFormat, TransferImportResult, TransferInspectResult, TransferKind } from "@fizz/workspace/transfer-types";
@@ -50,7 +50,7 @@ import type { SubagentDefinition, SubagentId, SubagentModelRef } from "@fizz/wor
 import type { TaskTrigger, TaskTriggerInput, TriggerRunPage, TriggerRunLogPage } from "@fizz/workspace/trigger-types";
 import type { QueuedMessage } from "@fizz/workspace/message-types";
 import type { AcpModelChoices, AcpProbeResult } from "@fizz/acp";
-import type { ShellDetectResult } from "@fizz/shells";
+import type { ShellDetectResult } from "@fizz/workspace/shells";
 import type { McpServerInput, McpServerView, McpToolInfo } from "@fizz/mcp";
 import type { SkillDocResult, SkillListResult } from "@fizz/skills";
 import type { BrowserRuntimeResult } from "@fizz/tools"
@@ -96,7 +96,7 @@ import type {
   GitDiffResult,
   GitLogResult,
   GitStatusResult,
-} from "@fizz/git";
+} from "@fizz/workspace/git";
 import type { WorkspaceConfig, WorkspaceConfigSnapshot } from "@fizz/workspace/workspace-config";
 
 /** `GET/POST /api/plugins` 的响应：磁盘上扫到的插件 + 启停设置 + 扫过的根目录 + 插件声明的 UI */
@@ -618,7 +618,7 @@ export function createApi(
      *
      * ⚠️ 上传**还要**另外调一次 `sftpAbort(input)`：`signal` 在 desktop 上是空转的
      * （IPC 桥的普通请求**不转发 `AbortSignal`**，只有 SSE 那条路有，见
-     * `agent-host/src/transport-ipc.ts`），那一下才是让服务端销毁写流、清掉半份文件的那半。
+     * `apps/desktop/src/host/transport-ipc.ts`），那一下才是让服务端销毁写流、清掉半份文件的那半。
      */
     sftpUploadChunk: async (
       input: SftpUploadChunkInput,

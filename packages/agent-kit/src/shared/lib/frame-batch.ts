@@ -6,7 +6,7 @@
  *
  * web 端之所以看着不卡，是**网络栈帮它合批了**：服务端逐帧写 socket，TCP / 浏览器读缓冲
  * 把好几帧并进一次 `for await`，多帧因此落在**同一个微任务**里，React 18 自动合批成一次渲染。
- * 桌面端走的是**进程内 IPC 直通**（`packages/agent-host/src/transport-ipc.ts` 的 `pump`：
+ * 桌面端走的是**进程内 IPC 直通**（`apps/desktop/src/host/transport-ipc.ts` 的 `pump`：
  * 一个 chunk 一条 IPC 消息），每帧各占一个独立任务，**没有可合批的余地** —— 于是 200 帧/秒
  * 就是 200 次整树渲染/秒，主线程被占满，连折叠动画（`use-stick-to-bottom` 的 spring 是
  * JS 逐帧写 scrollTop 的）都跟着卡。

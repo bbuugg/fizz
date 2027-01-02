@@ -15,7 +15,7 @@
  * （与旧的 `open-file.ts` 同构），按 `panelKey` 认领，分屏时两栏各认各的。
  */
 import { useSyncExternalStore } from 'react'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 
 interface Command<T> {
   panelKey: string

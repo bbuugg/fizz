@@ -20,7 +20,7 @@ describe('ConversationActivityWave', () => {
   })
 
   it('仅在用户未要求减少动效时沿波形播放动画', () => {
-    const css = readFileSync(new URL('../../../../ui-tokens/src/theme.css', import.meta.url), 'utf8')
+    const css = readFileSync(new URL('../../../../ui/src/styles/theme.css', import.meta.url), 'utf8')
 
     expect(css).toMatch(/\.animate-eeg-wave\s*\{\s*@media \(prefers-reduced-motion: no-preference\)/)
     expect(css).toContain('animation: eeg-wave 1.6s linear infinite')

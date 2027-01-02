@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Copy, GitBranch, Loader2, RefreshCw, RotateCcw, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
-import type { GitCommit, GitCommitDiffResult, GitCommitFileStat } from '@fizz/git'
+import type { GitCommit, GitCommitDiffResult, GitCommitFileStat } from '@fizz/workspace/git'
 import { t } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@fizz/ui/hover-card'

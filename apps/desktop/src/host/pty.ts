@@ -7,7 +7,7 @@
  * 与 `apps/server/src/terminal/pty.ts` 是两份刻意独立的实现：
  * 那边给 web 端的「服务端终端」（WS 转发），这边给桌面端的「本机终端」（IPC 直推），
  * 依赖方向与生命周期都不同，不值得为省十几行强行抽公共包。
- * 唯一共用的是「这台机器上有哪些 shell」的判定（`@fizz/shells`）——
+ * 唯一共用的是「这台机器上有哪些 shell」的判定（`@fizz/workspace/shells`）——
  * 那件事两边必须给出同一个答案，各写一份只会漂。
  *
  * **日志转录**（`@fizz/workspace` 的 `startTerminalTranscript`）也共用：桌面端 server 是
@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import * as pty from 'node-pty'
-import { resolveShell } from '@fizz/shells'
+import { resolveShell } from '@fizz/workspace/shells'
 import { appLog, killPtyTree, startTerminalTranscript, type TerminalTranscript } from '@fizz/workspace'
 import type { PtyOpenRequest } from './channels'
 

@@ -19,7 +19,7 @@
  */
 import type { WorkspaceCloneInput, WorkspaceCloneResult } from '@fizz/workspace'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
-import { maskRepoUrl } from '@fizz/git'
+import { maskRepoUrl } from '@fizz/workspace/git'
 import { createProject, prepareGitClone, projectError } from '@/lib/server/projects'
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'

@@ -1,4 +1,4 @@
-import { localGitExec, repoRoot, type GitExec } from '@fizz/git'
+import { localGitExec, repoRoot, type GitExec } from '@fizz/workspace/git'
 import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { createLocalBackend } from '@fizz/tools'

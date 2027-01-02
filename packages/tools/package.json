@@ -22,7 +22,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@fizz/git": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",
     "@fizz/skills": "*",

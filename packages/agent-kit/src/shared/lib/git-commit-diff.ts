@@ -1,7 +1,7 @@
 /**
  * 「一次提交」diff 的客户端解析（**纯函数，零依赖** —— 单测直接 jiti 跑，不拉起 React）。
  *
- * ⚠️ 这个文件跑在浏览器里，**别从 `@fizz/git` 运行时导入任何东西**（`import type` 没事）：
+ * ⚠️ 这个文件跑在浏览器里，**别从 `@fizz/workspace/git` 运行时导入任何东西**（`import type` 没事）：
  * 那个包的 index 会带出 git-panel.ts —— 它 import simple-git、模块顶层还写 process.env，
  * 进了浏览器 bundle 就是一声 `ReferenceError: process is not defined`（130655c 踩过）。
  * 服务端/浏览器两边都要用的纯函数，放这里或 contracts，服务端从自己那边引。

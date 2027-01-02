@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cloneRepo, gitOrThrow, maskRepoUrl } from '@fizz/git'
+import { cloneRepo, gitOrThrow, maskRepoUrl } from '@fizz/workspace/git'
 import { readPluginManifest } from '@fizz/plugin/loader'
 import type { PluginGitPreview } from '@fizz/plugin'
 import { serverPluginRoots } from './plugin-roots'

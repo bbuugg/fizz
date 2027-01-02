@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fizz/ui-tokens/index.css";
+@import "@fizz/ui/styles.css";
 
 /* Streamdown 的工具类生成：类名只在它的 dist 里，而 Turbopack（next dev / next build
    默认管线）会静默忽略指向 node_modules 的 @source（独立 postcss 管线不忽略）——
@@ -60,7 +60,7 @@
  * 本工程的外壳按手机形态**写死**（`app-shell.tsx` 不跟随窗口宽度），所以这几项
  * 直接写在 `:root` 上，不套 `@media` —— 窗口拖多宽都是这套 chrome。
  *
- * ⚠️ 形态差异只改这几处（默认值定义在 `ui-tokens/src/tokens.css`），
+ * ⚠️ 形态差异只改这几处（默认值定义在 `packages/ui/src/styles/tokens.css`），
  * `ActivitySidebar` 这类共享组件一行都不用动 —— 后台任务 / SFTP 传输两颗徽标同理，
  * 它们不吃 token，只是被挂到顶栏（`MobileAppBar`）而不是桌面那条底栏。
  */
@@ -388,7 +388,7 @@
   }
 }
 
-/* ════ 以下从 agent-ui/styles.css 迁入：旧项目的观感覆盖 ════ */
+/* ════ 以下为旧项目的观感覆盖 ════ */
 
 /* 桌面软件式全屏高度链：html/body 钉满视口。
 

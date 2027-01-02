@@ -21,8 +21,8 @@
     "noEmit": true,
     "paths": {
       /*
-       * `@/*` 指渲染端自己的 `src/renderer/`（P4 之后外壳就在 `src/renderer/app/` 里，
-       * 不再指向 `packages/agent-ui`）。零件一律走包名 `@fizz/agent-kit/...`。
+       * `@/*` 指渲染端自己的 `src/renderer/`（外壳就在 `src/renderer/app/` 里）。
+       * 零件一律走包名 `@fizz/agent-kit/...`。
        */
       "@/*": ["./src/renderer/*"],
       "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"],
@@ -31,13 +31,10 @@
       "@fizz/ui": ["../../packages/ui/src/index.ts"],
       "@fizz/agent-client/*": ["../../packages/agent-client/src/*"],
       "@fizz/agent-client": ["../../packages/agent-client/src/index.ts"],
-      "@fizz/agent-host/channels": ["../../packages/agent-host/src/channels.ts"],
       "@fizz/i18n": ["../../packages/i18n/src/index.ts"],
       "@fizz/acp": ["../../packages/acp/src/index.ts"],
-      "@fizz/git": ["../../packages/git/src/index.ts"],
       "@fizz/mcp": ["../../packages/mcp/src/index.ts"],
       "@fizz/mcp/types": ["../../packages/mcp/src/types.ts"],
-      "@fizz/shells": ["../../packages/shells/src/index.ts"],
       "@fizz/skills": ["../../packages/skills/src/index.ts"]
     }
   },

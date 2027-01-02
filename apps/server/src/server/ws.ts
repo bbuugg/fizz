@@ -101,7 +101,7 @@ export function routeUpgrade(
 /**
  * 把全部 WS 端点挂到 http server 上。在 `index.ts` 里 `serve()` 之后调用一次。
  *
- * `auth: false` **只给桌面进程内的 loopback server 用**（`packages/agent-host` 的
+ * `auth: false` **只给桌面进程内的 loopback server 用**（`apps/desktop/src/host` 的
  * manager）——对外暴露的端口（独立部署 / 远程访问）一律保持默认的鉴权。
  */
 export function attachWebSockets(server: UpgradeableServer, opts: { auth?: boolean } = {}): void {

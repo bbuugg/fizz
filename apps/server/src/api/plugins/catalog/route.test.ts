@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   syncDeps: vi.fn(async () => ({ ok: true, changed: false, output: '' }))
 }))
 
-vi.mock('@fizz/git', () => ({ cloneRepo: mocks.clone, maskRepoUrl: (url: string) => url }))
+vi.mock('@fizz/workspace/git', () => ({ cloneRepo: mocks.clone, maskRepoUrl: (url: string) => url }))
 vi.mock('../../../server/builtin-dirs', () => ({
   resolvePluginCatalogDir: () => mocks.catalogDir || undefined
 }))

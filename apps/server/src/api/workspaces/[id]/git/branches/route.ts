@@ -10,7 +10,7 @@ import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
-import { git, parseBranchRefs, parseTagRefs, pruneRemoteRefs, type GitBranchesResult } from '@fizz/git'
+import { git, parseBranchRefs, parseTagRefs, pruneRemoteRefs, type GitBranchesResult } from '@fizz/workspace/git'
 
 export async function GET(
   request: Request,

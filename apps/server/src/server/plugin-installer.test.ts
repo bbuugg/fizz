@@ -35,8 +35,8 @@ vi.mock('./plugin-roots', async (importOriginal) => ({
     return list
   }
 }))
-vi.mock('@fizz/git', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@fizz/git')>()),
+vi.mock('@fizz/workspace/git', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@fizz/workspace/git')>()),
   cloneRepo: vi.fn(), gitOrThrow: vi.fn()
 }))
 vi.mock('./plugin-deps', () => ({
@@ -48,7 +48,7 @@ vi.mock('./conversation-hooks', () => ({ invalidateConversationHooks: vi.fn(asyn
 vi.mock('./speech/providers', () => ({ invalidateSpeechProviders: vi.fn() }))
 vi.mock('./tts/providers', () => ({ invalidateTtsProviders: vi.fn() }))
 
-import { cloneRepo, gitOrThrow } from '@fizz/git'
+import { cloneRepo, gitOrThrow } from '@fizz/workspace/git'
 import { invalidatePluginRuntime } from './plugin-runtime'
 import { syncPluginRootDeps } from './plugin-deps'
 import { beginPluginEdit, editingPlugin } from './plugin-lifecycle'

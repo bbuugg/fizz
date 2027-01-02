@@ -11,7 +11,7 @@
  *
  * 所以判据收敛成这一个函数，面板只负责把结果翻译成 toast / 开弹窗。
  */
-import type { GitStatusResult } from '@fizz/git'
+import type { GitStatusResult } from '@fizz/workspace/git'
 import { t } from '@fizz/i18n'
 
 /**

@@ -161,7 +161,7 @@ import { useShowIgnored, setShowIgnored } from '@fizz/agent-kit/shared/lib/fs-tr
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { AgentFsEntry } from '@fizz/workspace/message-types'
 import type { FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult, FsSearchHit, FsSearchResult } from '@fizz/workspace'
-import type { GitChange } from '@fizz/git'
+import type { GitChange } from '@fizz/workspace/git'
 import {
   ContextMenu,
   ContextMenuContent,

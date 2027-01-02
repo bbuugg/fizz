@@ -11,7 +11,7 @@
  *
  * 持久化由调用方注入（`setPasswordPersister`）：
  * - 独立部署：写回 `.env`（见 `createEnvFilePersister`）；
- * - 桌面端远程访问：写回 `window-prefs.json`（由 agent-host 注入回调）。
+ * - 桌面端远程访问：写回 `window-prefs.json`（由 apps/desktop/src/host 注入回调）。
  * 未注入时只改进程内 `process.env`，重启会丢 —— 仅开发态可接受。
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'

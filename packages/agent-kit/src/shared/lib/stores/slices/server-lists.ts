@@ -36,8 +36,8 @@ import type {
   GitCommitDiffResult,
   GitDiffResult,
   GitStatusResult
-} from '@fizz/git'
-import type { ShellDetectResult } from '@fizz/shells'
+} from '@fizz/workspace/git'
+import type { ShellDetectResult } from '@fizz/workspace/shells'
 import type { StateCreator } from 'zustand'
 import { errorMessage } from '@fizz/agent-kit/shared/lib/stores/shared'
 import type { AcpModelLoadError } from '@fizz/agent-kit/shared/lib/acp-models'

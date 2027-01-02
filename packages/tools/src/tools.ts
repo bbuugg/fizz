@@ -24,7 +24,7 @@
 import { spawn } from 'node:child_process'
 import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
-import { gitBashPath } from '@fizz/shells'
+import { gitBashPath } from '@fizz/workspace/shells'
 import { buildReadSkillTool, type AgentSkill } from '@fizz/skills'
 import type { WorkspaceBackend, WorkspaceExecResult, WorkspaceSearchFile } from '@fizz/workspace/workspace'
 import type { CommandSandboxMode } from '@fizz/workspace/model-settings'

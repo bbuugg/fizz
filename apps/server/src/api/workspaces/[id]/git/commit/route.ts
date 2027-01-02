@@ -7,13 +7,13 @@
  *
  * ⚠️ `hash` 直接拼进 `git show` 的 argv，必须先过 `isSafeRev`：形如
  * `--upload-pack=<cmd>` 的串会被 git 当选项解析（进而执行命令）。判据放在
- * `@fizz/git` 里（白名单形状），这里只负责转成 400。
+ * `@fizz/workspace/git` 里（白名单形状），这里只负责转成 400。
  */
 import { domain } from '@/lib/server/state'
 import { gitExecFor, notRepoMessage } from '@/lib/workspace-repo'
 import { selectedRoot } from '@/lib/git-repositories'
 import { jsonError } from '@/app/api/_lib/auth'
-import { commitShow, isSafeRev, type GitCommitDiffResult } from '@fizz/git'
+import { commitShow, isSafeRev, type GitCommitDiffResult } from '@fizz/workspace/git'
 
 /** 单次提交 diff 的字符上限（与 `git/diff` 同口径：超长就截断，不让一次点击把内存吃满） */
 const MAX_DIFF_CHARS = 400_000

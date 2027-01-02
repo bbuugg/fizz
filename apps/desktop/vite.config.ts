@@ -47,6 +47,7 @@ export default defineConfig({
     alias: {
       // 无业务原语（逐条展开，见 moduleAliases 的注释：通配写法在这里不生效）
       ...moduleAliases('../../packages/ui/src', '@fizz/ui'),
+      '@fizz/ui/styles.css': resolve(import.meta.dirname, '../../packages/ui/src/styles/index.css'),
       '@fizz/ui': resolve(import.meta.dirname, '../../packages/ui/src/index.ts'),
       // 客户端能力层（API + 宿主契约 + 浏览器兜底）
       ...moduleAliases('../../packages/agent-client/src', '@fizz/agent-client'),
@@ -63,11 +64,6 @@ export default defineConfig({
       '@fizz/agent-kit/shell': resolve(import.meta.dirname, '../../packages/agent-kit/src/shell'),
       '@fizz/agent-kit': resolve(import.meta.dirname, '../../packages/agent-kit/src/index.ts'),
       '@fizz/i18n': resolve(import.meta.dirname, '../../packages/i18n/src/index.ts'),
-      // 只用到类型（桥的形状），但 alias 让类型与运行时的解析口径一致
-      '@fizz/agent-host/channels': resolve(
-        import.meta.dirname,
-        '../../packages/agent-host/src/channels.ts'
-      )
     }
   },
   server: {
