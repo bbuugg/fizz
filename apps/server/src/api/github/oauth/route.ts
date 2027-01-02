@@ -28,6 +28,6 @@ export async function PUT(request: Request): Promise<Response> {
   }
 }
 
-export function DELETE(): Response {
-  return Response.json(clearGithubToken())
+export async function DELETE(): Promise<Response> {
+  return Response.json(await clearGithubToken())
 }

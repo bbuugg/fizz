@@ -1,7 +1,7 @@
 /**
  * 防回归：在线插件目录从 fizz-plugins 组织清单发现插件，缓存命中不重复请求；
  * 本地安装 / 更新 / 卸载状态不能随远端目录缓存冻结。
- * 强制刷新失败应抛出错误（前端据此 toast 并保留旧列表），且不能清掉服务端缓存。
+ * 强制刷新失败应抛出错误（前端据此 toast 并保留旧列表），且不能清掉服务端缓存；清单传输失败不能伪装成空目录。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -129,4 +129,42 @@ describe('在线插件目录', () => {
     const { listOnlinePluginCatalog } = await freshModule()
     expect(await listOnlinePluginCatalog()).toEqual([])
   })
+})
+
+it('清单下载失败时拒绝刷新且保留完整缓存，404 非插件仓库仍可跳过', async () => {
+  const normalFetch = makeFetch()
+  vi.stubGlobal('fetch', normalFetch)
+  const { listOnlinePluginCatalog } = await freshModule()
+  const before = await listOnlinePluginCatalog()
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    if (String(input).includes('/snow-fox/master/plugin.json')) return new Response('unavailable', { status: 503 })
+    return normalFetch(input)
+  }))
+  await expect(listOnlinePluginCatalog({ refresh: true })).rejects.toThrow('503')
+  expect(await listOnlinePluginCatalog()).toEqual(before)
+})
+
+it('清单请求超时不会把已有插件当成已移除', async () => {
+  const normalFetch = makeFetch()
+  vi.stubGlobal('fetch', normalFetch)
+  const { listOnlinePluginCatalog } = await freshModule()
+  const before = await listOnlinePluginCatalog()
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    if (String(input).includes('/snow-fox/master/plugin.json')) throw new DOMException('timed out', 'TimeoutError')
+    return normalFetch(input)
+  }))
+  await expect(listOnlinePluginCatalog({ refresh: true })).rejects.toThrow('timed out')
+  expect(await listOnlinePluginCatalog()).toEqual(before)
+})
+
+it('缓存命中不解析凭据，并发刷新只进行一次异步凭据探测', async () => {
+  vi.stubGlobal('fetch', makeFetch())
+  const { listOnlinePluginCatalog } = await freshModule()
+  const githubToken = vi.fn(async () => 'fixture-token')
+  await Promise.all([listOnlinePluginCatalog({ githubToken }), listOnlinePluginCatalog({ githubToken })])
+  expect(githubToken).toHaveBeenCalledTimes(1)
+  await listOnlinePluginCatalog({ githubToken })
+  expect(githubToken).toHaveBeenCalledTimes(1)
+  await listOnlinePluginCatalog({ refresh: true, githubToken })
+  expect(githubToken).toHaveBeenCalledTimes(2)
 })

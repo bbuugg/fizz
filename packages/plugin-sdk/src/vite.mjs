@@ -86,13 +86,27 @@ function reactShimCode(names) {
 /**
  * 生成 JSX runtime shim（自动 JSX 转换用；不用打包一份 react/jsx-runtime）
  *
- * 必须直接委托宿主那份 `jsx-runtime`，不要拿 `React.createElement` 模拟：
+ * 优先直接委托宿主那份 `jsx-runtime`，不要在新宿主拿 `React.createElement` 模拟：
  * 插件构建固定按生产模式压缩，`createElement` 不会像开发版 `jsxs` 那样把静态
  * children 数组里的元素逐个标记为已校验；宿主是开发构建时，这些元素经过
  * Base UI 等组件重排成列表后会误报缺失 key。
+ * 0.0.52 等旧宿主尚未提供 jsxRuntime，保留 createElement 回退以兼容 SDK 声明的最低版本。
  */
 function jsxRuntimeShimCode() {
-  return `const __J = __FIZZ_HOST__.jsxRuntime;
+  return `const __R = __FIZZ_HOST__.React;
+function legacyJsx(type, props, key) {
+  const { children, key: propsKey, ...rest } = props || {};
+  const resolvedKey = key === undefined ? propsKey : key;
+  if (resolvedKey !== undefined) rest.key = resolvedKey;
+  return children === undefined ? __R.createElement(type, rest) : __R.createElement(type, rest, children);
+}
+function legacyJsxs(type, props, key) {
+  const { children, key: propsKey, ...rest } = props || {};
+  const resolvedKey = key === undefined ? propsKey : key;
+  if (resolvedKey !== undefined) rest.key = resolvedKey;
+  return Array.isArray(children) ? __R.createElement(type, rest, ...children) : legacyJsx(type, props, key);
+}
+const __J = __FIZZ_HOST__.jsxRuntime || { Fragment: __R.Fragment, jsx: legacyJsx, jsxs: legacyJsxs, jsxDEV: legacyJsx };
 export const Fragment = __J.Fragment;
 export const jsx = __J.jsx;
 export const jsxs = __J.jsxs;

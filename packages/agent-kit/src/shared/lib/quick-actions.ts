@@ -12,7 +12,8 @@
  */
 import { FolderOpen, Link2, Terminal } from 'lucide-react'
 import type { ComponentType } from 'react'
-import type { QuickAction, QuickActionKind } from '@fizz/workspace/workspace-config'
+import type { AgentApi } from '@fizz/agent-client/api'
+import type { QuickAction, QuickActionKind, WorkspaceConfig, WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
 
 /** 三类快捷功能的展示名（表单下拉与列表共用） */
 export const QUICK_ACTION_KIND_LABELS: Record<QuickActionKind, string> = {
@@ -85,4 +86,14 @@ export async function runQuickAction(
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
+}
+
+/** 保存前现读完整配置；快捷功能不拥有目录映射等其它字段，读失败时禁止用空值覆盖。 */
+export async function saveQuickActionsConfig(
+  api: Pick<AgentApi, 'getWorkspaceConfig' | 'saveWorkspaceConfig'>,
+  workspaceId: string,
+  changes: Pick<WorkspaceConfig, 'version' | 'quickActions' | 'approvedCommands'>
+): Promise<WorkspaceConfigSnapshot> {
+  const latest = await api.getWorkspaceConfig(workspaceId)
+  return api.saveWorkspaceConfig(workspaceId, { ...latest.config, ...changes })
 }

@@ -143,13 +143,19 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       return next
     }
     // 扩展在 turn_end / agent_before_settle 写回的压缩要折回 Fizz 的持久消息。
-    const fizzIndex = new WeakMap<object, number>()
-    const fizzByToolCall = new Map<string, number>()
-    // 模型投影条目 id → 模型消息下标（投影与 Pi 会话条目一一对应，含 ACP 等非原生轮次）。
-    let entryFizzIndex = new Map<string, number>()
+    // 保存消息身份而非数组下标：同一轮可以多次压缩，每次裁剪都会改变下标。
+    const fizzMessage = new WeakMap<object, Message>()
+    const fizzByToolCall = new Map<string, Message>()
+    const entryFizzMessage = new Map<string, Message>()
+    const userIds = new WeakMap<object, string>()
+    messages.filter(isConversationUserMessage).forEach((message, index) => {
+      const userId = opts.userMessageIds?.[index]
+      if (userId) userIds.set(message, userId)
+    })
+    let previousCompaction: { retainedFrom: string; compactedThrough?: string } | undefined
     const processedCompactions = new Set<string>()
     let compactionCheckpoint: SavedCompaction | undefined
-    let promptFizzIndex: number | undefined
+    let promptFizzMessage: Message | undefined
     let compactionStarted = false
     let compactionStream = false
     let compactionStreamedText = false
@@ -278,13 +284,11 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       const prior = !continuing && messages.at(-1)?.role === 'user' ? messages.slice(0, -1) : messages
       const projected = transport?.project(prior)
       history.seed(prior, projected ?? [])
-      const expanded = prior.map((_, index) => index)
-      if (projected && projected.length === expanded.length) {
-        projected.forEach((m, index) => fizzIndex.set(m as object, expanded[index]!))
+      if (projected && projected.length === prior.length) {
+        projected.forEach((m, index) => fizzMessage.set(m as object, prior[index]!))
       }
-      entryFizzIndex = new Map<string, number>()
       prior.forEach((message, index) => {
-        entryFizzIndex.set(projectedEntryId(message, index), index)
+        entryFizzMessage.set(projectedEntryId(message, index), message)
       })
       for (const entry of history.manager.getEntries()) {
         if (entry.type === 'compaction') processedCompactions.add(entry.id)
@@ -348,16 +352,17 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
       if (opts.piSession) opts.piSession.active = history.manager
       const fizzIndexOfEntry = (entryId: string) => {
-        const stored = entryFizzIndex.get(entryId)
-        if (stored !== undefined) return stored
-        const entry = history.manager.getEntry(entryId)
-        if (!entry || entry.type !== 'message') return undefined
-        const message = entry.message
-        const mapped = fizzIndex.get(message as object)
-        if (mapped !== undefined) return mapped
-        if (message.role === 'toolResult') return fizzByToolCall.get(message.toolCallId)
-        if (message.role === 'user') return promptFizzIndex
-        return undefined
+        let source = entryFizzMessage.get(entryId)
+        if (!source) {
+          const entry = history.manager.getEntry(entryId)
+          if (!entry || entry.type !== 'message') return undefined
+          const message = entry.message
+          source = fizzMessage.get(message as object)
+            ?? (message.role === 'toolResult' ? fizzByToolCall.get(message.toolCallId) : undefined)
+            ?? (message.role === 'user' ? promptFizzMessage : undefined)
+        }
+        const index = source ? messages.indexOf(source) : -1
+        return index >= 0 ? index : undefined
       }
       // Pi 原生压缩与扩展写回的 compaction 统一折回 Fizz 持久消息与展示事件。
       const applyExtensionCompactions = () => {
@@ -371,13 +376,12 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           if (keptIndex === undefined) continue
           const kept = messages.slice(keptIndex)
           const firstKeptIsUser = messages[keptIndex]?.role === 'user' && isConversationUserMessage(messages[keptIndex]!)
-          const keptUsers = kept.filter(isConversationUserMessage).length
-          const usersBefore = messages.slice(0, keptIndex).filter(isConversationUserMessage).length
-          const retainedFrom = firstKeptIsUser
-            ? opts.userMessageIds?.at(-keptUsers)
-            : opts.userMessageIds?.at(usersBefore - 1)
+          // 轮内再次裁剪时，所属用户可能已被上一段摘要替代，沿用它的轮锚点。
+          const owner = messages.slice(0, keptIndex + 1).findLast(isConversationUserMessage)
+          const retainedFrom = owner ? userIds.get(owner) : previousCompaction?.retainedFrom
           if (!retainedFrom) continue
-          let compactedThrough: string | undefined
+          let compactedThrough = !firstKeptIsUser && previousCompaction?.retainedFrom === retainedFrom
+            ? previousCompaction.compactedThrough : undefined
           if (!firstKeptIsUser) {
             for (let i = keptIndex - 1; i >= 0; i--) {
               const m = messages[i]
@@ -388,6 +392,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           const before = entry.tokensBefore || estimateMessagesTokens(messages)
           const next = [compactionSummaryMessage(summary), ...kept]
           messages = next
+          previousCompaction = { retainedFrom, compactedThrough }
           if (!compactionStarted) {
             compactionStarted = true
             send({ type: 'compaction-delta', delta: '', before })
@@ -460,8 +465,9 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
               result.lastStepUsage = usage
               result.steps++
               result.finishReason = answer.stopReason === 'length' ? 'length' : calls.size ? 'tool-calls' : 'stop'
-              messages = [...messages, checkpoint(answer)]
-              fizzIndex.set(answer, messages.length - 1)
+              const saved = checkpoint(answer)
+              messages = [...messages, saved]
+              fizzMessage.set(answer, saved)
               result.error = undefined
             }
           }
@@ -469,7 +475,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             const steer = pendingSteers.shift()!
             if (steer.id) history.steer(steer.id, assistantSliceId(assistantBaseId, steer.id))
             messages = [...messages, event.message]
-            fizzIndex.set(event.message, messages.length - 1)
+            fizzMessage.set(event.message, event.message)
+            if (steer.id) userIds.set(event.message, steer.id)
             guard.reset()
             steer.onDelivered?.()
           }
@@ -493,10 +500,9 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             toolMessages.push(item)
           }
           messages = [...messages, ...toolMessages]
-          const toolBase = messages.length - toolMessages.length
-          event.toolResults.forEach((item, index) => {
-            fizzIndex.set(item as object, toolBase + index)
-            fizzByToolCall.set(item.toolCallId, toolBase + index)
+          event.toolResults.forEach(item => {
+            fizzMessage.set(item as object, item)
+            fizzByToolCall.set(item.toolCallId, item)
           })
           result.contextMeasurement = { messages, usage: result.lastStepUsage, toolMessages }
           previousStep = { durationMs: performance.now() - started, tools: timings }
@@ -557,7 +563,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           const user = messages.findLast(m => m.role === 'user')?.content
           const prompt = typeof user === 'string' ? user : user?.map(p => p.type === 'text' ? p.text : '').join('\n')
           const images = typeof user === 'string' ? [] : user?.filter(p => p.type === 'image')
-          promptFizzIndex = messages.findLastIndex(m => m.role === 'user')
+          promptFizzMessage = messages.findLast(m => m.role === 'user')
           await session.prompt(prompt || '[attachment]', {
             expandPromptTemplates: false, images,
             // 扩展已消费输入，不是模型空响应；不能把它作为可重试失败。

@@ -10,7 +10,7 @@
  * 在线插件目录等请求走认证额度（5000 次/小时/用户），不再吃匿名 60 次/小时/IP 限制。
  */
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import {
   normalizeGithubToken,
   type GithubAuthStatus,
@@ -27,28 +27,36 @@ const USER_URL = 'https://api.github.com/user'
 /** 只缓存展示信息（login / scope），键是 token 的 sha256，绝不缓存明文 token */
 const identityCache = new Map<string, { login?: string; scope?: string }>()
 
-function runGh(args: string[]): string | undefined {
-  try {
-    const res = spawnSync('gh', args, {
-      encoding: 'utf8',
-      timeout: GH_TIMEOUT_MS,
-      windowsHide: true,
-      env: { ...process.env, GH_PROMPT_DISABLED: '1' }
-    })
-    if (res.error || res.status !== 0) return undefined
-    const out = res.stdout?.trim()
-    return out || undefined
-  } catch {
-    return undefined
-  }
+// 只在内存中短时保留 CLI 结果（包括失败），合并并发探测；不落盘、不返回给浏览器。
+const ghCache = new Map<string, { expiresAt: number; value: Promise<string | undefined> }>()
+const GH_CACHE_TTL_MS = 30_000
+
+function runGh(args: string[]): Promise<string | undefined> {
+  const key = JSON.stringify(args)
+  const cached = ghCache.get(key)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+  const value = new Promise<string | undefined>((resolve) => {
+    try {
+      execFile('gh', args, {
+        encoding: 'utf8',
+        timeout: GH_TIMEOUT_MS,
+        windowsHide: true,
+        env: { ...process.env, GH_PROMPT_DISABLED: '1' }
+      }, (error, stdout) => { resolve(error ? undefined : stdout.trim() || undefined) })
+    } catch {
+      resolve(undefined)
+    }
+  })
+  ghCache.set(key, { expiresAt: Date.now() + GH_CACHE_TTL_MS, value })
+  return value
 }
 
-function ghToken(): string | undefined {
+function ghToken(): Promise<string | undefined> {
   return runGh(['auth', 'token', '--hostname', GH_HOST])
 }
 
-function ghAccount(): { login?: string; scope?: string } {
-  const raw = runGh(['auth', 'status', '--json', 'hosts'])
+async function ghAccount(): Promise<{ login?: string; scope?: string }> {
+  const raw = await runGh(['auth', 'status', '--json', 'hosts'])
   if (!raw) return {}
   try {
     const parsed = JSON.parse(raw) as {
@@ -105,7 +113,7 @@ async function resolveTokenIdentity(token: string): Promise<{ login?: string; sc
 }
 
 /** 服务端其它模块（在线插件目录等）用的 access token；永不外传 */
-export function getGithubAccessToken(): string | undefined {
+export async function getGithubAccessToken(): Promise<string | undefined> {
   return savedToken() || envToken() || ghToken()
 }
 
@@ -113,13 +121,13 @@ export function getGithubAccessToken(): string | undefined {
 export async function getGithubAuthStatus(): Promise<GithubAuthStatus> {
   const saved = savedToken()
   const env = envToken()
-  const gh = ghToken()
+  const gh = await ghToken()
   const source: GithubCredentialSource | null = saved ? 'saved' : env ? 'env' : gh ? 'gh' : null
   const current = store.snapshot().githubOAuth ?? {}
   let login = current.login
   let scope = current.scopeGranted
   if (source === 'gh') {
-    const account = ghAccount()
+    const account = await ghAccount()
     login = account.login ?? login
     scope = account.scope ?? scope
   } else if (source === 'saved' || source === 'env') {
@@ -158,13 +166,13 @@ export async function saveGithubToken(raw: string): Promise<GithubAuthStatus> {
 }
 
 /** 清除手填 token；不影响 GH_TOKEN 与本机 gh 登录 */
-export function clearGithubToken(): GithubAuthStatus {
+export async function clearGithubToken(): Promise<GithubAuthStatus> {
   store.mutate((data) => {
     data.githubOAuth = {}
   })
   clearOnlinePluginCatalogCache()
   const env = envToken()
-  const gh = ghToken()
+  const gh = await ghToken()
   return {
     connected: Boolean(env || gh),
     source: env ? 'env' : gh ? 'gh' : null,

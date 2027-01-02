@@ -7,7 +7,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const refresh = new URL(request.url).searchParams.get('refresh') === '1'
     return Response.json({
-      plugins: await listOnlinePluginCatalog({ refresh, githubToken: getGithubAccessToken() })
+      plugins: await listOnlinePluginCatalog({ refresh, githubToken: getGithubAccessToken })
     })
   } catch (err) {
     return jsonError(502, err instanceof Error ? err.message : String(err))

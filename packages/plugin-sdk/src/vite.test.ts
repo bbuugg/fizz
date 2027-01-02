@@ -1,4 +1,4 @@
-/** 防回归：SDK 分包真实构建可按需 import，单文件默认保持兼容。只写临时目录，不启动进程。 */
+/** 防回归：SDK 分包真实构建可按需 import，单文件默认保持兼容；没有 jsxRuntime 的 0.0.52 宿主仍能加载 JSX 插件。只写临时目录，不启动进程。 */
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -95,4 +95,22 @@ it('JSX shim 走宿主 jsx-runtime，开发态渲染静态兄弟节点不误报�
     console.error = originalError
   }
   expect(errors.filter((line) => line.includes('unique "key" prop'))).toEqual([])
+})
+
+it('JSX 插件兼容未提供 jsxRuntime 的 0.0.52 宿主，保留 children 与 key', async () => {
+  root = await mkdtemp(join(tmpdir(), 'fizz-legacy-jsx-'))
+  await writeFile(join(root, 'plugin.json'), JSON.stringify({ id: 'legacy-jsx' }))
+  await writeFile(join(root, 'client.tsx'), `export function render() { return <><span key="stable" data-label="item">legacy</span></> }`)
+  await build({ ...await fizzPluginPreset({ root }), configFile: false })
+  const code = validateBundle(join(root, 'client.js'), root)
+  let render: (() => React.ReactElement<{ children: React.ReactElement }>) | undefined
+  new Function('window', code)({
+    __FIZZ_PLUGIN__: (_id: string, factory: (host: unknown) => { render: typeof render }) => {
+      render = factory({ React, ReactDOM, ui: {}, icons: {}, lib: {} }).render
+    }
+  })
+  const element = render!()
+  expect(element.type).toBe(React.Fragment)
+  expect(element.props.children.key).toBe('stable')
+  expect(renderToString(element)).toContain('<span data-label="item">legacy</span>')
 })

@@ -22,6 +22,7 @@ import { previewKindOf, canOpenInPreview, defaultFileViewMode } from '@fizz/agen
 import { registerPluginSidePanelBridge } from '@fizz/agent-kit/shared/lib/plugin-side-panel-bridge'
 import type { ShellDetectResult } from '@fizz/workspace/shells'
 import type { WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
+import { saveQuickActionsConfig } from '@fizz/agent-kit/shared/lib/quick-actions'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { localSessionOf, localSessionsByTab } from '@fizz/agent-kit/shared/lib/stores/slices/conversation/session-index'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
@@ -1130,7 +1131,7 @@ const containerWorkspaceIdList = app.workspaces
     ): Promise<void> => {
       // 同样走 app.api：带鉴权头，401 由 api 层统一收场（清数据 + 退登录）
       if (!app.api) throw new Error('未连接')
-      const snapshot = await app.api.saveWorkspaceConfig(workspaceId, config)
+      const snapshot = await saveQuickActionsConfig(app.api, workspaceId, config)
       setQuickConfigs((prev) => ({ ...prev, [workspaceId]: snapshot }))
     },
     [app.api]

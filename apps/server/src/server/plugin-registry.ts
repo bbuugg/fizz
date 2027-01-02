@@ -44,6 +44,18 @@ interface Manifest {
 // 远端目录可缓存；本机安装状态每次响应时重新合并。
 type OnlinePluginMetadata = Omit<PluginCatalogItem, 'installed' | 'installedVersion' | 'updateAvailable'>
 
+interface CatalogOptions {
+  refresh?: boolean
+  /** 延迟解析凭据：缓存命中时不应探测本机 CLI。 */
+  githubToken?: string | (() => Promise<string | undefined>)
+}
+
+class CatalogHttpError extends Error {
+  constructor(readonly status: number, url: string) {
+    super(`HTTP ${status}: ${url}`)
+  }
+}
+
 let cache: { items: OnlinePluginMetadata[]; fetchedAt: number } | null = null
 let inflight: Promise<OnlinePluginMetadata[]> | null = null
 
@@ -58,7 +70,7 @@ async function fetchBytes(url: string, maxBytes = 256 * 1024, githubToken?: stri
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     headers
   })
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`)
+  if (!response.ok) throw new CatalogHttpError(response.status, url)
   const bytes = Buffer.from(await response.arrayBuffer())
   if (bytes.byteLength > maxBytes) throw new Error(`响应过大：${url}`)
   return bytes
@@ -102,9 +114,17 @@ async function loadRepoItem(repo: OrgRepo): Promise<OnlinePluginMetadata | null>
   if (!REPO_NAME_RE.test(repo.name) || repo.archived || repo.fork) return null
   const branch = repo.default_branch ?? 'main'
   if (!BRANCH_RE.test(branch)) return null
+  let text: string
+  try {
+    text = await fetchText(`${RAW_BASE}/${repo.name}/${encodeURIComponent(branch)}/plugin.json`)
+  } catch (error) {
+    // 只有明确没有清单的仓库才跳过；超时 / 5xx 不能把一次失败固化成部分目录。
+    if (error instanceof CatalogHttpError && error.status === 404) return null
+    throw error
+  }
   let manifest: Manifest
   try {
-    manifest = JSON.parse(await fetchText(`${RAW_BASE}/${repo.name}/${encodeURIComponent(branch)}/plugin.json`)) as Manifest
+    manifest = JSON.parse(text) as Manifest
   } catch {
     return null
   }
@@ -131,10 +151,13 @@ async function fetchOnlineCatalog(githubToken?: string): Promise<OnlinePluginMet
 }
 
 /** `refresh` 强制重新拉取；普通请求在缓存有效期内直接复用，失败时回退到上次成功的缓存。 */
-async function loadOnlinePluginMetadata(opts: { refresh?: boolean; githubToken?: string }): Promise<OnlinePluginMetadata[]> {
+async function loadOnlinePluginMetadata(opts: CatalogOptions): Promise<OnlinePluginMetadata[]> {
   if (!opts.refresh && cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) return cache.items
   if (inflight) return inflight
-  inflight = fetchOnlineCatalog(opts.githubToken).then(items => {
+  inflight = Promise.resolve().then(async () => {
+    const token = typeof opts.githubToken === 'function' ? await opts.githubToken() : opts.githubToken
+    return fetchOnlineCatalog(token)
+  }).then(items => {
     cache = { items, fetchedAt: Date.now() }
     return items
   }).finally(() => { inflight = null })
@@ -153,7 +176,7 @@ export function clearOnlinePluginCatalogCache(): void {
 }
 
 /** 安装 / 更新 / 卸载后即使远端目录命中缓存，本地标记也立即更新。 */
-export async function listOnlinePluginCatalog(opts: { refresh?: boolean; githubToken?: string } = {}): Promise<PluginCatalogItem[]> {
+export async function listOnlinePluginCatalog(opts: CatalogOptions = {}): Promise<PluginCatalogItem[]> {
   const items = await loadOnlinePluginMetadata(opts)
   const installed = new Map((await discoverServerPlugins()).map(item => [item.id, item.manifest?.version]))
   return items.map(item => {

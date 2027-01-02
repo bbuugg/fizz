@@ -1,5 +1,5 @@
 import { historyAssistant } from './model-messages'
-/** 防回归：Pi 原生请求必须走配置的网关、不泄露 key 到正文，不重放工具或失败请求。 */
+/** 防回归：Pi 原生请求必须走配置的网关、不泄露 key 到正文，不重放工具或失败请求；同轮连续压缩不能丢保留消息或写错锚点。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
@@ -703,6 +703,77 @@ describe('Pi native transport', () => {
     expect(String(fetchMock.mock.calls[2][1]?.body)).toContain('answer')
     expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u1' }))
     expect((Object.values(opts.piSession.pending!).find(h => h.compaction)!.compaction as { summary: string }).summary).toBe('answer')
+  })
+
+  it('keeps seeded entries and the current user aligned after two compactions in one run', async () => {
+    const { opts } = options()
+    const history: AgentChatMessage[] = [
+      { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'old request' }] },
+      { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: 'old answer' }] },
+      { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: 'middle request' }] },
+      { id: 'a2', role: 'assistant', createdAt: 4, parts: [{ type: 'text', text: 'middle answer' }] },
+      { id: 'u3', role: 'user', createdAt: 5, parts: [{ type: 'text', text: 'latest request' }] }
+    ]
+    const groups = await toModelMessageGroups(history)
+    opts.messages = groups.flat()
+    opts.userMessageIds = modelUserMessageIds(history, groups)
+    opts.piSession = { id: 'repeated-compaction', history }
+    opts.maxSteps = 3
+    opts.onStepBoundary = ({ stepNumber }) => stepNumber >= 2 ? { toolChoice: 'none' } : undefined
+    let compactions = 0
+    opts.piExtensions = [pi => {
+      pi.on('turn_end', (event, ctx) => {
+        if (event.type !== 'turn_end' || !event.toolResults.length) return
+        const users = ctx.sessionManager.getBranch().filter(e => e.type === 'message' && e.message.role === 'user')
+        const kept = users[++compactions === 1 ? 1 : 2]!
+        return { entries: [{ type: 'compaction' as const, summary: `summary-${compactions}`, firstKeptEntryId: kept.id }] }
+      })
+    }]
+    fetchMock.mockResolvedValueOnce(completionToolCalls([{ index: 0, id: 'first', type: 'function', function: { name: 'inspect', arguments: '{}' } }]))
+      .mockResolvedValueOnce(completionToolCalls([{ index: 0, id: 'second', type: 'function', function: { name: 'inspect', arguments: '{}' } }]))
+      .mockResolvedValueOnce(completion(false))
+    const engine = runPiEngine(opts)
+    const events: AgentStreamEvent[] = []
+    for await (const event of engine.events) events.push(event)
+    expect((await engine.done).error).toBeUndefined()
+    expect(events.filter(e => e.type === 'compaction-end').map(e => e.retainedFrom)).toEqual(['u2', 'u3'])
+    const body = String(fetchMock.mock.calls[2][1]?.body)
+    expect(body).toContain('latest request')
+    expect(body).not.toContain('middle request')
+    expect(body).toContain('summary-2')
+  })
+
+  it('preserves a retained native tool step and its round anchor across repeated compactions', async () => {
+    const { opts } = options()
+    opts.piSession = { id: 'repeated-step-compaction', history: [] }
+    opts.userMessageIds = ['u1']
+    opts.maxSteps = 4
+    let toolTurns = 0
+    const contexts: typeof opts.messages[] = []
+    opts.onStepBoundary = ({ messages, stepNumber }) => {
+      contexts.push(messages)
+      return stepNumber >= 3 ? { toolChoice: 'none' } : undefined
+    }
+    opts.piExtensions = [pi => {
+      pi.on('turn_end', (event, ctx) => {
+        if (event.type !== 'turn_end' || !event.toolResults.length) return
+        if (++toolTurns < 2) return
+        const kept = ctx.sessionManager.getBranch().filter(e => e.type === 'message' && e.message.role === 'assistant')[1]!
+        return { entries: [{ type: 'compaction' as const, summary: `step-summary-${toolTurns}`, firstKeptEntryId: kept.id }] }
+      })
+    }]
+    fetchMock.mockResolvedValueOnce(completionToolCalls([{ index: 0, id: 'first', type: 'function', function: { name: 'inspect', arguments: '{}' } }]))
+      .mockResolvedValueOnce(completionToolCalls([{ index: 0, id: 'second', type: 'function', function: { name: 'inspect', arguments: '{}' } }]))
+      .mockResolvedValueOnce(completionToolCalls([{ index: 0, id: 'third', type: 'function', function: { name: 'inspect', arguments: '{}' } }]))
+      .mockResolvedValueOnce(completion(false))
+    const engine = runPiEngine(opts)
+    const events: AgentStreamEvent[] = []
+    for await (const event of engine.events) events.push(event)
+    expect((await engine.done).error).toBeUndefined()
+    expect(events.filter(e => e.type === 'compaction-end').map(e => e.retainedFrom)).toEqual(['u1', 'u1'])
+    expect(events.filter(e => e.type === 'compaction-end').map(e => e.compactedThrough)).toEqual(['first', 'first'])
+    expect(contexts[3].some(m => m.role === 'assistant' && m.content.some(p => p.type === 'toolCall' && p.id === 'second'))).toBe(true)
+    expect(contexts[3].some(m => m.role === 'toolResult' && m.toolCallId === 'first')).toBe(false)
   })
 
   it('continues after a turn-limit error through an extension boundary compaction', async () => {
