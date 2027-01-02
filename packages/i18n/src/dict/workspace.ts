@@ -1154,4 +1154,30 @@ export const WORKSPACE: Record<string, string> = {
   '[html-preview] 资源过大，不内联：{path}': '[html-preview] Asset too large to inline: {path}',
   '[html-preview] 读取资源失败：{path}': '[html-preview] Failed to read asset: {path}',
   '[html-preview] 资源内联失败，退回原始 HTML': '[html-preview] Asset inlining failed; falling back to original HTML',
+
+  // ---- Git 目录映射（IDEA 风格） ----
+  '目录映射…': 'Directory mappings…',
+  'Git 目录映射': 'Git directory mappings',
+  '把工作区内深层子目录登记为独立仓库；自动扫描仍覆盖工作区根与一级子目录。': 'Register deeper subdirectories as separate repositories; auto-scan still covers the workspace root and first-level subdirectories.',
+  '添加映射': 'Add mapping',
+  '编辑映射': 'Edit mapping',
+  '删除映射': 'Remove mapping',
+  '显示名': 'Display name',
+  '相对目录路径': 'Relative directory path',
+  '例如：后端': 'e.g. Backend',
+  '选择工作区内的目录': 'Choose a directory in the workspace',
+  '从工作区目录树里选中 git 仓库根（不能是仓库内的普通子目录）；「.」代表工作区根。':
+    'Pick a git repository root from the workspace tree (not a subdirectory inside one); "." means the workspace root.',
+  '只列出工作区内的目录；选中的目录需是 git 仓库根。':
+    'Only directories inside the workspace are listed; the selected directory must be a git repository root.',
+  '相对工作区根的路径，回车跳转': 'Path relative to workspace root — press Enter to go',
+  '路径相对工作区根，必须是 git 仓库本身（不能是仓库内的普通子目录）；「.」代表工作区根。': 'Relative to the workspace root and must be a git repository root (not a subdirectory inside one); "." means the workspace root.',
+  '显示名不能含斜杠等特殊字符；路径需为工作区内的相对路径，例如 apps/backend': 'Display name cannot contain slashes or special characters; path must be relative to the workspace, e.g. apps/backend',
+  '目录映射只支持工作区内的相对路径': 'Directory mappings only support relative paths inside the workspace',
+  '显示名已存在': 'Display name already exists',
+  '请填写显示名': 'Enter a display name',
+  '请填写目录路径': 'Enter a directory path',
+  '还没有目录映射': 'No directory mappings yet',
+  '添加目录映射': 'Add directory mapping',
+  '配置保存在 {file}': 'Saved in {file}',
 }

@@ -1314,7 +1314,11 @@ const containerWorkspaceIdList = app.workspaces
     ): Promise<void> => {
       // 同样走 app.api：带鉴权头，401 由 api 层统一收场（清数据 + 退登录）
       if (!app.api) throw new Error('未连接')
-      const snapshot = await app.api.saveWorkspaceConfig(workspaceId, config)
+      // 目录映射不归这个弹窗管，保存快捷功能时原样带回，避免整体覆盖把映射冲掉
+      const snapshot = await app.api.saveWorkspaceConfig(workspaceId, {
+        ...config,
+        gitDirectoryMappings: quickConfigs[workspaceId]?.config.gitDirectoryMappings ?? []
+      })
       setQuickConfigs((prev) => ({ ...prev, [workspaceId]: snapshot }))
     },
     [app.api]

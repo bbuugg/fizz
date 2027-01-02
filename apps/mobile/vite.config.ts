@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { SPLASH_LOGO_DP } from './scripts/splash-brand.mjs'
 import { monacoAssets } from '../../scripts/monaco-assets.mjs'
+import { dedupeShiki } from '../../scripts/dedupe-shiki.mjs'
 
 /**
  * hosted 版（挂在 server 的 `/m/`）才注入 PWA 的 manifest / 图标 / 主题色 —— 让手机浏览器
@@ -153,6 +154,7 @@ export default defineConfig(({ mode }) => {
       )
     },
     plugins: [
+      dedupeShiki(),
       react(),
       tailwindcss(),
       /*

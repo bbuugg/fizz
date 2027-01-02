@@ -49,7 +49,18 @@ async function copyPackage(name, from) {
   }
   seen.set(target, source)
   await mkdir(dirname(target), { recursive: true })
-  await cp(source, target, { recursive: true, filter: file => !file.slice(source.length).split(/[\\/]/).includes('node_modules') })
+  // npm 包普遍附带 TS 源码、类型声明、文档和示例；独立进程只加载 dist 里的
+  // js/mjs/cjs 与静态资源，把这些非运行时文件一并复制会平白撑大安装包。
+  const ignoredDirs = new Set(['docs', 'examples', '__tests__', '.yarn'])
+  const ignoredExt = /\.(?:[cm]?tsx?|md|markdown|map|tsbuildinfo)$/i
+  await cp(source, target, {
+    recursive: true,
+    filter: file =>
+      !file
+        .slice(source.length)
+        .split(/[\\/]/)
+        .some(part => part === 'node_modules' || ignoredDirs.has(part) || ignoredExt.test(part))
+  })
   for (const dependency of Object.keys(manifest.dependencies ?? {})) await copyPackage(dependency, join(source, 'package.json'))
 }
 for (const name of ['jiti', 'js-yaml', '@earendil-works/pi-ai', 'zod', 'ws']) await copyPackage(name, import.meta.url)

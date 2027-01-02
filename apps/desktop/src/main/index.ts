@@ -918,14 +918,19 @@ function createWindow(): void {
   loadRenderer(mainWindow)
 }
 
-/** 渲染端入口（dev 走 vite，打包走 asar 里的 index.html） */
+/** 渲染端入口（dev 走 vite，打包走 extraResources 里与 web 共享的 desktop.html） */
 function loadRenderer(window: BrowserWindow): void {
   const devUrl = process.env.VITE_DEV_SERVER_URL
   if (devUrl) {
     void window.loadURL(devUrl)
     return
   }
-  void window.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  const resourcesPath = (process as unknown as { resourcesPath?: string }).resourcesPath
+  void window.loadFile(
+    resourcesPath
+      ? join(resourcesPath, 'web-dist/desktop.html')
+      : join(import.meta.dirname, '../renderer/index.html')
+  )
 }
 
 /**

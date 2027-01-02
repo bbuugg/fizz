@@ -20,9 +20,9 @@
       缺文件与 manifest，等于空转。换 logo 时只改 `resources/app-icon.png` 再跑根的
       `npm run icons`（含这几张 PWA 图）。
     -->
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="apple-touch-icon" href="/icon-192.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <!--
       ⚠️ 首帧前必须把主题类名定好，否则会「先亮后暗 / 先暗后亮」闪一下。
       原因：真实主题要等 JS bundle 下完 → React 挂载 → useTheme 的 effect 跑完才
@@ -55,6 +55,6 @@
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

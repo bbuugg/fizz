@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { monacoAssets } from '../../scripts/monaco-assets.mjs'
+import { dedupeShiki } from '../../scripts/dedupe-shiki.mjs'
 
 /**
  * 把目录下的模块逐条映射成 alias。
@@ -48,7 +49,7 @@ export default defineConfig({
         .version
     )
   },
-  plugins: [react(), tailwindcss(), monacoAssets()],
+  plugins: [dedupeShiki(), react(), tailwindcss(), monacoAssets()],
   resolve: {
     alias: {
       // `@` 指本 app 的 src：外壳（`src/app/`）就在这里，与 tsconfig 的 paths 一致

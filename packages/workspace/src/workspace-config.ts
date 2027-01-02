@@ -23,6 +23,8 @@ export const WORKSPACE_CONFIG_VERSION = 1
 export const MAX_QUICK_ACTIONS = 50
 /** 「免确认命令」清单的条数上限（记满了丢最旧的） */
 export const MAX_APPROVED_COMMANDS = 200
+/** Git 目录映射的条数上限（防御性上限，避免手改文件把 Git 面板拖慢） */
+export const MAX_GIT_DIRECTORY_MAPPINGS = 50
 /**
  * 单条「免确认命令」的长度上限：审批卡上的命令 / 操作描述超过这个长度就不进清单
  * （超长串本身几乎不可能二次精确命中，落盘只会撑坏这份给人手改的文件）。
@@ -51,9 +53,24 @@ export interface QuickAction {
   description?: string
 }
 
+/**
+ * Git 目录映射：把工作区内**任意深度**的子目录登记成 Git 面板可选的仓库根。
+ *
+ * 与自动扫描（只看工作区根和一级子目录）互补：monorepo 里 `.git` 放在
+ * `apps/backend` 这种深层目录时，自动扫描看不到，用户在「目录映射」里显式登记。
+ * `name` 是仓库选择器里的显示名与 `?repo=` 的键，`path` 是相对工作区根的路径
+ * （`.` 表示工作区根本身）；服务端解析时会校验目标确实是仓库根、且没有越出工作区。
+ */
+export interface GitDirectoryMapping {
+  name: string
+  path: string
+}
+
 export interface WorkspaceConfig {
   version: number
   quickActions: QuickAction[]
+  /** Git 目录映射；老文件没有这个字段 = 空清单（纯增量，不触发版本迁移） */
+  gitDirectoryMappings: GitDirectoryMapping[]
   /**
    * confirm 模式下点过「始终允许」的**免确认命令**清单。
    *
@@ -86,8 +103,26 @@ export function createEmptyWorkspaceConfig(): WorkspaceConfig {
   return {
     version: WORKSPACE_CONFIG_VERSION,
     quickActions: [],
+    gitDirectoryMappings: [],
     approvedCommands: []
   }
+}
+
+/**
+ * 规整单条 Git 目录映射；名称非法或路径越出工作区时返回 null。
+ * 路径统一成 `/` 分隔的相对路径，`.` 代表工作区根本身。
+ */
+export function normalizeGitDirectoryMapping(raw: unknown): GitDirectoryMapping | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const name = asString(r.name)
+  if (!name || name.length > 80 || /[/\\\0?&#]/.test(name)) return null
+  const rawPath = asString(r.path).replace(/\\/g, '/')
+  if (!rawPath || rawPath.startsWith('/') || rawPath.includes('\0')) return null
+  if (rawPath === '.') return { name, path: '.' }
+  const segments = rawPath.split('/')
+  if (segments.some(s => !s || s === '.' || s === '..')) return null
+  return { name, path: segments.join('/') }
 }
 
 /** 生成快捷功能 id（主进程与渲染端共用；无 crypto.randomUUID 时退回时间戳） */
@@ -143,7 +178,30 @@ export function normalizeWorkspaceConfig(raw: unknown): WorkspaceConfig {
     if (!approvedCommands.includes(cmd)) approvedCommands.push(cmd)
     if (approvedCommands.length >= MAX_APPROVED_COMMANDS) break
   }
-  return { version, quickActions, approvedCommands }
+  // Git 目录映射：按序规整、按显示名去重、封顶条数
+  const rawMappings = Array.isArray(src.gitDirectoryMappings) ? src.gitDirectoryMappings : []
+  const gitDirectoryMappings: GitDirectoryMapping[] = []
+  for (const item of rawMappings) {
+    const mapping = normalizeGitDirectoryMapping(item)
+    if (!mapping || gitDirectoryMappings.some(m => m.name === mapping.name)) continue
+    gitDirectoryMappings.push(mapping)
+    if (gitDirectoryMappings.length >= MAX_GIT_DIRECTORY_MAPPINGS) break
+  }
+  return { version, quickActions, gitDirectoryMappings, approvedCommands }
+}
+
+/** 校验一条目录映射能否保存；返回错误文案，null 表示通过 */
+export function validateGitDirectoryMapping(
+  mapping: GitDirectoryMapping,
+  existing: readonly GitDirectoryMapping[]
+): string | null {
+  if (!mapping.name.trim()) return '请填写显示名'
+  if (!mapping.path.trim()) return '请填写目录路径'
+  if (mapping.path.startsWith('/') || mapping.path.split('/').includes('..')) {
+    return '目录映射只支持工作区内的相对路径'
+  }
+  if (existing.some(m => m.name === mapping.name && m.path !== mapping.path)) return '显示名已存在'
+  return null
 }
 
 /**

@@ -227,6 +227,7 @@ export function DirectoryBrowser({
   initialPath,
   leading,
   listClassName,
+  pathPlaceholder,
   onPick
 }: {
   /** 默认数据源用的 AgentApp；给了 `source` 时可以不传 */
@@ -237,6 +238,8 @@ export function DirectoryBrowser({
   active?: boolean
   /** 打开时从哪个目录开始；缺省交给数据源（服务端是本机用户主目录） */
   initialPath?: string
+  /** 路径输入框的占位文案；工作区相对路径这类自定义数据源传自己的提示 */
+  pathPlaceholder?: string
   /**
    * 顶栏最左侧的外壳动作（命令面板那枚「返回上一级页面」）。
    *
@@ -379,7 +382,7 @@ export function DirectoryBrowser({
           value={draft}
           onValueChange={setDraft}
           onKeyDown={onInputKeyDown}
-          placeholder={tr('绝对路径，回车跳转')}
+          placeholder={pathPlaceholder ?? tr('绝对路径，回车跳转')}
           /*
             路径是「我在哪」，不是要填的字段：跟着标题字号走、不加边框。
             `CommandInput` 本来就是无底色的一行，这里只把 `text-sm` 顶成 `text-base`。
@@ -629,7 +632,8 @@ function MobileDirPickerDrawer({
   onPick,
   title,
   description,
-  initialPath
+  initialPath,
+  pathPlaceholder
 }: {
   app?: AgentApp
   source?: DirPickerSource
@@ -639,6 +643,7 @@ function MobileDirPickerDrawer({
   title: string
   description: string
   initialPath?: string
+  pathPlaceholder?: string
 }) {
   const tr = useT()
   const {
@@ -692,7 +697,7 @@ function MobileDirPickerDrawer({
                   if (next) void load(next)
                 }
               }}
-              placeholder={tr('绝对路径，回车跳转')}
+              placeholder={pathPlaceholder ?? tr('绝对路径，回车跳转')}
               aria-label={tr('当前路径')}
               spellCheck={false}
               className="h-9 w-full font-mono text-xs"
@@ -860,7 +865,8 @@ export function ServerDirPicker({
   onPickNative,
   title,
   description,
-  initialPath
+  initialPath,
+  pathPlaceholder
 }: {
   /** 默认数据源用的 AgentApp；给了 `source` 时可以不传 */
   app?: AgentApp
@@ -893,6 +899,8 @@ export function ServerDirPicker({
   title?: string
   /** 打开时从哪个目录开始；缺省交给数据源（服务端是本机用户主目录） */
   initialPath?: string
+  /** 路径输入框的占位文案；工作区相对路径这类自定义数据源传自己的提示 */
+  pathPlaceholder?: string
 }) {
   const tr = useT()
   const isMobile = useIsMobile()
@@ -907,6 +915,7 @@ export function ServerDirPicker({
         title={title ?? tr('选择目录')}
         description={description ?? tr('选中的目录会登记为项目。')}
         initialPath={initialPath}
+        pathPlaceholder={pathPlaceholder}
       />
     )
   }
@@ -942,6 +951,7 @@ export function ServerDirPicker({
           不传就落到本体默认的固定高度（面板页要的那份），弹窗里会在底栏上方空出一条。
         */
         listClassName="flex-1 min-h-0"
+        pathPlaceholder={pathPlaceholder}
         onPick={(path) => {
           onPick(path)
           onOpenChange(false)

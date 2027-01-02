@@ -10,7 +10,7 @@
  */
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import { MAX_APPROVED_COMMANDS, MAX_APPROVED_COMMAND_LENGTH, WORKSPACE_CONFIG_DIR, WORKSPACE_CONFIG_FILE, createEmptyWorkspaceConfig, normalizeWorkspaceConfig, type WorkspaceConfig, type WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
+import { MAX_APPROVED_COMMANDS, MAX_APPROVED_COMMAND_LENGTH, WORKSPACE_CONFIG_DIR, WORKSPACE_CONFIG_FILE, createEmptyWorkspaceConfig, normalizeWorkspaceConfig, type GitDirectoryMapping, type WorkspaceConfig, type WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 
 /** 隐藏目录自带一份 .gitignore，配置属于本地环境数据，不该被提交 */
@@ -109,6 +109,19 @@ export async function saveWorkspaceConfig(
   const config = normalizeWorkspaceConfig(input)
   await fs.writeFile(filePath, serialize(config), 'utf8')
   return { dir, filePath, config }
+}
+
+/**
+ * 读工作区的 Git 目录映射。**纯读**：文件缺失 / JSON 损坏一律按空清单返回，不建目录。
+ * 每次列出仓库 / 解析 `?repo=` 都现读盘，用户手改 workspace.json 立即生效。
+ */
+export async function gitDirectoryMappingsOf(workspacePath: string): Promise<GitDirectoryMapping[]> {
+  try {
+    const raw = await fs.readFile(workspaceConfigPaths(workspacePath).filePath, 'utf8')
+    return normalizeWorkspaceConfig(JSON.parse(raw)).gitDirectoryMappings
+  } catch {
+    return []
+  }
 }
 
 // ---------- 免确认命令（confirm 档审批卡上「始终允许」的落点） ----------

@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { monacoAssets } from '../../scripts/monaco-assets.mjs'
+import { dedupeShiki } from '../../scripts/dedupe-shiki.mjs'
 
 const APP_ROOT = import.meta.dirname
 /** 仓库根：`apps/extension` 往上两层 */
@@ -93,7 +94,7 @@ export default defineConfig({
         .version
     )
   },
-  plugins: [react(), tailwindcss(), chromeManifest(), monacoAssets()],
+  plugins: [dedupeShiki(), react(), tailwindcss(), chromeManifest(), monacoAssets()],
   resolve: {
     alias: {
       // 扩展自己的精确覆盖：必须排在 `@` 之前（alias 按表顺序取第一个命中项）

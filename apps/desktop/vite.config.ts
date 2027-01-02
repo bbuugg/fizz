@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { monacoAssets } from '../../scripts/monaco-assets.mjs'
+import { dedupeShiki } from '../../scripts/dedupe-shiki.mjs'
 
 /**
  * 把目录下的模块逐条映射成 alias。
@@ -42,7 +43,7 @@ export default defineConfig({
         .version
     )
   },
-  plugins: [react(), tailwindcss(), monacoAssets()],
+  plugins: [dedupeShiki(), react(), tailwindcss(), monacoAssets()],
   resolve: {
     alias: {
       // 无业务原语（逐条展开，见 moduleAliases 的注释：通配写法在这里不生效）
