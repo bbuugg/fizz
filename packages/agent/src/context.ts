@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { DEFAULT_CONTEXT_WINDOW } from '@fizz/contracts/types'
 import type { AiModelConfig } from '@fizz/contracts/types'
 import type { Message } from '@earendil-works/pi-ai'
+import type { EngineContextMeasurement } from './engine'
 
 /**
  * pi 的 `calculateContextTokens`（`core/compaction/compaction.ts`）：把一条助手消息的
@@ -183,23 +184,34 @@ export async function contextEnvironmentDigest(
   })).digest('hex')
 }
 
-/**
- * 上下文占用的**唯一口径**：有可用真值就用真值（+ 其后的增量估算），没有才全量估算。
- *
- * 全仓只准用这一个式子回答「现在多满」：圆环与用量统计都走它，数字因此永远对得上。
- *
- * 为什么真值优先：
- * - 上游报的 usage 是**唯一的事实**，估算只是它的近似；
- * - 估算的分词刻度（CJK 加权）各家差 20%~50%，一旦用它当判据，就会「估算说超了其实没超」。
- *
- * 为什么还要估算：真值只覆盖**已经发出去的那一次**，其后的新增（本轮新消息、刚产出的
- * 工具结果）只能估 —— 这是 `realWithTail` 里 tail 的部分。
- *
- * @param realWithTail 真值 + 其后新增内容的估算；没有真值时传 0
- * @param fallbackEstimate 一条真值都没有时的全量估算（首轮）
- */
-export function contextUsed(realWithTail: number, fallbackEstimate: number): number {
-  return realWithTail > 0 ? realWithTail : fallbackEstimate
+/** 单步真值只含输入与输出；工具结果是随后新增的尾部，统一按中文加权估算。 */
+export function contextMeasurementTokens(measurement?: EngineContextMeasurement): number | undefined {
+  const used = measuredContextTokens(measurement?.usage)
+  return used !== undefined && measurement ? used + estimateMessagesTokens(measurement.toolMessages) : undefined
+}
+
+/** 步骤判据、请求基线和收尾共用：有效单步真值 → 可信 Pi 投影 → 历史测量 → 同前缀基线 → 全量估算。 */
+export function measureContext(messages: Message[], options: {
+  baseTokens: number
+  measurement?: EngineContextMeasurement
+  piTokens?: number
+  piMeasured?: boolean
+  baseline?: { messages: Message[]; used: number }
+  previous?: import('@fizz/contracts/types').TurnUsage['contextMeasurement']
+  environment?: string
+}): number {
+  const { baseTokens, measurement, piTokens, piMeasured, baseline, previous, environment } = options
+  const measured = contextMeasurementTokens(measurement)
+  if (measured !== undefined && measurement &&
+      contextMessagesDigest(measurement.messages) === contextMessagesDigest(messages)) return measured
+  if (piMeasured && piTokens !== undefined && Number.isFinite(piTokens) && piTokens > 0) return piTokens
+  const restored = environment !== undefined ? reuseContextMeasurement(messages, environment, previous) : undefined
+  if (restored !== undefined) return restored
+  if (baseline && messages.length >= baseline.messages.length &&
+      contextMessagesDigest(messages.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages)) {
+    return baseline.used + estimateMessagesTokens(messages.slice(baseline.messages.length))
+  }
+  return baseTokens + estimateMessagesTokens(messages)
 }
 
 /**

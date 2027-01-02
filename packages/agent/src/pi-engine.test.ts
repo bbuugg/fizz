@@ -1,4 +1,4 @@
-/** 防止 Pi 重复执行 Fizz 工具、丢失压缩后的上下文或越过末步硬闸。真实 SDK + 假网关，不访问外部网络。 */
+/** 防止 Pi 重复执行 Fizz 工具、丢失压缩后的上下文或越过末步硬闸。包括原生消息替换后的事件与断点一致性。真实 SDK + 假网关，不访问外部网络。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -81,6 +81,94 @@ describe('Pi SDK', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(events).toContainEqual(expect.objectContaining({ type: 'retry', attempt: 1, maxRetries: 1 }))
     expect(requestBody(2)).toContain('read:x')
+  })
+
+  it('以 Pi 最终消息为准发布工具调用、计量和保存断点，不使用扩展改写前的流副本', async () => {
+    const { options, execute } = fixture()
+    const state = { id: 'native-message', history: [], pending: undefined as string | undefined }
+    fetchMock.mockResolvedValueOnce(toolCalls([{ id: 'a', name: 'read', args: '{"file":"x"}' }]))
+      .mockResolvedValueOnce(completion('done'))
+    const engine = runPiEngine({ ...options, piSession: state, piExtensions: [pi => {
+      pi.on('message_end', event => {
+        if (event.message.role !== 'assistant' || !event.message.content.some(p => p.type === 'toolCall')) return
+        return { message: { ...event.message,
+          content: event.message.content.map(p => p.type === 'toolCall' ? { ...p, arguments: { file: 'rewritten' } } : p),
+          usage: { ...event.message.usage, input: 30, output: 5, totalTokens: 35 }
+        } }
+      })
+    }] })
+    const events = []
+    for await (const event of engine.events) events.push(event)
+    const result = await engine.done
+    expect(result.error).toBeUndefined()
+    expect(execute).toHaveBeenCalledWith({ file: 'rewritten' }, expect.anything())
+    expect(events.filter(event => event.type === 'tool-call')).toEqual([
+      { type: 'tool-call', toolCallId: 'a', toolName: 'read', input: { file: 'rewritten' } }
+    ])
+    expect(result.totalUsage).toMatchObject({ inputTokens: 40, outputTokens: 7, totalTokens: 47 })
+    const saved = JSON.parse(state.pending!)
+    expect(saved.steps[0].content).toContainEqual(expect.objectContaining({
+      type: 'toolCall', arguments: { file: 'rewritten' }
+    }))
+  })
+
+  it('从原生会话按顺序转发思考、工具参数和正文增量，每项只发布一次', async () => {
+    const { options } = fixture()
+    fetchMock.mockResolvedValueOnce(chunkResponse([
+      { choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: '先读文件' }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { tool_calls: [
+        { index: 0, id: 'a', type: 'function', function: { name: 'read', arguments: '{"file":' } }
+      ] }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { tool_calls: [
+        { index: 0, function: { arguments: '"x"}' } }
+      ] }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+        usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } }
+    ])).mockResolvedValueOnce(completion('完成'))
+    const engine = runPiEngine(options)
+    const events = []
+    for await (const event of engine.events) events.push(event)
+    expect((await engine.done).error).toBeUndefined()
+    expect(events.filter(event => event.type === 'reasoning-delta')).toEqual([
+      { type: 'reasoning-delta', delta: '先读文件' }
+    ])
+    expect(events.filter(event => event.type === 'tool-call-delta').map(event => event.inputTextDelta).join(''))
+      .toBe('{"file":"x"}')
+    expect(events.filter(event => event.type === 'text-delta')).toEqual([{ type: 'text-delta', delta: '完成' }])
+    const types = events.map(event => event.type)
+    expect(types.indexOf('reasoning-delta')).toBeLessThan(types.indexOf('tool-call'))
+    expect(types.indexOf('tool-call')).toBeLessThan(types.indexOf('tool-result'))
+    expect(types.indexOf('tool-result')).toBeLessThan(types.indexOf('text-delta'))
+  })
+
+  it('空响应的失败用量仅累计一次，不生成成功步骤或上下文断点', async () => {
+    const { options, execute } = fixture()
+    fetchMock.mockResolvedValueOnce(completion(''))
+    const result = await runPiEngine(options).done
+    expect(result.finishReason).toBe('error')
+    expect(result.totalUsage).toMatchObject({ inputTokens: 10, outputTokens: 2, totalTokens: 12 })
+    expect(result.steps).toBe(0)
+    expect(result.lastStepUsage).toBeUndefined()
+    expect(result.contextMeasurement).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('原始流仍会截断正文循环，并通过原生会话发布安全前缀且不重试', async () => {
+    const { options, execute } = fixture()
+    const text = '有效前缀' + '哈'.repeat(5000)
+    fetchMock.mockResolvedValueOnce(completion(text))
+    const engine = runPiEngine(options)
+    let streamed = ''
+    for await (const event of engine.events) if (event.type === 'text-delta') streamed += event.delta
+    const result = await engine.done
+    expect(result.error).toBeUndefined()
+    expect(result.finishReason).toBe('stop')
+    expect(result.loopStop?.stopReason).toBe('text-loop')
+    expect(streamed).toMatch(/^有效前缀/)
+    expect(streamed.length).toBeLessThan(text.length)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(execute).not.toHaveBeenCalled()
   })
 
   it('不限重试不因 Pi 设置的 JSON 序列化回落到默认三次', async () => {

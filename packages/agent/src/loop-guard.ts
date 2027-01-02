@@ -17,16 +17,11 @@ type Part = {
 type Sample = { name: string; key: string; failure?: string; step: number }
 
 /** 每次 SDK 请求链独立累计用量和中止信号；断点续跑只复用检测历史。 */
-export function guardStream(guard: LoopGuard, maxSteps: number, signal?: AbortSignal, pending?: () => boolean) {
+export function guardStream(guard: LoopGuard, signal?: AbortSignal) {
   const controller = new AbortController()
-  const budget = ({ steps }: { steps: unknown[] }) => steps.length >= Math.max(1, maxSteps)
   let completed: RawUsage | null = null
   return {
     abortSignal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
-    stopWhen(context: Parameters<typeof budget>[0]) {
-      if (guard.stop && pending?.()) guard.reset()
-      return !!guard.stop || budget(context)
-    },
     finishStep(usage: unknown) {
       completed = mergeRawUsage(completed, normalizeUsage(usage))
     },

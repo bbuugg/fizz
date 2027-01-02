@@ -73,15 +73,17 @@ describe('LoopGuard', () => {
     expect(guard.stop?.stopReason).toBe('text-loop')
   })
 
-  it('跨尝试保留重复计数，待插话清空检测历史，但仍执行硬步数限制', () => {
-    const guard = new LoopGuard()
-    for (let i = 0; i < 5; i++) guard.recordStep(batch(['A']))
-    const stream = guardStream(guard, 4, undefined, () => true)
-    for (let i = 0; i < 3; i++) guard.recordStep(batch(['A']))
-    expect(guard.stop?.loop.count).toBe(8)
-    expect(stream.stopWhen({ steps: Array(3).fill({}) })).toBe(false)
-    expect(guard.stop).toBeUndefined()
-    expect(stream.stopWhen({ steps: Array(4).fill({}) })).toBe(true)
+  it('正文循环截断仅中止当前请求，外部取消信号仍能终止流', () => {
+    const parent = new AbortController()
+    const stream = guardStream(new LoopGuard(), parent.signal)
+    expect(stream.text('有效前缀')).toBe('有效前缀')
+    expect(stream.text('哈'.repeat(5000)).length).toBeLessThan(5000)
+    expect(stream.interrupted).toBe(true)
+    expect(stream.abortSignal.aborted).toBe(true)
+    expect(parent.signal.aborted).toBe(false)
+    const next = guardStream(new LoopGuard(), parent.signal)
+    parent.abort()
+    expect(next.abortSignal.aborted).toBe(true)
   })
 
   it('关闭后不参与截断', () => {
@@ -89,6 +91,8 @@ describe('LoopGuard', () => {
     for (let i = 0; i < 10; i++) guard.recordStep(batch(['A']))
     guard.text('哈'.repeat(5000))
     expect(guard.stop).toBeUndefined()
-    expect(guardStream(guard, 1).stopWhen({ steps: Array(1).fill({}) })).toBe(true)
+    const stream = guardStream(guard)
+    expect(stream.text('哈'.repeat(5000))).toHaveLength(5000)
+    expect(stream.abortSignal.aborted).toBe(false)
   })
 })

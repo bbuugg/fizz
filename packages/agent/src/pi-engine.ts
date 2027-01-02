@@ -7,11 +7,10 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isToolContentOutput } from '@fizz/contracts'
 import { pluginsSafeMode } from '@fizz/plugin/loader'
-import { type ToolSet } from '@fizz/plugin'
 import type { Message } from '@earendil-works/pi-ai'
 import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, InMemoryCredentialStore, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
 import {
-  calculateContextTokens, estimateTokens, type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, ModelRuntime, SettingsManager,
+  type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, ModelRuntime, SettingsManager,
   type ExtensionFactory, type LoadExtensionsResult, type ResourceLoader, type ToolDefinition
 } from '@earendil-works/pi-coding-agent'
 import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
@@ -81,13 +80,6 @@ export async function resources(system: string, factories?: readonly ExtensionFa
   }
 }
 
-/** 分离模型声明与宿主执行壳；只有 Pi 调度器可以执行工具。 */
-function declarations(tools: ToolSet): ToolSet {
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, {
-    description: tool.description, parameters: tool.parameters
-  }]))
-}
-
 /** 摘要共用原生 provider 链路，但不能再次进入对话的步骤边界、工具调度和计费事件。 */
 export function summaryStream({ agent }: AgentSession): AgentSession['agent']['streamFunction'] {
   const stream = agent.streamFunction
@@ -100,7 +92,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
   const stop = new AbortController()
   const signal = opts.abortSignal ? AbortSignal.any([opts.abortSignal, stop.signal]) : stop.signal
   const guard = opts.loopGuard ?? new LoopGuard()
-  const stream = guardStream(guard, opts.maxSteps, signal, opts.hasPendingSteer)
+  const stream = guardStream(guard, signal)
   let output!: ReadableStreamDefaultController<AgentStreamEvent>
   const events = new ReadableStream<AgentStreamEvent>({
     start(controller) { output = controller },
@@ -112,7 +104,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
   async function run(): Promise<AgentEngineResult> {
     const result: AgentEngineResult = { steps: 0, finishReason: 'other' }
     const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
-    const definitions = declarations(limited)
     const id = opts.piModel.model || 'fizz-model'
     let transport: Awaited<ReturnType<typeof piTransport>>
     let messages = opts.messages
@@ -136,7 +127,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     const processedCompactions = new Set<string>()
     let compactionCheckpoint: SavedCompaction | undefined
     let promptFizzIndex: number | undefined
-    // 包装本次 AgentSession 的流函数，保留 SDK 的真实模型、请求钩子与工具调度。
+    // 原始流只做重试前校验和循环截断；事件、用量与断点统一消费 Pi 会话事件。
     function request(sdkStream: AgentSession['agent']['streamFunction'],
       enabled: string[], context: TranscriptContext, hooks?: SimpleStreamOptions) {
       const requestSignal = hooks?.signal ? AbortSignal.any([stream.abortSignal, hooks.signal]) : stream.abortSignal
@@ -148,11 +139,10 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
       async function generate() {
         stream.abortSignal.throwIfAborted()
-        activeTools = new Set(forceFinal ? [] : enabled.filter(name => Object.hasOwn(definitions, name)))
+        activeTools = new Set(forceFinal ? [] : enabled.filter(name => Object.hasOwn(limited, name)))
         requestSignal.throwIfAborted()
         started = performance.now()
         timings = []
-        calls.clear()
         outputs.clear()
         const [head, ...transcript] = context.messages
         if (head?.role !== 'system') throw new Error('Pi: context lost the system prompt')
@@ -163,9 +153,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         for await (const part of interruptibleStream(native, requestSignal)) {
           if (part.type === 'error') {
             Object.assign(message, part.error)
-            const u = part.error.usage
-            stream.finishStep({ inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
-              cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens })
             const error = new Error(part.error.errorMessage || 'Pi: upstream request failed')
             if (part.error.rawStopReason === 'content_filter') {
               ;(error as Error & { finishReason?: string }).finishReason = 'content-filter'
@@ -174,23 +161,13 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           }
           if (part.type === 'text_delta') {
             const delta = stream.text(part.delta)
-            if (delta) send({ type: 'text-delta', delta })
+            if (delta) bus.push({ ...part, delta })
             if (stream.interrupted && guard.stop?.stopReason === 'text-loop' && !signal.aborted) {
               message.stopReason = 'stop'
-              result.steps++
-              result.finishReason = 'stop'
-              messages = [...messages, transport.checkpoint(message)]
-              fizzIndex.set(message, messages.length - 1)
-              result.error = undefined
               bus.push({ type: 'done', reason: 'stop', message })
               return
             }
-          } else if (part.type === 'thinking_delta') {
-            send({ type: 'reasoning-delta', delta: part.delta })
-          } else if (part.type === 'toolcall_start' || part.type === 'toolcall_delta') {
-            const tool = part.partial.content[part.contentIndex]
-            if (tool?.type === 'toolCall' && tool.id) send({ type: 'tool-call-delta', toolCallId: tool.id,
-              toolName: tool.name, inputTextDelta: part.type === 'toolcall_delta' ? part.delta : '' })
+            continue
           } else if (part.type === 'done') {
             stream.abortSignal.throwIfAborted()
             if (part.reason === 'deferred') throw new Error('Pi: deferred response not supported')
@@ -198,32 +175,16 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             if (!answer.content.some(p => p.type === 'toolCall' ||
               (p.type === 'text' ? p.text : p.thinking).trim())) {
               Object.assign(message, answer)
-              const u = answer.usage
-              stream.finishStep({ inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
-                cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens })
               throw new Error('Pi: upstream returned an empty response')
             }
             for (const call of answer.content) {
               if (call.type !== 'toolCall') continue
               // 已注册但当前不可用的工具直接拒绝；模型凭空编出的工具名交给 Pi 转成
               // 错误工具结果让模型自行纠正，不能中断整轮 / 整个子智能体。
-              if (Object.hasOwn(definitions, call.name) && !activeTools.has(call.name)) {
+              if (Object.hasOwn(limited, call.name) && !activeTools.has(call.name)) {
                 throw new Error('Pi: unexpected tool call')
               }
-              if (!call.id || calls.has(call.id)) call.id = uniqueToolCallId(call.id)
-              calls.set(call.id, call)
-              send({ type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.arguments })
             }
-            const u = answer.usage
-            const usage = { inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
-              cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens }
-            result.lastStepUsage = usage
-            stream.finishStep(usage)
-            result.steps++
-            result.finishReason = part.reason === 'length' ? 'length' : calls.size ? 'tool-calls' : 'stop'
-            messages = [...messages, transport.checkpoint(answer)]
-            fizzIndex.set(answer, messages.length - 1)
-            result.error = undefined
             bus.push(part)
             return
           }
@@ -275,7 +236,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       transport = await piTransport(runtime, opts.piModel, opts, customTools,
         opts.piWindow ?? 200000, opts.allowImages !== false, opts.reasoning !== false, history)
       if (!transport) throw new Error('Pi: model unavailable')
-      const model = transport.model
+      const { model, checkpoint } = transport
       const continuing = !!opts.resume || messages.at(-1)?.role === 'toolResult'
       const prior = !continuing && messages.at(-1)?.role === 'user' ? messages.slice(0, -1) : messages
       const projected = transport?.project(prior)
@@ -378,6 +339,39 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
               maxRetries: unlimitedRetries || !Number.isFinite(event.maxAttempts) ? null : event.maxAttempts,
               message: event.errorMessage, ...(result.steps ? { resume: true } : {}) })
           }
+          if (event.type === 'message_update') {
+            const part = event.assistantMessageEvent
+            if (part.type === 'text_delta' || part.type === 'thinking_delta') {
+              send({ type: part.type === 'text_delta' ? 'text-delta' : 'reasoning-delta', delta: part.delta })
+            } else if (part.type === 'toolcall_start' || part.type === 'toolcall_delta') {
+              const call = part.partial.content[part.contentIndex]
+              if (call?.type === 'toolCall' && call.id) send({ type: 'tool-call-delta', toolCallId: call.id,
+                toolName: call.name, inputTextDelta: part.type === 'toolcall_delta' ? part.delta : '' })
+            }
+          }
+          if (event.type === 'message_end' && event.message.role === 'assistant') {
+            const answer = event.message
+            const u = answer.usage
+            const usage = { inputTokens: u.input + u.cacheRead + u.cacheWrite, outputTokens: u.output,
+              cachedInputTokens: u.cacheRead, reasoningTokens: u.reasoning, totalTokens: u.totalTokens }
+            // 失败请求也计费，但不能污染最后一个成功步骤的上下文断点。
+            stream.finishStep(usage)
+            if (answer.stopReason !== 'error' && answer.stopReason !== 'aborted') {
+              calls.clear()
+              for (const call of answer.content) {
+                if (call.type !== 'toolCall') continue
+                if (!call.id || calls.has(call.id)) call.id = uniqueToolCallId(call.id)
+                calls.set(call.id, call)
+                send({ type: 'tool-call', toolCallId: call.id, toolName: call.name, input: call.arguments })
+              }
+              result.lastStepUsage = usage
+              result.steps++
+              result.finishReason = answer.stopReason === 'length' ? 'length' : calls.size ? 'tool-calls' : 'stop'
+              messages = [...messages, checkpoint(answer)]
+              fizzIndex.set(answer, messages.length - 1)
+              result.error = undefined
+            }
+          }
           if (event.type === 'message_start' && event.message.role === 'user' && pendingSteers.length) {
             const steer = pendingSteers.shift()!
             messages = [...messages, event.message]
@@ -414,12 +408,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             fizzByToolCall.set(item.toolCallId, toolBase + index)
           })
           guard.recordStep(parts)
-          const total = event.message.usage && calculateContextTokens(event.message.usage)
-          const inputSide = event.message.usage
-            ? event.message.usage.input + event.message.usage.cacheRead + event.message.usage.cacheWrite : 0
-          const piTokens = inputSide > 0 && total && total > 0
-            ? total + event.toolResults.reduce((n, m) => n + estimateTokens(m), 0) : undefined
-          result.contextMeasurement = { messages, usage: result.lastStepUsage, toolMessages, piTokens }
+          result.contextMeasurement = { messages, usage: result.lastStepUsage, toolMessages }
           previousStep = { durationMs: performance.now() - started, tools: timings }
         })
         if (resourceLoader.getExtensions().extensions.length) {

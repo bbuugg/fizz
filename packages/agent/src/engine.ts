@@ -27,8 +27,6 @@ export interface EngineStepBoundary {
 export interface EngineContextMeasurement {
   messages: Message[]
   usage: unknown
-  /** 原生 Pi 最后一步的实测用量与未计入请求的工具结果。 */
-  piTokens?: number
   /** 工具结果不在 input+output 内，需要单独计新增。 */
   toolMessages: Message[]
 }

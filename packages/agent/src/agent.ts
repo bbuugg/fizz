@@ -12,11 +12,11 @@
 import {
   estimateBaseTokens,
   estimateMessagesTokens,
-  contextUsed,
+  measureContext,
+  contextMeasurementTokens,
   contextEnvironmentDigest,
   contextMessagesDigest,
   measuredContextTokens,
-  reuseContextMeasurement,
   defaultContextWindowFromEnv
 } from './context'
 import {
@@ -1546,14 +1546,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
            * 「工具跑完但没下文」的空回复），不如强制它把结论写出来。
            */
           const checkpoint = (value: EngineMessages) => {
-            // 只在前缀未改写时保留上次测量的校准差额；前缀变了就用新数组重新估算。
-            const old = requestContext
-            const retained = old && value.length >= old.messages.length &&
-              contextMessagesDigest(value.slice(0, old.messages.length)) === contextMessagesDigest(old.messages)
-            const used = retained
-              ? old.used + estimateMessagesTokens(value.slice(old.messages.length))
-              : baseTokens + estimateMessagesTokens(value)
-            requestContext = { messages: [...value], used }
+            requestContext = { messages: [...value], used: measureContext(value, { baseTokens, baseline: requestContext }) }
             const forceFinal =
               FORCE_FINAL_TEXT_STEP &&
               hasTools &&
@@ -1567,32 +1560,13 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
               ...(forceFinal ? { toolChoice: 'none' as const } : {})
             }
           }
-          /**
-           * 显示与判据用**同一个数**：`真值 + 本步新增的估算`，没有真值才全量估算。
-           * 两条腿互相兜底 —— 估算漏了某种 part 形状时真实值兜住，真实值过期时
-           * （第一步）估算兜住。
-           */
-          const nativeContextTokens = () => {
-            const estimatedAll = baseTokens + estimateMessagesTokens(next)
-            const measuredTokens = measuredContextTokens(measurement?.usage)
-            const priorMeasurement = opts.history.findLast((m) => m.role === 'assistant' && m.usage?.contextMeasurement)?.usage?.contextMeasurement
-            const priorTokens = stepNumber === 0
-              ? reuseContextMeasurement(next, environmentDigest, priorMeasurement) : undefined
-            const realWithTail = measuredTokens !== undefined && measurement &&
-              contextMessagesDigest(measurement.messages) === contextMessagesDigest(next)
-              ? measuredTokens + estimateMessagesTokens(measurement.toolMessages)
-              : priorTokens ?? 0
-            const baseline = requestContext
-            const calibrated = baseline && next.length >= baseline.messages.length &&
-              contextMessagesDigest(next.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages)
-              ? baseline.used + estimateMessagesTokens(next.slice(baseline.messages.length)) : estimatedAll
-            return contextUsed(realWithTail, calibrated)
-          }
-          const measuredTokens = measuredContextTokens(measurement?.usage)
-          const measuredMatches = measuredTokens !== undefined && measurement &&
-            contextMessagesDigest(measurement.messages) === contextMessagesDigest(next)
-          const observedContextTokens = !measuredMatches && piMeasured && piTokens !== undefined
-            ? piTokens : nativeContextTokens()
+          const observedContextTokens = measureContext(next, {
+            baseTokens, measurement, piTokens, piMeasured, baseline: requestContext,
+            previous: stepNumber === 0
+              ? opts.history.findLast(m => m.role === 'assistant' && m.usage?.contextMeasurement)?.usage?.contextMeasurement
+              : undefined,
+            environment: environmentDigest
+          })
           requestContext = { messages: [...next], used: observedContextTokens }
           contextTokens = observedContextTokens
           emitEvent({
@@ -1725,12 +1699,12 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       clearWatchdogs()
       const finished = await engine.done
       const measured = finished.contextMeasurement
-      const measuredTokens = measured?.piTokens ?? measuredContextTokens(measured?.usage)
+      const measuredTokens = contextMeasurementTokens(measured)
       contextMeasurement = measured && measuredTokens !== undefined
         ? {
             environment: environmentDigest,
             messages: contextMessagesDigest(measured.messages),
-            usedTokens: measured.piTokens ?? (measuredTokens + estimateMessagesTokens(measured.toolMessages))
+            usedTokens: measuredTokens
           }
         : undefined
       /**
@@ -1756,13 +1730,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
         }
       }
       // 与步骤边界完全同口径。部分 usage 只用于计费，不得把圆环覆盖成输出 token 数。
-      const finalMeasuredTokens = measuredContextTokens(finished.lastStepUsage)
-      const baseline = requestContext
-      const finalEstimate = measured && baseline && measured.messages.length >= baseline.messages.length &&
-        contextMessagesDigest(measured.messages.slice(0, baseline.messages.length)) === contextMessagesDigest(baseline.messages)
-        ? baseline.used + estimateMessagesTokens(measured.messages.slice(baseline.messages.length))
-        : measured ? baseTokens + estimateMessagesTokens(measured.messages) : contextTokens
-      contextTokens = contextMeasurement?.usedTokens ?? (measured ? finalEstimate : finalMeasuredTokens ?? finalEstimate)
+      contextTokens = measured
+        ? measureContext(measured.messages, { baseTokens, measurement: measured, baseline: requestContext })
+        : measuredContextTokens(finished.lastStepUsage) ?? contextTokens
       if (!contextMeasurement && measured && contextTokens !== undefined) {
         contextMeasurement = {
           environment: environmentDigest,
