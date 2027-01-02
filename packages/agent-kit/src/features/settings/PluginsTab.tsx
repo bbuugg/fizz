@@ -38,7 +38,10 @@ export function PluginsTab({
         app={app}
         inlineSettings
         settingsPanels={subpage === 'plugin' && pluginId && (
-          <PluginSettingsPanels app={app} pluginId={pluginId} />
+          <>
+            <PluginSettingsPanels app={app} pluginId={pluginId} />
+            {widgets && <WidgetSettings app={app} host={widgets} pluginId={pluginId} />}
+          </>
         )}
         route={{ pluginId, section: pluginSection }}
         onOpenPlugin={(plugin) =>
@@ -53,7 +56,6 @@ export function PluginsTab({
         onBack={nav.back}
       />
 
-      {!inDetail && widgets && <WidgetSettings app={app} host={widgets} />}
       {!inDetail && (
       <SettingsGroup title={tr('插件超时')}>
         <SettingsRow

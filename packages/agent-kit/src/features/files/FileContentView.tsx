@@ -14,12 +14,14 @@
  *
  * ⚠️ 只负责**内容区**：弹窗标题 / 底部按钮 / 读取失败后的整块错误页留在调用方。
  */
+import { useEffect, useState } from 'react'
 import type { PluginFileOpenerView } from '@fizz/plugin'
 import { PluginFilePreview } from '@fizz/agent-kit/features/files/PluginFilePreview'
 import { findFilePreview, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { Loader2 } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
+  createSvgPreview,
   hasDualView,
   isPreviewable,
   type PreviewKind
@@ -101,6 +103,23 @@ export function FileContentView({
   const opener = findFilePreview(fileName, useFileOpeners(), selectedOpener)
   const preview = isPreviewable(kind) && (!hasDualView(kind) || viewMode === 'preview')
 
+  /**
+   * SVG 是文本（可编辑），预览形态直接用当前 `content` 造 object URL（与文件管理器编辑器
+   * 弹窗同一做法）。以前这里等 `mediaUrl`，但 `isMediaKind('svg')` 为 false —— 文件面板
+   * 从不给 svg 取 mediaUrl，于是工作区里打开 svg 永远显示「预览加载失败」。
+   */
+  const svgPreview = kind === 'svg' && viewMode === 'preview' && !loading
+  const [svgUrl, setSvgUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!svgPreview) {
+      setSvgUrl(null)
+      return
+    }
+    const created = createSvgPreview(content)
+    setSvgUrl(created.url)
+    return created.dispose
+  }, [svgPreview, content])
+
   if (opener) {
     return <div className={className ?? 'h-full min-h-0'}>
       {mediaLoading || !mediaUrl ? (
@@ -126,7 +145,12 @@ export function FileContentView({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <FileMarkdownPreview markdown={content} path={path} onInsertSnippet={onInsertSnippet} />
+          <FileMarkdownPreview
+            markdown={content}
+            path={path}
+            source={htmlSource}
+            onInsertSnippet={onInsertSnippet}
+          />
         )}
       </div>
     )
@@ -149,9 +173,20 @@ export function FileContentView({
   if (preview) {
     return (
       <div className={className ?? 'flex h-full items-center justify-center overflow-auto p-4'}>
-        {mediaLoading ? (
+        {mediaLoading || (kind === 'svg' && loading) ? (
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        ) : kind === 'image' || kind === 'svg' ? (
+        ) : kind === 'svg' ? (
+          svgUrl ? (
+            <img
+              src={svgUrl}
+              alt={fileName || 'preview'}
+              onClick={() => onZoom?.(svgUrl)}
+              className="max-h-full max-w-full cursor-zoom-in object-contain"
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">{t('预览加载失败')}</p>
+          )
+        ) : kind === 'image' ? (
           mediaUrl ? (
             <img
               src={mediaUrl}

@@ -107,7 +107,7 @@ function readPrefs(path: string) {
   return prefs
 }
 
-export function registerDesktopWidgets(owner: () => BrowserWindow | null, preferences: () => Electron.WebPreferences, load: (win: BrowserWindow) => void): DesktopWindowManager {
+export function registerDesktopWidgets(owner: () => BrowserWindow | null, preferences: () => Electron.WebPreferences, load: (win: BrowserWindow) => void, revealMain?: () => void): DesktopWindowManager {
   const file = join(app.getPath('userData'), 'desktop-widgets.json')
   const prefs = readPrefs(file)
   const live = new Map<string, Live>(), failed = new Set<string>()
@@ -396,6 +396,21 @@ export function registerDesktopWidgets(owner: () => BrowserWindow | null, prefer
           return
         }
         if (request.type === 'close' || request.type === 'failed') return disable(key, request.type === 'failed')
+        if (request.type === 'settings') {
+          // 挂件窗口没有设置页：把主窗口拉回前台，再让它切到该插件设置详情页。
+          if (typeof request.pluginId !== 'string' || !request.pluginId.trim() ||
+            typeof request.title !== 'string') return
+          revealMain?.()
+          const main = owner()
+          if (main && !main.isDestroyed() && !main.webContents.isDestroyed()) {
+            main.webContents.send(WINDOW_IPC.launcherExecute, {
+              type: 'open-plugin-settings',
+              pluginId: request.pluginId,
+              title: request.title
+            })
+          }
+          return
+        }
         const spec = specs.get(key)!, pref = prefs.get(key)!
         if (request.type === 'size' || request.type === 'position') {
           const rect = item.win.getBounds()

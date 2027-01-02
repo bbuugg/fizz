@@ -13,7 +13,7 @@
  *
  * 「一个叫 plugins / skills 的目录」在谁的机器上都可能有 —— 只按名字判，宿主可能把某个无关
  * 目录当成内置根，然后去加载它里面的 `.ts` / `SKILL.md`。所以只认带标记文件的目录：
- * `.fizz-plugin-catalog`（空文件） / `builtin-skills.json`。
+ * `builtin-plugins.json`（JSON 内置插件清单） / `builtin-skills.json`。
  *
  * `<envVar>` 可显式指定（**认，不要求标记**：显式意图优先）；指一个不存在的路径 =
  * 这台机器没有这个内置根（验证脚本靠它把自己与仓库里的内置内容隔离）。
@@ -24,8 +24,11 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-/** 插件库只检查空标记文件是否存在，不维护插件名单。 */
-export const PLUGIN_CATALOG_MARKER = '.fizz-plugin-catalog'
+/**
+ * 插件库清单文件名：JSON 白名单（`{ "plugins": ["<目录名>", ...] }`），同时用作插件库
+ * 目录的标记文件。`plugins/` 下不在清单里的目录（如 git submodule 候选仓库）一律忽略。
+ */
+export const PLUGIN_CATALOG_MARKER = 'builtin-plugins.json'
 /** 内置技能根的标记文件名（见 `skills/builtin-skills.json`） */
 export const BUILTIN_SKILLS_MARKER = 'builtin-skills.json'
 
@@ -50,7 +53,7 @@ const cache = new Map<string, string | null>()
 export function resolveBuiltinDir(opts: {
   /** 相对仓库根 / resources 的子路径（如 `plugins`） */
   subdir: string
-  /** 标记文件名（如 `.fizz-plugin-catalog`） */
+  /** 标记文件名（如 `builtin-plugins.json`） */
   marker: string
   /** 可显式指定这个根的绝对路径（如 `FIZZ_BUILTIN_PLUGINS_DIR`） */
   envVar: string

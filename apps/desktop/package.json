@@ -17,7 +17,7 @@
     "build:preload": "vite build -c vite.preload.mts",
     "build:renderer": "vite build -c vite.config.ts",
     "build:win-sandbox": "node ../../packages/win-sandbox/build.mjs --out ./out/win-sandbox",
-    "build": "npm run build:main && npm run build:preload && npm run build:renderer && npm run build:win-sandbox && node ../../packages/plugin/build.mjs --out ./out/plugin-runner",
+    "build": "npm run build:main && npm run build:preload && npm run build:renderer && npm run build:win-sandbox && node ../../packages/plugin/build.mjs --out ./out/plugin-runner && node ../../scripts/stage-builtin-plugins.mjs --out ./out/builtin-plugins",
     "build:unified-ui": "vite build -c vite.unified.config.ts",
     "start": "electron .",
     "pack:dir": "node scripts/fix-node-pty-mode.mjs && npm run build:mobile:hosted --prefix ../.. && npm run build && npm run build:unified-ui && electron-builder --dir",
@@ -120,6 +120,7 @@
       "out/**/*",
       "!out/renderer/**",
       "!out/hosted/**",
+      "!out/builtin-plugins/**",
       "resources/**/*",
       "package.json",
       "!**/node_modules/node-pty/**/*.pdb",
@@ -169,12 +170,11 @@
         ]
       },
       {
-        "from": "../../plugins",
+        "from": "../../apps/desktop/out/builtin-plugins",
         "to": "plugins",
         "filter": [
-          ".fizz-plugin-catalog",
-          "**/*",
-          "!**/node_modules/**"
+          "builtin-plugins.json",
+          "**/*"
         ]
       },
       {

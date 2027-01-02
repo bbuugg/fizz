@@ -20,13 +20,28 @@
 
 <p align="center">An agent runtime with a workspace attached. Self-hosted, one process, every screen.</p>
 
-<p align="center">
-  <img src="screenshots/home.png" width="100%" alt="Fizz — a conversation next to a file tree and a terminal" />
-</p>
-
 Fizz runs a coding agent on a machine you own and streams every step to a browser, a desktop app, or a phone. The agent gets file tools and `run_command` scoped to a real workspace — file tree, editor, Git, terminal — rather than a chat box that occasionally emits code.
 
 The built-in agent runs in the server process on the official **Pi Coding Agent SDK**; external ACP agents such as Claude Code and Codex are supported as optional peers.
+
+<p align="center">
+  <img src="screenshots/setting.png" alt="Settings · Plugins" />
+</p>
+
+<p align="center">
+  <img src="screenshots/desktop.png" alt="Desktop" />
+</p>
+
+## Features
+
+- **AI agent**: The built-in agent runs inside the server process on the official Pi Coding Agent SDK, with model switching, tool calls (files, commands, search, browser and more), three permission modes (read-only / confirm / full), context compaction and multi-tab conversations. External ACP agents such as Claude Code and Codex can run alongside it, and capabilities extend through MCP and skills.
+- **Workspaces**: Each conversation is bound to a real directory with a file tree, Monaco editor, multi-tab side panels, Markdown / HTML / SVG / PDF / Office previews, a file manager with upload and download, and a full Git panel (status, diff, stage and commit, history, branches, worktrees, submodules and directory mappings). Supports Git worktrees and container-based projects (requires Docker CLI on the host).
+- **SSH remote workspaces**: Register a directory on a remote host as a workspace; file reads and writes, command execution, search and Git all run remotely over SSH / SFTP. Includes host list and groups, SFTP file management, SSH terminals and port-forwarding tunnels (`-L` / `-R` / `-D`).
+- **Server-side persistent terminals**: Terminals run in a server-side PTY and stay alive after you close the page or disconnect; reconnect to resume. Supports multiple clients sharing a terminal, read-only / takeover control, keepalive quota badge and ending connections, plus command history, prediction and search.
+- **Scheduled tasks and scripts**: Cron-triggered tasks that start a conversation with a prompt in the bound workspace, run history and log download, script list management with one-click runs, and long-running background tasks that can be cancelled or detached.
+- **Plugin system**: Plugins run in a supervised separate process or in the host process, and can contribute tools, panels, settings and front-end UI. Built-in plugins ship with the installer, plus an online plugin library ([fizz-plugins](https://github.com/fizz-plugins)) and a standalone plugin SDK.
+- **Every screen**: Web, Electron desktop and Android share one server. The Android client can either connect to your server or start a bundled local runtime on device. The single server process serves HTTP, SSE, WebSocket, PTY and SSH from the same origin.
+- **Security and self-hosting**: Single-user password + JWT login with optional TOTP two-factor auth, slide captcha and per-IP rate limiting; API keys encrypted at rest with AES-256-GCM; a restricted-token write sandbox on Windows; one-command deployment with Docker Compose.
 
 ## Get started
 
@@ -120,23 +135,6 @@ To prepare a release, run `npm run version:set -- v0.1.3`. This requires a syste
 
 Commit `apps/mobile/runtime/prepare-launcher.mjs` changes together with the version files before pushing a tag. The Android build rechecks the selected launcher's hashes and ELF dependencies, compares the build and rootfs Node versions, and loads `node-pty`, `ssh2` and `koffi` in the target Linux image before packaging.
 
-### First turn
-
-1. Add a model under **Settings → AI → Models**: provider, API key, model name. OpenAI-compatible gateways also need a baseURL.
-2. Pick a workspace on the new-conversation page — a local directory, a Git import, an SSH host, a worktree or a container project.
-3. Ask for something concrete: "what changed in the last commit?" A card appears before anything is written or executed.
-4. Work in the side panel while the agent runs: files, diff, terminal. Ask it to review or commit when you're done.
-5. Move the permission pill between `readonly`, `confirm` and `full` as trust grows.
-6. Put standing rules in `AGENTS.md`, repeatable procedures in `SKILL.md`, and recurring jobs on a schedule.
-
-**Persistent conversation terminals**. Reopen a saved conversation on the same Fizz server to reconnect to its side-panel terminals. Processes keep running across refreshes, closed conversation tabs and network interruptions. A second device joins read-only. Select **Take control** to type. Closing the terminal tab from the controlling device ends the process. Deleting a conversation ends all its terminals. Live conversation terminals are listed under **Conversation terminals** in the **terminals** badge on the global status bar — pick one to jump to that conversation and open its terminal.
-
-**Standalone SSH terminals.** Click a host to start a new connection. Live connections appear under **Host terminals** in the **terminals** badge on the global status bar — open it and pick a session to resume it. The list updates across devices. Reloading restores live connections from that page. Closing a tab detaches it. To disconnect everyone, choose **End connection** on the controlling device. Deleting a host also ends its connections.
-
-**Local terminal profiles** use the same keep-alive path: click a local terminal profile to start a connection; reloading or closing its tab only detaches, and live sessions can be resumed from the host terminals group of the same status-bar badge. Deleting the profile ends all of its connections.
-
-Conversation and standalone SSH terminals share a limit of 20 per server with 2,000 lines of scrollback each. They expire 24 hours after the last client disconnects. Send the first message in a draft before switching devices. Sessions live in server memory and cannot survive a server restart or the loss of the underlying SSH channel.
-
 ## Scheduled command and script history
 
 Command and script runs on local workspaces save their execution snapshot, status, exit code, stdout and stderr under `<workspace>/.fizz/trigger-runs/<run ID>/{meta.json,output.jsonl}`. This history survives server restarts and deleting the scheduled task. It is not stored in the global data directory. New history directories are Git-ignored; keep existing `.fizz` ignore rules in place and avoid committing logs or credentials.
@@ -145,48 +143,45 @@ Open a task's **Run history** to inspect its output, download a JSONL log, or pe
 
 History is not automatically removed. Each run saves at most 10 MiB of log data, including JSONL metadata; saving further output also stops if the bounded disk-write buffer fills. Both cases show an explicit truncation warning. The page previews the latest 400 output chunks; downloading includes all saved chunks and the execution metadata. A restart marks unfinished records as **Service interrupted, outcome unknown** when their history is next read, without retrying commands or guessing an end time. Only runs made after this feature is installed are recorded. If history cannot be created, the command is not started. Monitor workspace disk usage, back up `.fizz/trigger-runs/` if required, and treat all saved output and command arguments as potentially sensitive; URL credential masking is not a general secret filter.
 
-## Git worktree directory
+## Plugins
 
-In **Settings → General → Worktree root directory**, select or enter an absolute server path and save it. Leave it blank to use `<data directory>/worktrees/<source workspace ID>/<identifier>`. Choose a location outside the repository to avoid duplicate test discovery and indexing. Changing this setting leaves existing trees in place. Project settings still list legacy `.worktree/` checkouts.
+### Built-in plugins
 
-## SSH workspaces
+Shipped with the installer; install them from **Settings → Plugins → Install from plugin library → Bundled**.
 
-Register a host in **Hosts**, choose "Connect to remote server…" in the workspace picker, then enter a POSIX absolute path such as `/srv/app`. The server probes it over SFTP and reports the failure in place.
+- **Agent Enhancements** (`agent-enhancements`): Modular agent enhancements — tool intent, time awareness, slash commands, todo list, RTK, progressive MCP loading and context injection.
+- **Music Player** (`music-player`): Plays local music from the bottom status bar, with live waveform, audio tags and file details in file preview and the side panel. The playlist stays within the current window.
+- **System Monitor** (`system-monitor`): Shows server CPU and memory usage in the left status bar; click for resource trends, disks, network and process management.
+- **Video Player** (`video-player`): Plays HLS, HTTP-FLV and browser-supported video, and handles system video file previews without transcoding or external players.
 
-From that point the agent's file tools and `run_command` run on that host, the terminal uses an SSH channel, and Git commands execute remotely. Conversations, approvals and history still live on your machine.
+### Plugin library
 
-> Remote workspaces don't support worktrees, ACP agents, skills/plugins, `AGENTS.md` injection, browser tools or background commands yet. Global MCP and subagents still work. The first connection to any unknown host — from a terminal, SFTP, tunnel, Git, remote workspace or monitoring — pauses for a host-key confirmation dialog. Trust can be session-only or permanent. A changed key is rejected, and concurrent connections presenting different keys for the same address cannot share an approval. Unattended jobs with no UI connected time out and fail closed; trust such a host first through an interactive connection.
+Install from **Settings → Plugins → Install from plugin library → Online**; repositories live at [github.com/fizz-plugins](https://github.com/fizz-plugins).
 
-Changing a host's connection parameters closes its connections, terminals and tunnels, including those of hosts that transitively use it as a jump host. The next use reconnects with the new parameters; renaming or regrouping does not disconnect sessions. Remote workspace file operations check resolved paths: the workspace root may itself be a symlink, and links within the workspace are allowed, but following links outside it is rejected. An external symlink itself can still be deleted or renamed. SFTP path checks are not an OS-level sandbox against a malicious remote process concurrently replacing symlinks.
-
-## Screenshots
-
-**Files** — edit in Monaco; images, SVG, media, Markdown and HTML get previews.
-
-![File panel](screenshots/desktop_filepanel.png)
-
-**Source control** — branch, diff, stage, commit and push from the browser.
-
-![Source control](screenshots/desktop_gitpanel.png)
-
-**Settings** — models, agents, MCP, skills, plugins, runtimes, usage.
-
-**Settings → MCP → Conversation history** replaces the history plugin. Built-in agents and containers keep the previous setting and can use `read_handoff_history` to recover original messages and tool output, including results from the current turn. Its `action` parameter accepts `overview`, `search`, `read`, `around`, `tools` and `tasks`. Rebuild older containers for protocol 6.
-
-External ACP access is off by default. Enabling it allows agents that advertise HTTP MCP to query earlier turns in the current conversation while they run. Each turn allows up to 8 lookups and 32,000 response characters. Enable “Current handoff only” to restrict access to the latest handoff, with no access on turns without a handoff. Expand the message checkpoint for usage, access status and links to source messages. Filtering cannot guarantee removal of all sensitive data. Results may reach the agent’s model provider. Disabling lookups leaves automatic handoff unchanged.
-
-![Settings](screenshots/setting.png)
-
-**Desktop** — in-process server, themed window, tray.
-
-![Desktop](screenshots/desktop.png)
-
-**Android** — one tab, full-screen content, a drawer for conversations.
-
-<p>
-  <img src="screenshots/mobile_home.png" alt="Fizz on Android — home" width="300" />
-  <img src="screenshots/mobile_conversation.png" alt="Fizz on Android — conversation" width="300" />
-</p>
+- **Context Insights** (`agent-trace`): Aggregates session token usage, cache hits, time breakdown, activity, project distribution and model cost estimates.
+- **AI Account Usage** (`ai-usage`): Shows balances, subscription quotas and relay quotas for AI accounts in the status bar. Supports DeepSeek, Moonshot, SiliconFlow, OpenRouter, multiple relays, OpenAI / Anthropic Admin, Claude Code, Codex, GitHub Copilot and Gemini CLI.
+- **API Client** (`api-client`): HTTP requests, WebSocket debugging, group management and OpenAPI / cURL import.
+- **Aquarium** (`aquarium`): Raise a breathing coral sea — feed fish, collect shells, decorate the tank, and work, focus and rest alongside the AI.
+- **Edge TTS** (`edge-tts`): Multilingual speech synthesis via Microsoft Edge online TTS with no API key, common Chinese / English / Japanese voices, and adjustable rate, pitch and volume.
+- **FRP Panel** (`frp`): Manage frpc / frps processes and port mappings together or separately; manually download and verify official binaries.
+- **GGUF Finder** (`gguf-finder`): Search GGUF quantized models on Hugging Face / HF-Mirror / ModelScope, grouped by quantization width with file sizes and multi-source direct links.
+- **Goal** (`goal`): Keep working on a goal in the current conversation via `/goal`, with checkpoints, budgets, pause and resume.
+- **Magpie Gateway** (`magpie`): Hosts the magpie gateway process and registers models from `/v1/models` as model providers; checks updates, downloads, verifies SHA-256 and installs the binary for the current platform.
+- **Meet** (`meet`): WebRTC mesh peer-to-peer multi-party video meetings: audio/video, screen sharing, P2P text chat and file transfer.
+- **Multi-Platform Emulator** (`multi-emulator`): Retro emulators for FC / NES, SFC / SNES, GBA, GB / GBC, MD / Genesis, arcade (FBNeo), DOS (js-dos), Flash (Ruffle) and J2ME, with a server-side ROM library, cross-device loading, keyboard, touch, gamepad and fullscreen; no commercial ROMs bundled.
+- **Office Viewer** (`office-viewer`): Offline preview of Word, Excel and PowerPoint (docx / xlsx / pptx) in the file preview area, with no third-party upload or Office install.
+- **OSS Upload** (`oss`): Provides the `upload_to_oss` tool to upload workspace files to S3-compatible object storage (OSS / COS / R2 / MinIO) and generate share links.
+- **PDF Viewer** (`pdf-viewer`): Preview PDFs in the side panel and file manager preview with PDF.js: single-page or continuous vertical reading, paging, zoom and download.
+- **Pomodoro Timer** (`pomodoro-timer`): Focus for 25 minutes and rest for 5 with a tomato companion, long break every four rounds; animations, sounds and standalone timing.
+- **Redis Client** (`redis`): Redis connection management and key browsing, with the UI rendered by the plugin's own graphical frontend.
+- **Desktop Pet · Xiaomai** (`snow-fox`): A silver-haired fox-eared companion who walks around, chases the cursor and senses AI work state; pat to pet, hold to drag, click the paw print for affinity, hunger and wardrobe. On desktop, an independent pet widget can be enabled in Desktop Widgets.
+- **Cloud Speech Recognition** (`speech-cloud`): Unified configuration for Aliyun, Baidu and Tencent Cloud speech recognition, each independently enabled, tested and selectable; supports Aliyun streaming transcription and Baidu / Tencent short-speech recognition.
+- **Local Speech Recognition** (`speech-local`): Offline speech recognition using local GGUF and sherpa-onnx models; models download on demand and are not bundled with Fizz.
+- **storage-to** (`storage-to`): Upload workspace files to storage.to and get a share link (tool plugin).
+- **Todo** (`todo`): Lightweight todo list: in-page management synced in real time with the desktop widget; jot down and check off items.
+- **Toolbox** (`toolbox`): 56 local browser tools for dev debugging, text conversion, images, audio/video and everyday calculations, searchable from the command palette.
+- **Local Text-to-Speech** (`tts-local`): Offline speech synthesis with local ONNX models (Kokoro / MeloTTS / VITS Chinese); models download on demand and are not bundled with Fizz.
+- **WeCom Notify** (`wecom-notify`): Push messages via a WeCom group robot webhook, giving the model a `notify` tool.
 
 ## Standalone plugins
 

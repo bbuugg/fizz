@@ -969,7 +969,7 @@ void app.whenReady().then(() => {
   // 传输桥先注册：窗口一加载就可能发请求
   registerAgentTransportIpc()
   registerWindowIpc()
-  const desktopWindows = registerDesktopWidgets(() => mainWindow, sharedWebPreferences, loadRenderer)
+  const desktopWindows = registerDesktopWidgets(() => mainWindow, sharedWebPreferences, loadRenderer, showMainWindow)
   // 屏幕共享：不注册 handler 时 getDisplayMedia 会直接抛 NotSupportedError: Not supported
   installDisplayMediaPicker({ getParentWindow: () => mainWindow })
   createTray()

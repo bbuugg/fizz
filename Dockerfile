@@ -59,12 +59,14 @@ COPY packages/skills/package.json packages/skills/
 COPY packages/tools/package.json packages/tools/
 COPY packages/ui/package.json packages/ui/
 COPY packages/workspace/package.json packages/workspace/
-# plugins/ ships source only (built-in plugin candidates); dependencies install into the
-# user's plugin directory when the user installs a plugin from settings.
-COPY plugins/ plugins/
 RUN npm ci
 
 COPY . .
+
+# 只保留 `plugins/builtin-plugins.json` 里列出的内置插件（与桌面端同一份清单、同一个暂存
+# 脚本）；plugins/ 下的 git submodule 候选仓库只是开发用源码，不进镜像（.dockerignore
+# 也在构建上下文里就挡掉了它们，这里再做一次清单校验与暂存）。
+RUN node scripts/stage-builtin-plugins.mjs --out /app/builtin-plugins
 
 # build:server = vite build -c apps/server/vite.config.ts
 #   → apps/server/dist/index.js（单文件 ESM；第三方依赖保持 external，运行时靠 node_modules）
@@ -113,6 +115,9 @@ COPY --from=builder /app/apps/server/node_modules ./apps/server/node_modules
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/apps/server/dist ./apps/server/dist
 COPY --from=builder /app/apps/web/dist ./apps/web/dist
+# 内置插件库（只含 builtin-plugins.json 列出的插件）：容器里「设置 → 插件 → 从插件库安装」可用。
+# 位置必须是 /app/plugins —— resolvePluginCatalogDir 从 cwd（/app）往上找带清单的 plugins/。
+COPY --from=builder /app/builtin-plugins ./plugins
 RUN node -e "const { createRequire } = require('node:module'); const r = createRequire('/app/apps/server/dist/index.js'); for (const name of ['tar-stream', 'yauzl']) r(name)"
 # 容器型项目的**镜像构建上下文**：服务端要 `docker build -f docker/container-project/<env>.Dockerfile .`
 # 才能把各运行环境的镜像做出来（构建上下文 = 仓库根，所以这些得在 /app 下按原层级存在）。

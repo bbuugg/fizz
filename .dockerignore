@@ -1,3 +1,14 @@
+# plugins/ 只放行内置插件清单（plugins/builtin-plugins.json）里列出的插件：其余目录是
+# git submodule 候选仓库，只是开发用源码，不随构建上下文上传（桌面端打包也按同一份清单）。
+# ⚠️ 顺序要紧：这几条必须在 `**/node_modules` 之前，否则 `!plugins/<name>` 会把插件自己的
+# node_modules 也重新放行。新增内置插件时要同步把目录名加进清单和这里的例外。
+plugins/*
+!plugins/builtin-plugins.json
+!plugins/agent-enhancements
+!plugins/music-player
+!plugins/system-monitor
+!plugins/video-player
+
 # 构建上下文瘦身：node_modules 与产物都在镜像里重新生成，不进上下文
 node_modules
 **/node_modules

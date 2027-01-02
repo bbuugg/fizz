@@ -29,6 +29,13 @@ import {
   type SelectionBubbleAction
 } from '@fizz/agent-kit/shared/components/SelectionBubble'
 import { assignTocIds, type MarkdownTocItem } from '@fizz/agent-kit/features/files/markdown-toc'
+import {
+  MarkdownImageSourceContext,
+  markdownBaseDirOf,
+  rehypeWorkspaceImages,
+  type MarkdownImageSource
+} from '@fizz/agent-kit/features/files/markdown-image-source'
+import type { HtmlPreviewSource } from '@fizz/agent-kit/features/files/FileHtmlPreview'
 
 /** 找最近的纵向滚动容器（文件面板 / 预览弹窗的外壳） */
 function findScrollContainer(start: HTMLElement): HTMLElement | null {
@@ -45,20 +52,45 @@ export function FileMarkdownPreview({
   markdown,
   className,
   path,
+  source,
   onInsertSnippet
 }: {
   markdown: string
   className?: string
-  /** 工作区相对路径：气泡「添加到会话」的出处 */
+  /** 工作区相对路径：相对图片解析基准 + 气泡「添加到会话」的出处 */
   path?: string
+  /** markdown 里相对图片的数据源（与 HTML 预览同一份 `FilesSource.mediaUrl`） */
+  source?: HtmlPreviewSource
   /** 「添加到会话」（会话里的文件标签才传） */
   onInsertSnippet?: (snippet: EditorSnippet) => void
 }) {
   const t = useT()
-  const streamdownOptions = useStreamdownOptions()
+  const baseDir = path !== undefined ? markdownBaseDirOf(path) : null
+  /**
+   * 相对图片必须在 `harden` 之前改写成中间协议（见 `rehypeWorkspaceImages`）：`harden`
+   * 会把裸相对路径直接替换成 `[Image blocked: …]`，`./` 也会被归一成根路径丢掉所在目录。
+   */
+  const preHardenRehypePlugins = useMemo(
+    () => (baseDir === null ? undefined : [rehypeWorkspaceImages(baseDir)]),
+    [baseDir]
+  )
+  const streamdownOptions = useStreamdownOptions({
+    beforeHardenRehypePlugins: preHardenRehypePlugins
+  })
   const rootRef = useRef<HTMLDivElement | null>(null)
   const onInsertSnippetRef = useRef(onInsertSnippet)
   onInsertSnippetRef.current = onInsertSnippet
+  /**
+   * 相对图片解析上下文：必须 memo（`MarkdownImage` 的 effect 依赖它，每次渲染换新对象
+   * 会反复 revoke / 重拉图片）。`path` 缺省时不提供，行为退回「相对引用原样交给 img」。
+   */
+  const imageSource = useMemo<MarkdownImageSource | null>(
+    () =>
+      source && baseDir !== null
+        ? { baseDir, mediaUrl: (rel) => source.mediaUrl(rel) }
+        : null,
+    [source, baseDir]
+  )
   const rawId = useId()
   const tocPrefix = useMemo(
     () => `md-toc-${rawId.replace(/[^a-zA-Z0-9_-]/g, '') || 'doc'}`,
@@ -157,7 +189,8 @@ export function FileMarkdownPreview({
     { id: 'copy', kind: 'copy' }
   ]
   return (
-    <div ref={rootRef} className={cn('min-h-full px-4 py-3', className)}>
+    <MarkdownImageSourceContext.Provider value={imageSource}>
+      <div ref={rootRef} className={cn('min-h-full px-4 py-3', className)}>
       {showToc && (
         <div className="pointer-events-none sticky top-1/5 z-20 -mr-4 -mb-9 flex h-9 justify-end">
           <Popover open={tocOpen} onOpenChange={setTocOpen}>
@@ -218,6 +251,7 @@ export function FileMarkdownPreview({
         {markdown}
       </Streamdown>
       <SelectionBubbleLayer scopeRef={rootRef} actions={actions} />
-    </div>
+      </div>
+    </MarkdownImageSourceContext.Provider>
   )
 }

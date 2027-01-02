@@ -108,7 +108,7 @@ export function FilePreviewDialog({
 
   /** HTML 预览的相对资源解析源（绝对路径 → 当前文件所在目录） */
   const htmlTarget = useMemo(() => {
-    if (!entry || previewKind !== 'html') return undefined
+    if (!entry || (previewKind !== 'html' && previewKind !== 'markdown')) return undefined
     return htmlPreviewTargetFor(entry, (path) => {
       if (source) {
         return source.mediaUrl(path, contentSignal ?? AbortSignal.abort())

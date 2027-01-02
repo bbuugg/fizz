@@ -16,9 +16,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@fizz/workspace/git', () => ({ cloneRepo: mocks.clone, maskRepoUrl: (url: string) => url }))
-vi.mock('../../../server/builtin-dirs', () => ({
-  resolvePluginCatalogDir: () => mocks.catalogDir || undefined
-}))
+vi.mock('../../../server/builtin-dirs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../server/builtin-dirs')>()
+  return { ...actual, resolvePluginCatalogDir: () => mocks.catalogDir || undefined }
+})
 vi.mock('../../../server/plugin-roots', () => ({
   serverPluginRoots: () => [{ source: 'user', dir: mocks.userDir }],
   discoverServerPlugins: mocks.discover,
@@ -103,6 +104,7 @@ beforeEach(async () => {
   mocks.userDir = join(base, 'user')
   mocks.dataDir = join(base, 'data')
   await mkdir(mocks.catalogDir, { recursive: true })
+  await writeFile(join(mocks.catalogDir, 'builtin-plugins.json'), JSON.stringify({ plugins: ['alpha-dir', 'beta-dir'] }))
   await mkdir(mocks.userDir, { recursive: true })
   await seedCandidate('alpha-dir', 'alpha', 'Alpha')
   await seedCandidate('beta-dir', 'beta', 'Beta')
@@ -280,6 +282,22 @@ describe('插件库与安装接口', () => {
       ['beta', 'Beta', false]
     ])
     expect(mocks.discover).toHaveBeenCalled()
+  })
+
+  it('只列出 builtin-plugins.json 白名单内的插件目录，忽略未列出的候选仓库', async () => {
+    await seedCandidate('ignored-dir', 'ignored', 'Ignored')
+    const res = await GET()
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as { plugins: Array<{ id: string }> }
+    expect(data.plugins.map((p) => p.id)).toEqual(['alpha', 'beta'])
+    await expect(install('ignored')).rejects.toThrow('找不到')
+  })
+
+  it('清单非法时插件库为空，不回退成扫描整个 plugins 目录', async () => {
+    await writeFile(join(mocks.catalogDir, 'builtin-plugins.json'), '{broken')
+    const res = await GET()
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { plugins: unknown[] }).plugins).toEqual([])
   })
 
   it('插件库安装复制源码到用户级根，跳过 node_modules 与隐藏目录', async () => {

@@ -25,6 +25,8 @@ export type LauncherCommand =
   | { type: 'run-script'; scriptId?: string }
   /** 执行插件命令面板条目（surface 开标签 / rpc 走审批与 toast） */
   | { type: 'plugin-item'; view: PluginPaletteProviderView; item: PaletteResultItem }
+  /** 打开某个插件的设置详情页（桌面挂件右上角设置按钮经主进程转发） */
+  | { type: 'open-plugin-settings'; pluginId: string; title: string }
 
 export type LauncherCommandHandler = (command: LauncherCommand) => void | Promise<void>
 

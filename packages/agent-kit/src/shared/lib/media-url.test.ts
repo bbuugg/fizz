@@ -70,6 +70,17 @@ it('桌面 file: 上传图片地址通过相对路径交给 IPC', async () => {
   expect(hostFetch).toHaveBeenCalledWith('/api/uploads/a.png', expect.anything())
 })
 
+it('工作区媒体地址两端都预取成 blob（受鉴权保护），外链不接管', async () => {
+  const path = '/api/workspaces/ws-1/media?path=docs%2Fa.png'
+  expect(needsMarkdownBlob(path)).toBe(true)
+  expect(needsMarkdownBlob(`https://other.example${path}`)).toBe(false)
+  vi.mocked(hostFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' })))
+  await expect(fetchMarkdownBlob(path)).resolves.toMatchObject({ type: 'image/png' })
+  expect(hostFetch).toHaveBeenCalledWith(`${state.base}${path}`, {
+    headers: { Authorization: 'Bearer secret' }
+  })
+})
+
 it('跨源工作区媒体请求带鉴权，外链和 blob 使用原生 fetch 且不带 token', async () => {
   vi.mocked(hostFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' })))
   await fetchImageBlob('http://192.0.2.1:7801/api/workspaces/ws/media?path=a.png')

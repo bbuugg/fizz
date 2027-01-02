@@ -1,0 +1,8 @@
+{
+  "plugins": [
+    "agent-enhancements",
+    "music-player",
+    "system-monitor",
+    "video-player"
+  ]
+}

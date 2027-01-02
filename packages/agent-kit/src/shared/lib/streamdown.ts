@@ -142,8 +142,14 @@ const BASE_PLUGINS = {
  * 当前主题下的 Streamdown 渲染选项：`shikiTheme` 与 `plugins.code` 都取同一对
  * `[亮, 暗]` Shiki 主题，换主题 / 改自定义代码色时会自动重建。
  */
-export function useStreamdownOptions({ parseComposerContent = false }: {
+export function useStreamdownOptions({ parseComposerContent = false, beforeHardenRehypePlugins }: {
   parseComposerContent?: boolean
+  /**
+   * 插在默认 `harden` 之前的 rehype 插件（如 markdown 预览把相对图片引用改写成工作区
+   * 路径的中间协议）。必须排在 `raw` / `sanitize` 之后、`harden` 之前：早了会被 sanitize
+   * 按未知协议剥掉，晚了 `<img>` 已经被 harden 替换成 `[Image blocked: …]`。
+   */
+  beforeHardenRehypePlugins?: NonNullable<StreamdownProps['rehypePlugins']>
 } = {}): Partial<StreamdownProps> {
   const { shiki } = useCodeTheme()
   const runCommand = useContext(StreamdownCodeRunContext)
@@ -151,7 +157,11 @@ export function useStreamdownOptions({ parseComposerContent = false }: {
     () => ({
       ...BASE_OPTIONS,
       rehypePlugins: [
-        ...Object.values(defaultRehypePlugins),
+        ...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) =>
+          name === 'harden' && beforeHardenRehypePlugins?.length
+            ? [...beforeHardenRehypePlugins, plugin]
+            : [plugin]
+        ),
         groupMarkdownImages,
         ...(parseComposerContent ? COMPOSER_CONTENT_OPTIONS.rehypePlugins : [])
       ],
@@ -164,6 +174,6 @@ export function useStreamdownOptions({ parseComposerContent = false }: {
       shikiTheme: shiki,
       plugins: { ...BASE_PLUGINS, code: createCodePlugin({ themes: shiki }) }
     }),
-    [parseComposerContent, shiki, runCommand]
+    [parseComposerContent, shiki, runCommand, beforeHardenRehypePlugins]
   )
 }

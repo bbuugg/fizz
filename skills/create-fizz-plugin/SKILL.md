@@ -13,7 +13,7 @@ Fizz 插件 = 磁盘上的一个**目录**：目录里必须有 `plugin.json`（
 
 | 位置 | 说明 |
 | --- | --- |
-| `<仓库根>/plugins/<id>/`（随包分发，**要提交进 git**） | **离线插件库**：随安装包放进 `resources/plugins`，只用于「设置 → 插件 → 安装插件 → 从插件库安装」，不自动加载。 |
+| `<仓库根>/plugins/<id>/`（随包分发，**要提交进 git**） | **离线插件库**：随安装包放进 `resources/plugins`，只用于「设置 → 插件 → 安装插件 → 从插件库安装」，不自动加载。只有列在 `plugins/builtin-plugins.json` 里的目录才算插件库成员，其余目录（如 git submodule 候选仓库）一律忽略。 |
 | `~/.fizz/plugins/<id>/`（Windows 为 `%USERPROFILE%\.fizz\plugins`） | **用户级**插件，所有项目都会扫到 |
 
 - **只认目录 + `plugin.json`**：根目录里的散装 `.ts` / `.js` 一律忽略（单文件插件不再支持）。扫描会跳过 `.` 开头的目录。
@@ -27,7 +27,8 @@ Fizz 插件 = 磁盘上的一个**目录**：目录里必须有 `plugin.json`（
 
   `plugin.json` 的 `id` / `name` / `version` / `apiVersion` / `entry` **必填**，可选 `description` / `author`；未知字段会被拒绝。`id` 只能 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`，`apiVersion` 目前只认 `1`，`entry` 是目录内的相对路径（`.ts` / `.js`，不能是绝对路径、不能带 `..`）。
 - 已安装插件默认启用，在 **设置 → 插件** 统一管理，对所有项目生效。远端对话只加载启用且声明 `supportsRemote: true` 的插件。
-- `standardPluginRoots` 只接收 `home`，只返回用户级安装目录。服务端单独定位插件库（`builtin-dirs.ts`）：环境变量 `FIZZ_BUILTIN_PLUGINS_DIR` → 打包态的 `resourcesPath` → 从 cwd 往上找，后两条要求空标记文件 `.fizz-plugin-catalog`。添加插件只需提供有效的 `plugin.json`，无需维护名单。
+- `standardPluginRoots` 只接收 `home`，只返回用户级安装目录。服务端单独定位插件库（`builtin-dirs.ts`）：环境变量 `FIZZ_BUILTIN_PLUGINS_DIR` → 打包态的 `resourcesPath` → 从 cwd 往上找，后两条要求插件库里有清单文件 `builtin-plugins.json`。
+- **插件库成员由 `plugins/builtin-plugins.json` 白名单决定**：JSON 格式 `{ "plugins": ["<目录名>", ...] }`，只有列出的目录会被插件库扫描到，也只有它们会随桌面端打包（`scripts/stage-builtin-plugins.mjs` 按清单暂存到 `resources/plugins`；Docker 构建同样只把清单列出的插件放进镜像）；`plugins/` 下的其它目录（如以 git submodule 挂入的候选仓库）一律忽略。新增内置插件要把目录名加进清单，并保证目录里有合法的 `plugin.json`。
 - 挂载发生在每轮对话开始：**新增**一个插件目录，下一轮即可见。
 - **改已有插件支持热重载**：加载器按**整个目录**的源码指纹（递归相对路径 + mtime + size）判断有没有变（`packages/plugin/src/loader.ts` 的 `pluginSourceSignature` / `moduleCache`），变了就重新 import —— 存盘后**下一轮对话**即是新代码，不用重启服务端。
   - 新一轮生效的进度：正在跑的那一轮不受影响（每轮重建 turn context 并重新加载）。

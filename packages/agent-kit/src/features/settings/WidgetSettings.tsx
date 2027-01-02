@@ -52,10 +52,17 @@ function InstanceRow({ title, item, copy, resizable, command }: {
   )
 }
 
-export function WidgetSettings({ app, host }: { app: AgentApp; host: DesktopWidgets }) {
+/**
+ * 桌面挂件设置分组。
+ *
+ * 传 `pluginId` 时只列该插件的挂件（挂在插件详情页里），行标题不再重复插件名；
+ * 不传时列全部（兼容独立挂载）。没有挂件时返回 null，不留空分组。
+ */
+export function WidgetSettings({ app, host, pluginId }: { app: AgentApp; host: DesktopWidgets; pluginId?: string }) {
   const tr = useT(), language = useLanguage()
   const windows = useSyncExternalStore(host.subscribe, host.snapshot)
-  const widgets = usePluginSurfaces(app).filter(surface => surface.placement === 'desktop-widget')
+  const widgets = usePluginSurfaces(app).filter(surface =>
+    surface.placement === 'desktop-widget' && (!pluginId || surface.pluginId === pluginId))
   if (!widgets.length) return null
   const instances = new Map(windows.map(item => [item.key, item]))
   return (
@@ -68,7 +75,7 @@ export function WidgetSettings({ app, host }: { app: AgentApp; host: DesktopWidg
           <div key={surface.key}>
             {ids.map((key, index) => (
               <InstanceRow key={key} item={instances.get(key)} copy={index > 0}
-                title={`${plugin} · ${name}${ids.length > 1 ? ` · ${index + 1}` : ''}`}
+                title={`${pluginId ? name : `${plugin} · ${name}`}${ids.length > 1 ? ` · ${index + 1}` : ''}`}
                 resizable={surface.widget?.resizable !== false} command={action => host.command(key, action)} />
             ))}
             <Button className="mx-4 mb-3" size="sm" variant="outline" disabled={ids.length >= 8} onClick={() => host.command(surface.key, 'add')}>

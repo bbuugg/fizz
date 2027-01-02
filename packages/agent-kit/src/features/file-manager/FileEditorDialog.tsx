@@ -123,7 +123,7 @@ export function FileEditorDialog({
   const dirty = content !== savedContent
 
   const htmlTarget = useMemo(() => {
-    if (!entry || previewKind !== 'html') return undefined
+    if (!entry || (previewKind !== 'html' && previewKind !== 'markdown')) return undefined
     return htmlPreviewTargetFor(entry, (path) => {
       const api = apiRef.current
       if (!api) return Promise.reject(new Error(t('还没连上服务端，稍后再试')))

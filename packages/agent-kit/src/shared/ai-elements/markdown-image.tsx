@@ -15,7 +15,7 @@
  * - 点图开查看器用的是受控 `ImageViewer`，它 portal 到 body，不受消息列表滚动容器与 z-index
  *   牵扯（原来那套包里也踩过「幽灵图」定位锚点的坑，自建后没有了）。
  */
-import { useEffect, useState, type ComponentProps, type CSSProperties } from 'react'
+import { useContext, useEffect, useState, type ComponentProps, type CSSProperties } from 'react'
 import { Download, ImageOff, RotateCw } from 'lucide-react'
 import { ImageLoadingGrid } from '@fizz/agent-kit/shared/ai-elements/image-loading-grid'
 import { ImageViewer } from '@fizz/ui/image-viewer'
@@ -25,6 +25,11 @@ import { fitMessageImageSize } from '@fizz/agent-kit/shared/lib/message-image-si
 import { saveImageLocally } from '@fizz/agent-kit/shared/lib/image-download'
 import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
 import { fetchMarkdownBlob, needsMarkdownBlob, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
+import {
+  MarkdownImageSourceContext,
+  parseWorkspaceImageSrc,
+  resolveMarkdownImagePath
+} from '@fizz/agent-kit/features/files/markdown-image-source'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import './message-image-grid.css'
 
@@ -44,8 +49,19 @@ async function downloadImage(src: string, alt: string | undefined, screenshot?: 
 
 export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
   const tr = useT()
+  const imageSource = useContext(MarkdownImageSourceContext)
   const source = typeof src === 'string' ? src : ''
   const useBlob = needsMarkdownBlob(source)
+  /**
+   * 工作区 markdown 预览里的相对引用（`./images/a.png` / `images/a.png`）：`harden` 之前
+   * 的插件已按 markdown 所在目录解析并编码成 `fizz-workspace:` 中间协议（没经过插件的
+   * 场合再按 `baseDir` 现算兜底），这里解码成工作区相对路径，经 `mediaUrl` 带鉴权取字节
+   * 显示 —— 直接交给 `<img>` 会在两端都失败。
+   * 聊天正文没有 provider，`imageSource` 为 null，行为与以前一致。
+   */
+  const workspacePath = imageSource
+    ? parseWorkspaceImageSrc(source) ?? resolveMarkdownImagePath(imageSource.baseDir, source)
+    : null
   // 下载中去抖：blob 往返期间禁掉按钮，免得连点叠出多个下载
   const [downloading, setDownloading] = useState(false)
   /** 全屏查看器开关：点图打开 */
@@ -70,9 +86,41 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
     url: string
     blob: Blob
   } | null>(null)
+  /** 工作区相对图片解析后的显示地址（通常是 mediaUrl 造的 blob:） */
+  const [workspaceImage, setWorkspaceImage] = useState<{
+    src: string
+    nonce: number
+    url: string
+  } | null>(null)
 
   useEffect(() => {
     setScreenshot(null)
+    setWorkspaceImage(null)
+    const fail = (): void => {
+      setLoad({ src: source, nonce, status: 'error', width: 0, height: 0 })
+    }
+    if (workspacePath && imageSource) {
+      let alive = true
+      let objectUrl = ''
+      void imageSource
+        .mediaUrl(workspacePath)
+        .then((url) => {
+          if (!url) throw new Error('媒体加载失败')
+          if (!alive) {
+            if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+            return
+          }
+          if (url.startsWith('blob:')) objectUrl = url
+          setWorkspaceImage({ src: source, nonce, url })
+        })
+        .catch(() => {
+          if (alive) fail()
+        })
+      return () => {
+        alive = false
+        if (objectUrl) URL.revokeObjectURL(objectUrl)
+      }
+    }
     if (!useBlob) return
     let alive = true
     let objectUrl = ''
@@ -83,13 +131,13 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
         setScreenshot({ src: source, nonce, url: objectUrl, blob })
       })
       .catch(() => {
-        if (alive) setLoad({ src: source, nonce, status: 'error', width: 0, height: 0 })
+        if (alive) fail()
       })
     return () => {
       alive = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [source, nonce, useBlob])
+  }, [source, nonce, useBlob, workspacePath, imageSource])
 
   // React 的 img src 是可选的；没有源就什么都不渲染（Streamdown 默认会渲染一个坏图占位）
   if (!source) return null
@@ -98,8 +146,14 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
   }
   const status = load.src === source && load.nonce === nonce ? load.status : 'loading'
   const currentScreenshot = screenshot?.src === source && screenshot.nonce === nonce ? screenshot : null
+  const currentWorkspace =
+    workspaceImage?.src === source && workspaceImage.nonce === nonce ? workspaceImage : null
   const mediaUrl = resolveServerMediaUrl(source)
-  const displayedSrc = useBlob ? currentScreenshot?.url : mediaUrl
+  const displayedSrc = workspacePath
+    ? currentWorkspace?.url
+    : useBlob
+      ? currentScreenshot?.url
+      : mediaUrl
   const box = status === 'loaded' ? fitMessageImageSize(load.width, load.height) : null
   const boxStyle = {
     '--img-width': box ? `${box.width}px` : undefined,
@@ -109,10 +163,13 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
     setLoad({ src: source, nonce: nonce + 1, status: 'loading', width: 0, height: 0 })
     setNonce((n) => n + 1)
   }
+  /** 工作区相对图片还没解析出可显示地址（blob: 未就绪） */
+  const workspacePending = !!workspacePath && !currentWorkspace
+  const downloadSrc = currentWorkspace?.url ?? mediaUrl
   const download = (): void => {
-    if (useBlob && !currentScreenshot) return
+    if (workspacePending || (useBlob && !currentScreenshot)) return
     setDownloading(true)
-    void downloadImage(mediaUrl, alt, currentScreenshot?.blob).finally(() => setDownloading(false))
+    void downloadImage(downloadSrc, alt, currentScreenshot?.blob).finally(() => setDownloading(false))
   }
 
   return (
@@ -192,7 +249,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
           data-md-img-download=""
           title={tr('下载图片')}
           aria-label={tr('下载图片')}
-          disabled={downloading || (useBlob && !currentScreenshot)}
+          disabled={downloading || workspacePending || (useBlob && !currentScreenshot)}
           onClick={(e) => {
             e.stopPropagation()
             download()
@@ -210,7 +267,7 @@ export function MarkdownImage({ src, alt, className }: ComponentProps<'img'>) {
         open={zoomOpen}
         onOpenChange={setZoomOpen}
         onDownload={download}
-        onCopy={() => copyImageToClipboard(mediaUrl, currentScreenshot?.blob)}
+        onCopy={() => copyImageToClipboard(downloadSrc, currentScreenshot?.blob)}
       />
     </span>
   )

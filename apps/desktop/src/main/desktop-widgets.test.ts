@@ -24,6 +24,7 @@ class FakeWindow extends EventEmitter {
 const key = 'time:view:face'
 const owner = new FakeWindow()
 const windows: FakeWindow[] = []
+const revealMain = vi.fn()
 function send(request: unknown, win = owner) {
   mocks.on.mock.calls.find(([channel]) => channel === WINDOW_IPC.widget)![1](
     { sender: win.webContents, senderFrame: win.webContents.mainFrame }, request)
@@ -32,7 +33,7 @@ function sync(rev = '1') { send({ type: 'sync', specs: rev ? [{ key, rev }] : []
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks(); windows.length = 0
   owner.removeAllListeners(); owner.webContents.removeAllListeners()
-  registerDesktopWidgets(() => owner as unknown as Electron.BrowserWindow, () => ({}), w => windows.push(w as unknown as FakeWindow))
+  registerDesktopWidgets(() => owner as unknown as Electron.BrowserWindow, () => ({}), w => windows.push(w as unknown as FakeWindow), revealMain)
   sync(); send({ type: 'command', key, action: 'open' })
 })
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
@@ -95,4 +96,19 @@ it('崩溃后相同清单不重复拉起，升级重试；主窗口退出时全�
 it('负原点和超大窗口限制在显示器工作区', () => {
   const area = { x: -800, y: -60, width: 800, height: 580 }
   expect(fitWidget(area, { key, rev: '' }, { x: 22, y: 22, width: 900, height: 800 })).toEqual(area)
+})
+it('挂件请求设置时拉回主窗口并转发插件设置命令，非法参数忽略', () => {
+  send({ type: 'command', key, action: 'add' })
+  const child = windows[1]
+  revealMain.mockClear(); owner.webContents.send.mockClear()
+  send({ type: 'settings', pluginId: 'time', title: '时间挂件' }, child)
+  expect(revealMain).toHaveBeenCalledOnce()
+  expect(owner.webContents.send).toHaveBeenCalledWith(WINDOW_IPC.launcherExecute, {
+    type: 'open-plugin-settings', pluginId: 'time', title: '时间挂件'
+  })
+  revealMain.mockClear(); owner.webContents.send.mockClear()
+  send({ type: 'settings', pluginId: '  ', title: 'x' }, child)
+  send({ type: 'settings', pluginId: 'time' }, child)
+  expect(revealMain).not.toHaveBeenCalled()
+  expect(owner.webContents.send).not.toHaveBeenCalled()
 })

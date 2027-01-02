@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PluginClientRenderContext } from '@fizz/agent-kit/features/plugins/plugin-client'
-import { GripVertical, X } from 'lucide-react'
+import { GripVertical, Settings, X } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import type { WidgetStatus } from '@fizz/plugin'
 import { AppToaster } from '@fizz/agent-kit/shared/components/AppToaster'
 import { ConfirmProvider } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { useAgentAppView } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
-import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'
+import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
 import { applyThemeClass, resolveTheme } from '@fizz/agent-kit'
 import { desktopHost } from './host'
@@ -40,6 +41,7 @@ export function WidgetRoot({ widgetKey }: { widgetKey: string }) {
   const theme = useWidgetTheme()
   const app = useAgentAppView(null)
   const tr = useT()
+  const language = useLanguage()
   const definition = widgetKey.split('#')[0]
   const surface = usePluginSurfaces(app).find(s => s.key === definition && s.placement === 'desktop-widget')
   const hitTest = useRef<((x: number, y: number) => boolean) | null>(null)
@@ -93,6 +95,12 @@ export function WidgetRoot({ widgetKey }: { widgetKey: string }) {
   }, [])
   if (!surface) return null
   const move = tr('移动挂件（方向键移动）')
+  const pluginName = localizePluginText(surface.pluginI18n, language, 'name', surface.pluginName)
+  const openSettings = () => window.fizzWindow.widgetRequest({
+    type: 'settings',
+    pluginId: surface.pluginId,
+    title: pluginName
+  })
   return <ConfirmProvider>
     <div data-widget-shell="" className="group fixed inset-0 overflow-hidden" style={{ background: surface.widget?.transparent === false ? 'var(--background)' : 'transparent' }}>
       <PluginClientSurface key={surface.clientRev} app={app} id={surface.id} kind="view" pluginId={surface.pluginId}
@@ -107,6 +115,8 @@ export function WidgetRoot({ widgetKey }: { widgetKey: string }) {
             window.fizzWindow.widgetRequest({ type: 'move', dx: dx * 16, dy: dy * 16 })
             setNotice(dx ? dx > 0 ? tr('向右移动') : tr('向左移动') : dy > 0 ? tr('向下移动') : tr('向上移动'))
           }}><GripVertical className="size-3.5" /></Button>}
+        <Button variant="bare" size="icon-xs" className="app-no-drag rounded-full p-0 text-muted-foreground hover:bg-foreground/10 hover:text-foreground active:bg-foreground/15" title={tr('插件设置')} aria-label={tr('插件设置')}
+          onClick={openSettings}><Settings className="size-3.5" /></Button>
         <Button variant="bare" size="icon-xs" className="app-no-drag rounded-full p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive active:bg-destructive/15" title={tr('关闭挂件')} aria-label={tr('关闭挂件')}
           onClick={() => window.fizzWindow.widgetRequest({ type: 'close' })}><X className="size-3.5" /></Button>
       </div>

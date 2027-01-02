@@ -46,19 +46,26 @@ const SCREENSHOT_URL_RE = /^\/api\/screenshots\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
 
 const CHAT_IMAGE_URL_RE = /^\/api\/chat-images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp|gif)$/
 
+/**
+ * 工作区媒体地址（`/api/workspaces/:id/media?path=…`）：要鉴权，`<img src>` 带不了
+ * Authorization 头（web 401 / desktop `file:` 根本够不着），与聊天图片一样必须预取成 blob。
+ */
+const WORKSPACE_MEDIA_URL_RE = /^\/api\/workspaces\/[^/]+\/media(?:\?|$)/
+
 export function needsMarkdownBlob(url: string): boolean {
-  return CHAT_IMAGE_URL_RE.test(url) || (SCREENSHOT_URL_RE.test(url) && !!getAgentHostOrNull()?.capabilities.localMediaFetch)
+  return CHAT_IMAGE_URL_RE.test(url) || WORKSPACE_MEDIA_URL_RE.test(url) ||
+    (SCREENSHOT_URL_RE.test(url) && !!getAgentHostOrNull()?.capabilities.localMediaFetch)
 }
 
 export function resolveServerMediaUrl(url: string): string {
-  return /^\/?api\/(?:uploads|screenshots)\//.test(url)
+  return /^\/?api\/(?:uploads|screenshots)\//.test(url) || WORKSPACE_MEDIA_URL_RE.test(url)
     ? resolveServerUrl(getServerBaseOverride() ?? undefined, url)
     : url
 }
 
 /** The caller owns the returned Blob and any object URL it creates; no screenshot cache is retained here. */
 export async function fetchMarkdownBlob(url: string): Promise<Blob> {
-  if (CHAT_IMAGE_URL_RE.test(url)) return fetchImageBlob(url)
+  if (CHAT_IMAGE_URL_RE.test(url) || WORKSPACE_MEDIA_URL_RE.test(url)) return fetchImageBlob(url)
   if (!SCREENSHOT_URL_RE.test(url)) throw new Error('Invalid screenshot URL')
   const res = await hostFetch(url)
   if (!res.ok) throw new Error(`Screenshot load failed (HTTP ${res.status})`)

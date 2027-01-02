@@ -12,6 +12,7 @@ import type { HostConfig } from '@fizz/workspace/host-types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { WorkspaceAddActions } from '@fizz/agent-kit/features/chat/workspace-add-actions'
 import { usePluginPaletteContext } from '@fizz/agent-kit/features/plugins/plugin-palette'
+import { openPluginSettingsPage } from '@fizz/agent-kit/features/plugins/plugin-settings-opener'
 import { agentPaletteRegistry } from '@fizz/agent-kit/shared/lib/agent-palette'
 import { setLauncherCommandHandler } from '@fizz/agent-kit/shared/lib/launcher-command'
 import { openRunScriptDialog } from '@fizz/agent-kit/shared/lib/script-run'
@@ -59,6 +60,9 @@ export function LauncherCommandBridge({
           return
         case 'plugin-item':
           return current.execute(command.view, command.item)
+        case 'open-plugin-settings':
+          openPluginSettingsPage(command.pluginId, command.title)
+          return
       }
     })
     return () => setLauncherCommandHandler(null)

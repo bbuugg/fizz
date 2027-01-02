@@ -11,6 +11,7 @@ import type { LauncherCommand } from '@fizz/agent-kit/shared/lib/launcher-comman
 export type WidgetRect = { x: number; y: number; width: number; height: number }
 export type WidgetRequest =
   | { type: 'forget'; pluginId: string }
+  | { type: 'settings'; pluginId: string; title: string }
   | { type: 'position'; x: number; y: number }
   | { type: 'size'; width: number; height: number }
   | { type: 'pin'; pinned: boolean }
