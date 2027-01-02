@@ -1,5 +1,6 @@
 /** 面板只接收非敏感视图；认证 Token 不属于 RPC 契约。 */
-export type Role = 'frpc' | 'frps'
+export const ROLES = ['frpc', 'frps'] as const
+export type Role = typeof ROLES[number]
 export type ProxyType = 'tcp' | 'udp' | 'http' | 'https'
 export interface ProxyRule {
   name: string
@@ -10,7 +11,14 @@ export interface ProxyRule {
   customDomains?: string[]
 }
 export interface FrpSettings {
+  /** 1.0 配置只供兼容读取，新设置不再选择运行模式。 */
   role?: Role
+  frpcAutoStart?: boolean
+  frpsAutoStart?: boolean
+  frpcBinaryPath?: string
+  frpsBinaryPath?: string
+  frpcToken?: string
+  frpsToken?: string
   autoStart?: boolean
   binaryPath?: string
   token?: string
@@ -28,8 +36,9 @@ export interface InstallProgress {
   total: number
   message?: string
 }
-export interface StatusInfo {
+export interface RoleStatus {
   role: Role
+  autoStart: boolean
   running: boolean
   pid: number | null
   binaryPath: string | null
@@ -38,11 +47,16 @@ export interface StatusInfo {
   hasToken: boolean
   proxies: ProxyRule[]
   lastError: string | null
+}
+export interface StatusInfo {
+  frpc: RoleStatus
+  frps: RoleStatus
+  hasLegacySettings: boolean
   installing: boolean
   installProgress: InstallProgress | null
 }
 export interface UpdateInfo {
-  currentVersion: string | null
+  currentVersions: Record<Role, string | null>
   latestVersion: string
   asset: string | null
   updateAvailable: boolean
@@ -53,7 +67,7 @@ export interface Methods {
   checkUpdate: { input: void; output: UpdateInfo }
   install: { input: { id: string }; output: { started: boolean } }
   cancelInstall: { input: void; output: { canceled: boolean } }
-  start: { input: void; output: StatusInfo }
-  stop: { input: void; output: StatusInfo }
-  restart: { input: void; output: StatusInfo }
+  start: { input: { role: Role }; output: RoleStatus }
+  stop: { input: { role: Role }; output: RoleStatus }
+  restart: { input: { role: Role }; output: RoleStatus }
 }

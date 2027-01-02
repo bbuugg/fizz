@@ -1,7 +1,7 @@
 {
   "id": "frp",
   "name": "FRP 面板",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",
@@ -16,53 +16,51 @@
     ]
   },
   "icon": "icon.svg",
-  "description": "管理 frpc / frps 进程、端口映射和日志，支持手动下载并校验官方二进制。",
+  "description": "同时或独立管理 frpc / frps 进程、端口映射和日志，支持手动下载并校验官方二进制。",
   "settings": [
     {
-      "id": "role",
-      "title": "运行模式",
-      "type": "select",
-      "default": "frpc",
-      "options": [
-        {
-          "label": "客户端 frpc",
-          "value": "frpc"
-        },
-        {
-          "label": "服务端 frps",
-          "value": "frps"
-        }
-      ]
-    },
-    {
-      "id": "autoStart",
-      "title": "自动启动",
+      "id": "frpcAutoStart",
+      "title": "客户端 frpc 自动启动",
       "type": "boolean",
-      "default": false,
-      "description": "插件激活后启动已有二进制；不会自动下载。保存配置会重载插件并停止旧进程。"
+      "description": "独立控制此进程的自动启动；不会自动下载。保存配置会重载插件并停止两端旧进程。"
     },
     {
-      "id": "binaryPath",
-      "title": "自定义二进制路径",
+      "id": "frpcBinaryPath",
+      "title": "客户端 frpc 二进制路径",
       "type": "path",
-      "description": "可选，需与运行模式匹配；留空时查找插件数据目录或系统 PATH。"
+      "description": "可选，指定此进程的绝对路径。升级后未设置时沿用原模式的旧路径；清除旧配置后留空查找插件数据目录或系统 PATH。"
     },
     {
-      "id": "token",
-      "title": "认证 Token",
+      "id": "frpcToken",
+      "title": "客户端 frpc 认证 Token",
       "type": "string",
       "secret": true,
-      "description": "客户端与服务端必须一致；启动前必须配置，不通过环境变量读取。"
+      "description": "只用于此进程，须与对端一致。升级后未设置时沿用原模式的旧 Token；清除新值会回退旧值，可在兼容提示中清除全部旧配置。"
+    },
+    {
+      "id": "frpsAutoStart",
+      "title": "服务端 frps 自动启动",
+      "type": "boolean",
+      "description": "独立控制此进程的自动启动；不会自动下载。保存配置会重载插件并停止两端旧进程。"
+    },
+    {
+      "id": "frpsBinaryPath",
+      "title": "服务端 frps 二进制路径",
+      "type": "path",
+      "description": "可选，指定此进程的绝对路径。升级后未设置时沿用原模式的旧路径；清除旧配置后留空查找插件数据目录或系统 PATH。"
+    },
+    {
+      "id": "frpsToken",
+      "title": "服务端 frps 认证 Token",
+      "type": "string",
+      "secret": true,
+      "description": "只用于此进程，须与对端一致。升级后未设置时沿用原模式的旧 Token；清除新值会回退旧值，可在兼容提示中清除全部旧配置。"
     },
     {
       "id": "serverAddr",
       "title": "FRP 服务端地址",
       "type": "string",
-      "default": "127.0.0.1",
-      "dependsOn": {
-        "id": "role",
-        "equals": "frpc"
-      }
+      "default": "127.0.0.1"
     },
     {
       "id": "serverPort",
@@ -71,21 +69,13 @@
       "default": 7000,
       "min": 1,
       "max": 65535,
-      "integer": true,
-      "dependsOn": {
-        "id": "role",
-        "equals": "frpc"
-      }
+      "integer": true
     },
     {
       "id": "bindAddr",
       "title": "服务端监听地址",
       "type": "string",
-      "default": "0.0.0.0",
-      "dependsOn": {
-        "id": "role",
-        "equals": "frps"
-      }
+      "default": "0.0.0.0"
     },
     {
       "id": "bindPort",
@@ -94,11 +84,7 @@
       "default": 7000,
       "min": 1,
       "max": 65535,
-      "integer": true,
-      "dependsOn": {
-        "id": "role",
-        "equals": "frps"
-      }
+      "integer": true
     },
     {
       "id": "vhostHTTPPort",
@@ -108,11 +94,7 @@
       "min": 0,
       "max": 65535,
       "integer": true,
-      "description": "0 表示关闭。",
-      "dependsOn": {
-        "id": "role",
-        "equals": "frps"
-      }
+      "description": "0 表示关闭。"
     },
     {
       "id": "vhostHTTPSPort",
@@ -122,11 +104,7 @@
       "min": 0,
       "max": 65535,
       "integer": true,
-      "description": "0 表示关闭。",
-      "dependsOn": {
-        "id": "role",
-        "equals": "frps"
-      }
+      "description": "0 表示关闭。"
     },
     {
       "id": "proxies",
@@ -134,11 +112,40 @@
       "type": "string",
       "multiline": true,
       "default": "[]",
-      "description": "建议在 FRP 面板中编辑；仅保存非敏感的 TCP / UDP / HTTP / HTTPS 映射。",
-      "dependsOn": {
-        "id": "role",
-        "equals": "frpc"
-      }
+      "description": "建议在 FRP 面板中编辑；仅保存非敏感的 TCP / UDP / HTTP / HTTPS 映射。"
+    },
+    {
+      "id": "role",
+      "title": "旧版运行模式（仅用于兼容）",
+      "type": "select",
+      "options": [
+        {
+          "label": "frpc",
+          "value": "frpc"
+        },
+        {
+          "label": "frps",
+          "value": "frps"
+        }
+      ],
+      "default": "frpc"
+    },
+    {
+      "id": "autoStart",
+      "title": "旧版自动启动（仅用于兼容）",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "id": "binaryPath",
+      "title": "旧版二进制路径（仅用于兼容）",
+      "type": "path"
+    },
+    {
+      "id": "token",
+      "title": "旧版认证 Token（仅用于兼容）",
+      "type": "string",
+      "secret": true
     }
   ],
   "client": {
@@ -164,16 +171,9 @@
   "i18n": {
     "en": {
       "name": "FRP Panel",
-      "description": "Manage frpc / frps, proxy rules, process logs, and manually download verified official binaries.",
+      "description": "Manage frpc and frps simultaneously or independently, with proxy rules, process logs and verified official binary downloads.",
       "surface.status.title": "FRP Status",
       "surface.main.title": "FRP Panel",
-      "settings.role.title": "Mode",
-      "settings.autoStart.title": "Start automatically",
-      "settings.autoStart.description": "Start an existing binary after plugin activation; never auto-download. Saving settings reloads the plugin and stops its old process.",
-      "settings.binaryPath.title": "Custom binary path",
-      "settings.binaryPath.description": "Optional; must match the selected mode. Otherwise checks the plugin data directory or PATH.",
-      "settings.token.title": "Authentication token",
-      "settings.token.description": "Must match on client and server. Required before starting; not read from environment variables.",
       "settings.serverAddr.title": "FRP server address",
       "settings.serverPort.title": "FRP server port",
       "settings.bindAddr.title": "Server bind address",
@@ -184,8 +184,22 @@
       "settings.vhostHTTPSPort.description": "0 disables this listener.",
       "settings.proxies.title": "Proxy rules JSON",
       "settings.proxies.description": "Prefer the FRP panel editor. Only non-secret TCP / UDP / HTTP / HTTPS proxy rules are stored.",
-      "settings.role.options.frpc": "Client frpc",
-      "settings.role.options.frps": "Server frps"
+      "settings.frpcAutoStart.title": "Client frpc automatic startup",
+      "settings.frpcAutoStart.description": "Start this process independently; never auto-download. Saving settings reloads the plugin and stops both old processes.",
+      "settings.frpcBinaryPath.title": "Client frpc binary path",
+      "settings.frpcBinaryPath.description": "Optional absolute binary path. On upgrade, unset values fall back to the old path for the previous mode. After clearing legacy settings, blank values check plugin data or PATH.",
+      "settings.frpcToken.title": "Client frpc authentication token",
+      "settings.frpcToken.description": "Used only by this process; must match its peer. On upgrade, unset values fall back to the old token for the previous mode. Clearing a new value restores this fallback; use the compatibility notice to clear all legacy settings.",
+      "settings.frpsAutoStart.title": "Server frps automatic startup",
+      "settings.frpsAutoStart.description": "Start this process independently; never auto-download. Saving settings reloads the plugin and stops both old processes.",
+      "settings.frpsBinaryPath.title": "Server frps binary path",
+      "settings.frpsBinaryPath.description": "Optional absolute binary path. On upgrade, unset values fall back to the old path for the previous mode. After clearing legacy settings, blank values check plugin data or PATH.",
+      "settings.frpsToken.title": "Server frps authentication token",
+      "settings.frpsToken.description": "Used only by this process; must match its peer. On upgrade, unset values fall back to the old token for the previous mode. Clearing a new value restores this fallback; use the compatibility notice to clear all legacy settings.",
+      "settings.role.title": "Legacy mode (compatibility only)",
+      "settings.autoStart.title": "Legacy automatic startup (compatibility only)",
+      "settings.binaryPath.title": "Legacy binary path (compatibility only)",
+      "settings.token.title": "Legacy authentication token (compatibility only)"
     }
   }
 }

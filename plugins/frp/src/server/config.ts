@@ -10,32 +10,37 @@ function address(value: string | undefined, fallback: string): string {
 
 export function readSettings(config: FrpSettings = {}) {
   if (config.role !== undefined && !['frpc', 'frps'].includes(config.role)) throw new Error('运行模式无效')
-  const role: Role = config.role ?? 'frpc'
-  return {
-    role,
-    autoStart: config.autoStart === true,
-    binaryPath: config.binaryPath?.trim(),
-    token: config.token ?? '',
-    serverAddr: address(config.serverAddr, '127.0.0.1'),
-    serverPort: port(config.serverPort ?? 7000),
-    bindAddr: address(config.bindAddr, '0.0.0.0'),
-    bindPort: port(config.bindPort ?? 7000),
-    vhostHTTPPort: port(config.vhostHTTPPort ?? 0, true),
-    vhostHTTPSPort: port(config.vhostHTTPSPort ?? 0, true),
-    proxies: parseProxies(config.proxies ?? '[]')
+  const legacyRole: Role = config.role ?? 'frpc'
+  function forRole(role: Role) {
+    const legacy = role === legacyRole
+    return {
+      role,
+      autoStart: config[`${role}AutoStart`] ?? (legacy && config.autoStart === true),
+      binaryPath: (config[`${role}BinaryPath`] ?? (legacy ? config.binaryPath : undefined))?.trim(),
+      token: config[`${role}Token`] ?? (legacy ? config.token : undefined) ?? '',
+      serverAddr: config.serverAddr ?? '127.0.0.1',
+      serverPort: config.serverPort ?? 7000,
+      bindAddr: config.bindAddr ?? '0.0.0.0',
+      bindPort: config.bindPort ?? 7000,
+      vhostHTTPPort: config.vhostHTTPPort ?? 0,
+      vhostHTTPSPort: config.vhostHTTPSPort ?? 0,
+      proxies: config.proxies ?? '[]'
+    }
   }
+  // 各模式启动时独立校验：坏的 frpc 映射不能阻止 frps 的查询、启动或停止。
+  return { frpc: forRole('frpc'), frps: forRole('frps') }
 }
-export type Settings = ReturnType<typeof readSettings>
+export type Settings = ReturnType<typeof readSettings>[Role]
 
 export function createConfig(settings: Settings): string {
   if (!settings.token.trim()) throw new Error('请先在设置页配置认证 Token')
   const common = { auth: { method: 'token', token: settings.token }, log: { to: 'console', level: 'info', disablePrintColor: true } }
   return JSON.stringify(settings.role === 'frpc' ? {
-    ...common, serverAddr: settings.serverAddr, serverPort: settings.serverPort,
-    loginFailExit: false, transport: { tls: { enable: true } }, proxies: settings.proxies
+    ...common, serverAddr: address(settings.serverAddr, '127.0.0.1'), serverPort: port(settings.serverPort),
+    loginFailExit: false, transport: { tls: { enable: true } }, proxies: parseProxies(settings.proxies)
   } : {
-    ...common, bindAddr: settings.bindAddr, bindPort: settings.bindPort,
-    vhostHTTPPort: settings.vhostHTTPPort, vhostHTTPSPort: settings.vhostHTTPSPort,
+    ...common, bindAddr: address(settings.bindAddr, '0.0.0.0'), bindPort: port(settings.bindPort),
+    vhostHTTPPort: port(settings.vhostHTTPPort, true), vhostHTTPSPort: port(settings.vhostHTTPSPort, true),
     transport: { tls: { force: true } }
   }, null, 2)
 }
