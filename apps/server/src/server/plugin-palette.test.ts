@@ -1,6 +1,5 @@
 /** 防回归：启用插件的命令树必须经 HTTP 下发且不执行插件代码；搜索需声明、5s 截止并验返回作用域。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
 const f = vi.hoisted(() => ({
   plugins: [] as unknown[],
   invoke: vi.fn(),
@@ -20,8 +19,24 @@ vi.mock('@/lib/server/plugin-ui', async () => import('./plugin-ui'))
 import { invokePluginRpc, listPluginSurfaces } from './plugin-ui'
 import { GET } from '../api/plugins/surfaces/route'
 import type { PluginSurfacesResult } from '@fizz/plugin'
-// 真实清单仅作为测试数据读取；server 运行时不依赖仓库内某个插件。
-const toolboxManifest = JSON.parse(readFileSync(new URL('../../../../plugins/toolbox/plugin.json', import.meta.url), 'utf8'))
+// 静态 palette 清单的最小夹具；插件已独立分发，测试不再依赖仓库 plugins/ 下的某个插件。
+const toolboxManifest = {
+  client: {
+    palette: [{
+      id: 'tools',
+      title: '工具箱',
+      rpc: 'search',
+      items: [{
+        id: 'development', title: '开发调试', kind: 'page',
+        children: [{
+          id: 'json-formatter', title: 'JSON 格式化', kind: 'page',
+          icon: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=',
+          action: { type: 'surface', surfaceId: 'tool', params: { tool: 'json-formatter' } }
+        }]
+      }]
+    }]
+  }
+}
 const query = { providerId: 'tools', query: 'json', path: ['text'], limit: 30 }
 const plugin = (enabled = true) => ({ id: '/plugins/toolbox', name: '工具箱', enabled, file: '/plugins/toolbox/index.ts', manifest: { id: 'toolbox', name: '工具箱', version: '1.0.0', client: { palette: [{ id: 'tools', title: '工具箱', rpc: 'search' }], surfaces: [] } } })
 beforeEach(() => {
