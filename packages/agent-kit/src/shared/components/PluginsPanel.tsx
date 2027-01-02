@@ -19,6 +19,7 @@ import {
   Circle,
   Clock,
   Copy,
+  ExternalLink,
   FileArchive,
   FileText,
   FolderOpen,
@@ -73,6 +74,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@fizz/ui/dropdown-menu'
 import {
@@ -115,6 +117,7 @@ import {
   refreshTtsProviders,
   useTtsProviders
 } from '@fizz/agent-kit/shared/lib/tts-status'
+import { openExternal } from '@fizz/agent-client/web-host'
 import { ttsPlayback } from '@fizz/agent-client/tts'
 import { stopAutoReadAloud } from '@fizz/agent-kit/features/chat/auto-read-aloud'
 import { ttsPreviewPluginOptions } from '@fizz/agent-kit/shared/lib/tts-preview'
@@ -141,6 +144,9 @@ import type {
   PluginSettingView,
   PluginSettings
 } from '@fizz/plugin'
+
+/** 独立分发的插件仓库组织：只经 openExternal 打开，桌面端 file:// 下不能裸用 <a> */
+const PLUGIN_ORG_URL = 'https://github.com/fizz-plugins'
 
 /** 插件列表按标签分组的本地偏好（设备形态相关，只存本地） */
 const GROUP_BY_TAG_PREF = 'fizz.plugins.groupByTag'
@@ -2948,6 +2954,11 @@ export function PluginsPanel({
         <FileArchive />
         {tr('从压缩包安装')}
       </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onClick={() => { void openExternal(PLUGIN_ORG_URL) }}>
+        <ExternalLink />
+        {tr('获取更多插件')}
+      </DropdownMenuItem>
     </DropdownMenuContent>
   )
   const installMenu = (
@@ -3696,6 +3707,15 @@ export function PluginsPanel({
                 {tr('按标签分组')}
               </Button>
             )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => { void openExternal(PLUGIN_ORG_URL) }}
+            >
+              <ExternalLink className="size-3.5" />
+              {tr('获取更多插件')}
+            </Button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {catalogLoading && !catalogItems ? (

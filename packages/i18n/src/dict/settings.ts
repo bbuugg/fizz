@@ -110,6 +110,7 @@ export const SETTINGS: Record<string, string> = {
   '从 Git 仓库安装': 'Install from Git repository',
   '从文件夹安装': 'Install from folder',
   '从压缩包安装': 'Install from archive',
+  '获取更多插件': 'Get more plugins',
   '安装插件': 'Install plugin',
   '安装插件「{name}」？': 'Install plugin "{name}"?',
   '更新插件「{name}」？': 'Update plugin "{name}"?',
