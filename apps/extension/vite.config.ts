@@ -7,6 +7,8 @@ import { defineConfig, type Plugin } from 'vite'
 const APP_ROOT = import.meta.dirname
 /** 仓库根：`apps/extension` 往上两层 */
 const REPO_ROOT = resolve(APP_ROOT, '../..')
+/** 手机版工程：UI / 外壳源码整棵复用它的 */
+const MOBILE_ROOT = resolve(REPO_ROOT, 'apps/mobile')
 
 /**
  * 把目录下的模块逐条映射成 alias。
@@ -16,7 +18,7 @@ const REPO_ROOT = resolve(APP_ROOT, '../..')
  * `…/index.ts/button`）。所以逐条展开 —— 与 `apps/web` / `apps/mobile` 逐字同源。
  */
 function moduleAliases(dir: string, prefix: string): Record<string, string> {
-  const base = resolve(APP_ROOT, dir)
+  const base = resolve(MOBILE_ROOT, dir)
   return Object.fromEntries(
     readdirSync(base)
       .filter((file) => /\.tsx?$/.test(file) && !/^index\.tsx?$/.test(file))
@@ -56,17 +58,22 @@ function chromeManifest(): Plugin {
 /**
  * Chrome 扩展（MV3）的构建配置。
  *
- * ## 外壳来自手机版 UI 快照（已迁入本工程）
+ * ## 外壳整棵复用 `apps/mobile`
  *
- * 界面快照整棵放在本工程 `src/app`（`App` / `AppProvider` / `AppShell` / `PanelView` /
- * `ConnectGate`）、`src/ui`（手机专属原语）与 `src/styles.css`，不再引用 `apps/mobile`
- * 的源码 —— 手机版后续重构 UI 不会被动带到扩展里。本工程另外提供：
+ * `@` 别名指向 `../../../apps/mobile/src`：`App` / `app/*` / `ui/*` / `features/settings/*` /
+ * `styles.css` 全部直接吃手机版源码，不再在本工程维护一份 UI 快照 —— 手机版后续改界面、
+ * 改交互，扩展下一次构建自动跟上。
  *
- * 1. `src/host.ts` —— 宿主的存储实现（键前缀 `fizz.ext.*`）；
- * 2. `src/main.tsx` —— 启动链（注入宿主 → 注入服务端地址 → 渲染）；
- * 3. `manifest.json` + `public/background.js` —— 扩展自己的壳（侧栏 / 右键菜单）。
+ * 本工程只提供扩展自己的胶水：
  *
- * `@` 别名指向本工程的 `src`，与手机版内部 `@/app/...` 的写法保持一致。
+ * 1. `src/bootstrap.ts` —— 注入扩展宿主与服务端地址（先于 agent-kit store 求值）；
+ * 2. `src/host.ts` —— 宿主实现（存储键前缀 `fizz.ext.*`、Chrome `openExternal`）；
+ * 3. `src/server-url.ts` / `src/runtime/remote-connection.ts` —— 精确别名覆盖手机版同名
+ *    模块，把服务地址与连接记录留在 `fizz.ext.*` 下；
+ * 4. `manifest.json` + `public/background.js` —— 扩展自己的壳（侧栏 / 右键菜单）。
+ *
+ * 其余别名（`@fizz/agent-kit` 的 ModelPicker / BranchPicker / settings 替换、`@fizz/ui`
+ * 的抽屉版 dialog、包级路径）与 `apps/mobile/vite.config.ts` 逐条对齐；改那边时记得同步。
  *
  * ## 与 web / mobile 的差异
  *
@@ -88,9 +95,29 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), chromeManifest()],
   resolve: {
     alias: {
-      // 本工程自己的外壳快照（`@/app/...` / `@/ui/...` / `@/server-url`）
-      '@': resolve(APP_ROOT, 'src'),
+      // 扩展自己的精确覆盖：必须排在 `@` 之前（alias 按表顺序取第一个命中项）
+      '@/server-url': resolve(APP_ROOT, 'src/server-url.ts'),
+      '@/runtime/remote-connection': resolve(APP_ROOT, 'src/runtime/remote-connection.ts'),
+      // 其余 `@/...` 整棵指向手机版源码（外壳 / 设置页 / 手机 UI）
+      '@': resolve(MOBILE_ROOT, 'src'),
 
+      // 手机模型选择器独立实现：沿用共享数据/业务逻辑，但外壳用手机底部抽屉，不污染 Web 组件。
+      '@fizz/agent-kit/features/chat/ModelPicker': resolve(
+        MOBILE_ROOT,
+        'src/app/layout/MobileModelPicker.tsx'
+      ),
+      // 手机分支选择器同理：共享 BranchPicker 用 Popover，手机版换成底部抽屉 / 居中弹窗。
+      '@fizz/agent-kit/features/chat/BranchPicker': resolve(
+        MOBILE_ROOT,
+        'src/app/layout/MobileBranchPicker.tsx'
+      ),
+      // CLI 智能体不做手机副本：精确排在 settings 目录别名之前，直接共用 agent-kit 实现
+      '@fizz/agent-kit/features/settings/CliAgentsTab': resolve(
+        REPO_ROOT,
+        'packages/agent-kit/src/features/settings/CliAgentsTab.tsx'
+      ),
+      // 手机设置页独立副本：必须排在下面通用 features 之前
+      '@fizz/agent-kit/features/settings': resolve(MOBILE_ROOT, 'src/features/settings'),
       // 领域组件包：`features/*` / `shared/*` / `shell/*` 三段前缀必须排在包名本体之前
       // （alias 是前缀替换，`@fizz/agent-kit` 会吃掉所有 `@fizz/agent-kit/…`）
       '@fizz/agent-kit/features': resolve(REPO_ROOT, 'packages/agent-kit/src/features'),
@@ -98,10 +125,10 @@ export default defineConfig({
       '@fizz/agent-kit/shell': resolve(REPO_ROOT, 'packages/agent-kit/src/shell'),
       '@fizz/agent-kit': resolve(REPO_ROOT, 'packages/agent-kit/src/index.ts'),
 
-      // 手机专属 UI 副本（逐条展开）。`@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成快照里的
+      // 手机专属 UI 副本（逐条展开）。`@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成
       // **底部抽屉**（与 `apps/mobile/vite.config.ts` 同一套替换规则）
       ...withMobileModals(moduleAliases('src/ui', '@fizz/ui')),
-      '@fizz/ui': resolve(APP_ROOT, 'src/ui/index.ts'),
+      '@fizz/ui': resolve(MOBILE_ROOT, 'src/ui/index.ts'),
 
       // 客户端能力层（API + 宿主契约 + 浏览器兜底）
       ...moduleAliases('../../packages/agent-client/src', '@fizz/agent-client'),
@@ -117,7 +144,7 @@ export default defineConfig({
   },
   server: {
     port: 5190,
-    // 允许读仓库里其它目录（共享包在 ../../packages）
+    // 允许读仓库里其它目录（共享包在 ../../packages，复用源码在 ../mobile）
     fs: { allow: [REPO_ROOT] }
   },
   build: {
@@ -143,7 +170,7 @@ export default defineConfig({
 })
 
 /**
- * 把 `@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成快照里的抽屉实现。
+ * 把 `@fizz/ui/dialog` / `@fizz/ui/alert-dialog` 换成手机版里的抽屉实现。
  *
  * 两个入口都要换：只换 Dialog 时确认框（`useConfirm` 的「重试这条消息」这类）还是居中卡片，
  * 与其它弹窗形态对不上（见 `apps/mobile/vite.config.ts` 里那段长注释）。
@@ -153,8 +180,8 @@ export default defineConfig({
  */
 function withMobileModals(aliases: Record<string, string>): Record<string, string> {
   delete aliases['@fizz/ui/dialog']
-  aliases['@fizz/ui/dialog'] = resolve(APP_ROOT, 'src/app/mobile-dialog.tsx')
+  aliases['@fizz/ui/dialog'] = resolve(MOBILE_ROOT, 'src/app/mobile-dialog.tsx')
   delete aliases['@fizz/ui/alert-dialog']
-  aliases['@fizz/ui/alert-dialog'] = resolve(APP_ROOT, 'src/app/mobile-alert-dialog.tsx')
+  aliases['@fizz/ui/alert-dialog'] = resolve(MOBILE_ROOT, 'src/app/mobile-alert-dialog.tsx')
   return aliases
 }

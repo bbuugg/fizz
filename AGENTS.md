@@ -86,7 +86,7 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 
 - 组件库统一 **shadcn/ui + `cn()`**、lucide 图标、`sonner` 通知。**禁止原生 `window.confirm` / `alert`**。新原语写进 `packages/ui/src`（手工抄 shadcn 源，不走 `shadcn add`）。
 - **输入框 / Select 没有明确设计要求时一律用 `muted` 变体**：复用公共 `Input` / `SelectTrigger` 并显式传 `variant="muted"`，不要裸写 input 或自行拼背景、描边来仿造；有明确特殊样式要求才例外。
-- **手机端 UI 是 `apps/mobile/src/ui` 下的独立副本**，Chrome 扩展另有一份已迁入的 UI 快照（`apps/extension/src/ui` 与 `apps/extension/src/app`，不再共享 `apps/mobile` 源码）：都与 `packages/ui` 不自动同步，改公共原语时按需同步手机副本与扩展快照，别以为改了一边另一边会自动生效；手机端 shadcn 配置见 `apps/mobile/components.json`（`npm run ui:add:mobile`）。
+- **手机端 UI 是 `apps/mobile/src/ui` 下的独立副本**，与 `packages/ui` 不自动同步，改公共原语时按需同步手机副本，别以为改了一边另一边会自动生效；手机端 shadcn 配置见 `apps/mobile/components.json`（`npm run ui:add:mobile`）。Chrome 扩展**整棵复用手机版源码**（`apps/extension` 的 `@` 别名指向 `apps/mobile/src`，不再有独立 UI 快照），只保留 `host.ts` / `bootstrap.ts` / `server-url.ts` / `runtime/remote-connection.ts` 这些扩展胶水与 alias 精确覆盖。
 - **灰色只有一档**：次要文字一律 `text-muted-foreground`，不要再叠 `/70` 这类半透明（对比度会掉到 3:1 以下、整屏发虚）。行内主标题用 `text-foreground`。
 - **`app` 对象每次渲染都是新的，绝不写进 `useEffect` 依赖数组**：流式期间每来一个 token 就重渲染，effect 每帧重跑（曾把接口刷屏）。`useCallback` / `useMemo` 依赖里放 `app` 是对的，别一起改。
 - 可拖拽宽度有现成三份实现，**别起第四份**：宽度与开合同作用域用 `panel-width.ts`，全局一份用 `files-pane-width.ts` / `terminal-assistant-width.ts`；一律复用 `ResizeHandle.tsx`。

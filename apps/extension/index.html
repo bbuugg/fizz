@@ -11,8 +11,8 @@
     <title>Fizz</title>
     <!--
       ⚠️ 这个页面的 origin 是 `chrome-extension://<id>`，**不是**服务端的地址。所有 `/api`、
-      SSE、WS 都靠 `main.tsx` 里注入的服务端地址接成绝对地址；地址由用户在登录页填写、
-      存在本机（`fizz.ext.serverUrl`，见 `src/server-url.ts`）。
+      SSE、WS 都靠 `bootstrap.ts` 在 store 求值前注入的服务端地址接成绝对地址；地址由用户
+      在登录页填写、存在本机（`fizz.ext.serverUrl`，见 `src/server-url.ts`）。
 
       ⚠️ 首帧前必须把主题类名定好，否则会先按系统色画一帧再翻成用户选的主题。
       判定逻辑必须与 `src/host.ts` 的 `loadTheme()` 一致：只认 'light' / 'dark'，

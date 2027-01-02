@@ -4,8 +4,8 @@
  * 与手机版的 `apps/mobile/src/server-url.ts` 是**同一份逻辑、不同的键**：那边存
  * `fizz.mobile.serverUrl`，这里存 `fizz.ext.serverUrl`。
  *
- * 迁入的手机 UI 快照里 `ConnectGate` 写的还是 `import { saveServerUrl } from '@/server-url'`，
- * `@` 指向本工程的 `src`，自然落到这一份上；「这个壳存的东西全在 `fizz.ext.*` 下」的规矩
+ * 复用的手机版 `ConnectGate` 写的是 `import { saveServerUrl } from '@/server-url'`，
+ * 构建期用精确 alias 把它换成本工程这一份；「这个壳存的东西全在 `fizz.ext.*` 下」的规矩
  * 才能守住。
  *
  * 地址为什么不烘进产物：同一个扩展可以连不同服务器（本机 7801、局域网、远端的都有），

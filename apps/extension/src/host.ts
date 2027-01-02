@@ -16,11 +16,11 @@
  *    （而且没有地址栏），用户想「在新标签页里看这个链接」的意图会落空。
  */
 import type { AiPermissionMode } from '@fizz/contracts/agent-api'
-import { normalizeServerBase, type Connection } from '@fizz/agent-client/api'
+import type { Connection } from '@fizz/agent-client/api'
 import { getServerBaseOverride, type AgentHost } from '@fizz/agent-client/host'
+import { loadRemoteConnection, saveRemoteConnection } from './runtime/remote-connection'
+import { loadServerUrl } from './server-url'
 
-/** 连接信息（token 与桌面端的「密钥」同级敏感，别塞进 URL） */
-const CONNECTION_KEY = 'fizz.ext.connection'
 const THEME_KEY = 'fizz.ext.theme'
 /** 命令执行权限：存本地，默认 confirm —— 浏览器侧栏里更不该默认裸跑命令 */
 const PERMISSION_KEY = 'fizz.ext.permissionMode'
@@ -35,21 +35,12 @@ const ACTIVE_CONVERSATION_KEY = 'fizz.ext.activeConversationId'
 const TERMINAL_FONT_KEY = 'fizz.ext.terminalFontSize'
 
 function loadConnection(): Connection | null {
-  try {
-    const raw = localStorage.getItem(CONNECTION_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<Connection>
-    if (typeof parsed.token !== 'string' || !parsed.token) return null
-    /*
-     * 服务端地址**以 `setServerBase()` 的覆盖为准**（`main.tsx` 从 `fizz.ext.serverUrl`
-     * 注入），连接记录里存下来的只是兜底 —— 用户在登录页换了服务器后，若先信连接记录，
-     * 就会拿着老地址打老服务器，表现是「改了没生效」。
-     */
-    const serverBase = getServerBaseOverride() ?? normalizeServerBase(parsed.serverBase)
-    return { token: parsed.token, ...(serverBase ? { serverBase } : {}) }
-  } catch {
-    return null
-  }
+  /*
+   * 服务端地址**以 `setServerBase()` 的覆盖为准**（`bootstrap.ts` 从 `fizz.ext.serverUrl`
+   * 注入）。连接记录按 `fizz.ext.connection` 存，`loadRemoteConnection` 会校验记录的
+   * `serverBase` 与当前地址一致 —— 换了服务器不会把旧 token 发过去。
+   */
+  return loadRemoteConnection(getServerBaseOverride() ?? loadServerUrl())
 }
 
 /**
@@ -68,8 +59,7 @@ const chromeApi = (globalThis as { chrome?: ChromeLike }).chrome
 export const extensionHost: AgentHost = {
   loadConnection,
   saveConnection: (connection) => {
-    if (!connection) localStorage.removeItem(CONNECTION_KEY)
-    else localStorage.setItem(CONNECTION_KEY, JSON.stringify(connection))
+    saveRemoteConnection(connection, getServerBaseOverride() ?? loadServerUrl())
   },
   fetch: globalThis.fetch,
   /*

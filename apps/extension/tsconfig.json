@@ -21,14 +21,20 @@
     "noEmit": true,
     "paths": {
       /*
-       * `@/*` 指向本工程的 `src/`：外壳快照已从手机版迁入 `src/app` 与 `src/ui`，
-       * 手机版内部 `@/app/...` 的写法在本工程里原样可用；`@/server-url` 也是本工程自己的。
+       * 精确覆盖排在 `@/*` 之前：扩展自己的服务地址存储 / 连接记录留在 `fizz.ext.*` 下，
+       * 其余 `@/...` 整棵指向手机版 `src/`（与 vite.config.ts 的 alias 对齐）。
        */
-      "@/*": ["./src/*"],
+      "@/server-url": ["./src/server-url.ts"],
+      "@/runtime/remote-connection": ["./src/runtime/remote-connection.ts"],
+      "@/*": ["../mobile/src/*"],
+      "@fizz/agent-kit/features/chat/ModelPicker": ["../mobile/src/app/layout/MobileModelPicker.tsx"],
+      "@fizz/agent-kit/features/chat/BranchPicker": ["../mobile/src/app/layout/MobileBranchPicker.tsx"],
+      "@fizz/agent-kit/features/settings/CliAgentsTab": ["../../packages/agent-kit/src/features/settings/CliAgentsTab.tsx"],
+      "@fizz/agent-kit/features/settings/*": ["../mobile/src/features/settings/*"],
       "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"],
       "@fizz/agent-kit": ["../../packages/agent-kit/src/index.ts"],
-      "@fizz/ui/*": ["./src/ui/*"],
-      "@fizz/ui": ["./src/ui/index.ts"],
+      "@fizz/ui/*": ["../mobile/src/ui/*"],
+      "@fizz/ui": ["../mobile/src/ui/index.ts"],
       "@fizz/agent-client/*": ["../../packages/agent-client/src/*"],
       "@fizz/agent-client": ["../../packages/agent-client/src/index.ts"],
       "@fizz/contracts/types": ["../../packages/contracts/src/types.ts"],
