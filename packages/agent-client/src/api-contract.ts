@@ -222,6 +222,19 @@ export const API_ROUTES = {
    * `DOCKER_HOST` 环境变量优先于这里的设置（`envOverride: true`）。
    */
   dockerConnection: "/api/system/docker-connection",
+  /**
+   * 出站网络代理：GET / POST `/api/system/proxy`。
+   *
+   * GET  → `ProxySettingsView`（设置 + `hasPassword`，不含密码明文）；
+   * POST → body `ProxySettingsPatch`（缺字段 = 保留；`password: null` = 清除），保存后
+   * **立刻生效、不用重启**（AI 请求 / 命令行子进程 / 内置浏览器一起切）。
+   */
+  proxy: "/api/system/proxy",
+  /**
+   * 测试代理连通性：POST `/api/system/proxy/test`（body 同 `ProxySettingsPatch`，不落盘）
+   * → `ProxyTestResult`。
+   */
+  proxyTest: "/api/system/proxy/test",
   conversationsMessages: "/api/conversations/:id/messages",
   /** 重命名会话：PATCH /api/conversations/:id（body: { title }） */
   conversationRename: "/api/conversations/:id",

@@ -14,6 +14,7 @@ import { createServer as createNetServer } from 'node:net'
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright'
 import type { BrowserChannel, BrowserFrame, BrowserCommand, BrowserControl, BrowserDisplay, BrowserResult, BrowserBox, BrowserSessionState, BrowserViewportMode } from '@fizz/workspace/browser-types'
 import { DEFAULT_BROWSER_VIEWPORT, MOBILE_PLATFORM, browserUserAgent, browserViewportPreset, type BrowserViewportPreset } from '@fizz/workspace/browser-types'
+import { getActiveProxy, playwrightProxyOption } from '@fizz/workspace/proxy'
 import { nextButtonsMask, toCdpCommand } from './input'
 import { launchAttempts, type LaunchAttempt } from './resolver'
 import {
@@ -408,8 +409,11 @@ export class BrowserSession {
     }
     const profileDir = browserProfileDirOf(this.id)
     const cdpPort = await this.ensureCdpPort()
+    // 出站代理：Chromium 不认 HTTP(S)_PROXY 环境变量，必须在 launch 选项里带 proxy
+    const proxy = playwrightProxyOption(getActiveProxy())
     const launchOptions = {
       ...attempt.options,
+      ...(proxy ? { proxy } : {}),
       args: [...(attempt.options.args ?? []), `--remote-debugging-port=${cdpPort}`]
     }
     if (profileDir) {

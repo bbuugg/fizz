@@ -827,11 +827,45 @@ export function TerminalPanel({
     [historyScope, setHistoryEntries]
   )
 
+  /**
+   * 删除单条历史（管理浮层的行内按钮；**命令预测里按 Delete 也走这里**）：
+   * 按作用域走 SSH / 宿主本机 / 项目那三份。
+   *
+   * 放在预测回调**前面**：`dismissActiveSuggestion` 要在 Delete 时调它永久删掉
+   * 那条命令，useCallback 的依赖数组按声明顺序解析，倒着引会被 TS 判成
+   * use-before-declaration。
+   */
+  const deleteHistoryEntry = useCallback(
+    (cmd: string): void => {
+      if (!historyScope) return
+      const api = useAgentStore.getState().getApi()
+      if (!api) return
+      // 先本地摘掉（浮层立刻少一行），服务端确认后再用全量对齐
+      setHistoryEntries(historyRef.current.filter((e) => e.cmd !== cmd))
+      void (historyScope.kind === 'ssh'
+        ? api.deleteSshTerminalHistory(cmd)
+        : historyScope.kind === 'local'
+          ? api.deleteLocalTerminalHistory(cmd)
+          : api.deleteTerminalHistory(historyScope.id, cmd)
+      )
+        .then((res) => setHistoryEntries(res.entries ?? []))
+        .catch(() => refreshHistory())
+    },
+    [historyScope, setHistoryEntries, refreshHistory]
+  )
+
   // 预测下拉框的本地跟踪行与建议状态：跟踪行走 ref（按键闭包读写），建议走 state
   //（快照里带上缓冲文本：下拉框渲染要用它拆「已敲 / 待补」两段，不能在渲染期读 ref）
   const inputBufRef = useRef<InputLine>(EMPTY_INPUT_LINE)
   const suggestionsRef = useRef<string[]>([])
   const activeIndexRef = useRef(0)
+  /**
+   * 本会话被 Delete 移除过的建议：**永久删除走 `deleteHistoryEntry`**（历史里那条命令
+   * 真删掉），这里只兜住**只来自常见命令词表**（COMMON_COMMANDS）的那部分 —— 词表
+   * 不落历史，不记的话下一次键入 recompute 又会把同一条端回来。只屏蔽到本面板
+   * 生命周期结束。
+   */
+  const dismissedRef = useRef<Set<string>>(new Set())
   const [suggestions, setSuggestions] = useState<{
     items: string[]
     index: number
@@ -955,7 +989,12 @@ export function TerminalPanel({
       return
     }
     // 匹配 / 排序 / 截断规则都在 lib/terminal-prediction.ts（纯函数，方便单独验证）
-    const top = computeSuggestions(trimmed, historyRef.current.map((e) => e.cmd))
+    // 本会话移除过的建议在截断前就滤掉，不再出现在任何一批里
+    const top = computeSuggestions(
+      trimmed,
+      historyRef.current.map((e) => e.cmd),
+      dismissedRef.current
+    )
     suggestionsRef.current = top
     activeIndexRef.current = 0
     setSuggestions(top.length ? { items: top, index: 0, buf: line.text } : null)
@@ -987,6 +1026,44 @@ export function TerminalPanel({
     inputBufRef.current = { text: full, caret: full.length }
     clearSuggestions()
   }, [clearSuggestions])
+
+  /**
+   * Delete 键移除当前高亮的建议：这条建议多半是错的 / 用户不想要的。
+   *
+   * 语义是「**永久删掉这条命令本身**」：按作用域走 SSH / 宿主本机 / 项目那三份历史，
+   * 与「命令历史」浮层的删除按钮完全同一套（`deleteHistoryEntry`）。词表
+   * （COMMON_COMMANDS）里的同名命令历史删不掉，所以 `dismissedRef` 还要记一笔 ——
+   * 否则历史删了、词表下一次键入又把同一条端回来（只屏蔽到本会话结束）。
+   *
+   * 为什么拦截 Delete 是安全的：建议**只在光标停行尾时弹**（见 `recomputeSuggestions`），
+   * 行尾的 Delete 对 shell 本来就是空操作 —— 拦下来不给 shell，用户什么都不会少。
+   * 光标不在行尾时下拉框已经收了，Delete 照常发给 shell。
+   */
+  const dismissActiveSuggestion = useCallback((): void => {
+    const items = suggestionsRef.current
+    if (!items.length) return
+    const index = activeIndexRef.current
+    const target = items[index] ?? items[0]
+    // 词表兜底也一并屏蔽（本会话）：历史删了，COMMON_COMMANDS 还会给出同名建议
+    dismissedRef.current.add(target)
+    const rest = items.filter((item) => item !== target)
+    suggestionsRef.current = rest
+    if (!rest.length) {
+      // 最后一条也移掉了：下拉框收起，但 dismissed 记着 —— 下次键入不会把它端回来
+      clearSuggestions()
+    } else {
+      // 高亮不跳变：删的是最后一条时向前收一格，否则留在原位
+      activeIndexRef.current = Math.min(index, rest.length - 1)
+      setSuggestions({
+        items: rest,
+        index: activeIndexRef.current,
+        buf: inputBufRef.current.text
+      })
+    }
+    // 永久删除：把这条命令从对应作用域的历史里删掉（词表里只来自词表的命令历史上
+    // 本来就没有，delete 会无害地空跑一遍并拿全量列表对齐回来）
+    deleteHistoryEntry(target)
+  }, [clearSuggestions, deleteHistoryEntry])
 
   /**
    * 进入方向键选区模式（键条上的「选择」）。
@@ -1112,8 +1189,9 @@ export function TerminalPanel({
         return
       }
       /**
-       * 下拉框开着时只吃这三个键：接受（→）、Ctrl+↑/↓ 换选、以及 **Esc 收起**。
-       * 其余（↑/↓/←）一律放行 —— 它们是 shell 的历史与光标移动。
+       * 下拉框开着时只吃这几个键：接受（→）、Ctrl+↑/↓ 换选、**Delete 永久删除高亮建议
+       * 对应的命令（连历史一起删）**、以及 **Esc 收起**。其余（↑/↓/←）一律放行 ——
+       * 它们是 shell 的历史与光标移动。
        *
        * ⚠️ Esc 必须**本地吃掉、绝不转发给 shell**。
        *
@@ -1123,6 +1201,8 @@ export function TerminalPanel({
        * 字符**插进命令行**。用户看到的就是「Esc 取消预测后再按方向键，终端里冒出
        * `[D` / `[C`」（用户报的正是这个）。预测下拉框是我们自己的 UI，收起它没有任何理由
        * 去打扰 shell。
+       *
+       * Delete 拦下来同样安全：建议只在光标停行尾时弹，行尾的 Delete 对 shell 是空操作。
        */
       if (suggestionsRef.current.length > 0) {
         if (data === '\x1b') {
@@ -1140,6 +1220,11 @@ export function TerminalPanel({
         }
         if (data === '\x1b[1;5A') {
           moveActive(-1)
+          return
+        }
+        if (data === '\x1b[3~') {
+          // 永久删除高亮建议对应的命令（历史一起删），不写给 shell
+          dismissActiveSuggestion()
           return
         }
       }
@@ -1168,6 +1253,7 @@ export function TerminalPanel({
       recomputeSuggestions,
       acceptSuggestion,
       moveActive,
+      dismissActiveSuggestion,
       restart
     ]
   )
@@ -1205,26 +1291,6 @@ export function TerminalPanel({
       termRef.current?.focus()
     },
     [sendInput]
-  )
-
-  /** 删除单条历史（管理浮层的行内按钮）：按作用域走 SSH / 宿主本机 / 项目那三份 */
-  const deleteHistoryEntry = useCallback(
-    (cmd: string): void => {
-      if (!historyScope) return
-      const api = useAgentStore.getState().getApi()
-      if (!api) return
-      // 先本地摘掉（浮层立刻少一行），服务端确认后再用全量对齐
-      setHistoryEntries(historyRef.current.filter((e) => e.cmd !== cmd))
-      void (historyScope.kind === 'ssh'
-        ? api.deleteSshTerminalHistory(cmd)
-        : historyScope.kind === 'local'
-          ? api.deleteLocalTerminalHistory(cmd)
-          : api.deleteTerminalHistory(historyScope.id, cmd)
-      )
-        .then((res) => setHistoryEntries(res.entries ?? []))
-        .catch(() => refreshHistory())
-    },
-    [historyScope, setHistoryEntries, refreshHistory]
   )
 
   /** 清空本作用域的全部历史（项目那份 = 本项目；SSH / 宿主本机那份 = 各自的全局历史） */
@@ -2353,7 +2419,9 @@ export function TerminalPanel({
           >
             {/* 头部固定：说明行不随命令列表滚走 */}
             <div className="shrink-0 border-b border-border/60 px-2 py-1 text-muted-foreground">
-              {showKeyBar ? '命令预测' : '命令预测 · → 接受 · Ctrl+↑/↓ 选择 · Esc 收起'}
+              {showKeyBar
+                ? '命令预测'
+                : '命令预测 · → 接受 · Ctrl+↑/↓ 选择 · Del 删除 · Esc 收起'}
             </div>
             {/* 滚动下放到内层：边缘流光那两层是 `absolute inset-0`，放在滚动容器里会跟着列表滚走 */}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">

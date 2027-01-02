@@ -71,7 +71,8 @@ export function ChangeRow({
   open: boolean
   onToggle: () => void
   onToggleStage: () => void
-  onRollback: () => void
+  /** 不给就不渲染回退按钮（冲突行的 restore 会被 git 拒绝，见「冲突」分组） */
+  onRollback?: () => void
   /** 给了才渲染「打开文件」按钮（删除态 / 虚拟工作区 / 工作区外文件由调用方不传） */
   onOpenFile?: () => void
   /** 「打开文件」按钮的 IconTip 文案与 aria-label */
@@ -143,22 +144,25 @@ export function ChangeRow({
           )}
         </Button>
       </IconTip>
-      {/* 回退（丢掉这个文件的未提交改动）：破坏性，点它只弹确认框，真正动手在确认之后 */}
-      <IconTip label={rollbackLabel}>
-        <Button
-          variant="ghost"
-          className="size-6! shrink-0 p-0! text-muted-foreground hover:text-destructive"
-          aria-label={rollbackLabel}
-          disabled={busy !== null}
-          onClick={onRollback}
-        >
-          {busy === 'rollback' ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <RotateCcw className="size-3.5" />
-          )}
-        </Button>
-      </IconTip>
+      {/* 回退（丢掉这个文件的未提交改动）：破坏性，点它只弹确认框，真正动手在确认之后。
+          冲突行不提供（git restore 会拒绝未合并路径，取 ours / theirs 走冲突编辑器） */}
+      {onRollback && (
+        <IconTip label={rollbackLabel}>
+          <Button
+            variant="ghost"
+            className="size-6! shrink-0 p-0! text-muted-foreground hover:text-destructive"
+            aria-label={rollbackLabel}
+            disabled={busy !== null}
+            onClick={onRollback}
+          >
+            {busy === 'rollback' ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <RotateCcw className="size-3.5" />
+            )}
+          </Button>
+        </IconTip>
+      )}
     </>
   )
   return (
@@ -263,18 +267,20 @@ export function ChangeRow({
             )}
             {stageLabel}
           </ContextMenuItem>
-          <ContextMenuItem
-            variant="destructive"
-            disabled={busy !== null}
-            onClick={onRollback}
-          >
-            {busy === 'rollback' ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <RotateCcw className="size-3.5" />
-            )}
-            {rollbackLabel}
-          </ContextMenuItem>
+          {onRollback && (
+            <ContextMenuItem
+              variant="destructive"
+              disabled={busy !== null}
+              onClick={onRollback}
+            >
+              {busy === 'rollback' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="size-3.5" />
+              )}
+              {rollbackLabel}
+            </ContextMenuItem>
+          )}
         </ContextMenuContent>
       </ContextMenu>
       {open && children}

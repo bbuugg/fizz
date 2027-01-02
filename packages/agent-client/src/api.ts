@@ -62,6 +62,7 @@ import type { ContainerImagesSnapshot, ContainerProjectCreateInput, ContainerPro
 import type { ConversationTitleModelSetting } from "@fizz/workspace/subagent-settings";
 import type { HistoryMcpSettings } from "@fizz/mcp/history-types";
 import type { DockerConnectionSettings, DockerConnectionView } from "@fizz/workspace/docker-connection";
+import type { ProxySettingsPatch, ProxySettingsView, ProxyTestResult } from "@fizz/workspace/proxy";
 /**
  * 公网访问域名的**生效视图**（`GET/POST /api/system/container-public` 的响应）。
  *
@@ -1135,6 +1136,23 @@ export function createApi(
       request<DockerConnectionView>(API_ROUTES.dockerConnection, {
         method: "POST",
         body: JSON.stringify(patch),
+      }),
+    /** 读出站代理设置（密码只回 `hasPassword`，不回明文） */
+    getProxySettings: () => request<ProxySettingsView>(API_ROUTES.proxy),
+    /**
+     * 存出站代理设置（缺字段 = 保留；`password: null` = 清除密码）。
+     * 保存后立刻生效：AI 请求、命令行子进程与内置浏览器一起切换，不用重启。
+     */
+    saveProxySettings: (patch: ProxySettingsPatch) =>
+      request<ProxySettingsView>(API_ROUTES.proxy, {
+        method: "POST",
+        body: JSON.stringify(patch),
+      }),
+    /** 用当前盘上配置合并补丁测试代理连通性（不落盘、不改全局状态） */
+    testProxySettings: (draft: ProxySettingsPatch) =>
+      request<ProxyTestResult>(API_ROUTES.proxyTest, {
+        method: "POST",
+        body: JSON.stringify(draft),
       }),
     createConversation: (input: {
       /** 新对话打开时预分配；导入等无本地现场的入口仍可由服务端生成。 */

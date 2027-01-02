@@ -33,9 +33,15 @@ export const SUGGESTION_LIMIT = 8
 /**
  * 算一批建议（已截到 SUGGESTION_LIMIT）。
  *
- * `input` 是当前命令行的 trimEnd 结果；`historyCmds` 是项目历史（最新在前）。
+ * `input` 是当前命令行的 trimEnd 结果；`historyCmds` 是项目历史（最新在前）；
+ * `ignore` 是本会话里被用户移除的建议（Delete 键，「这条建议是错的」）——
+ * **在截断前过滤**，否则 limit 8 截完再滤会凭空少几条。
  */
-export function computeSuggestions(input: string, historyCmds: string[]): string[] {
+export function computeSuggestions(
+  input: string,
+  historyCmds: string[],
+  ignore?: ReadonlySet<string>
+): string[] {
   if (!input) return []
   const tokens = input.split(/\s+/)
   const firstTokenOnly = tokens.length === 1
@@ -46,7 +52,7 @@ export function computeSuggestions(input: string, historyCmds: string[]): string
     if (!cmd || cmd.length <= input.length) continue
     // 整行前缀匹配（含子命令补全，来自历史或常见命令）
     if (cmd.startsWith(input)) {
-      if (!seen.has(cmd)) {
+      if (!seen.has(cmd) && !ignore?.has(cmd)) {
         seen.add(cmd)
         items.push(cmd)
       }
@@ -55,7 +61,7 @@ export function computeSuggestions(input: string, historyCmds: string[]): string
     // 仅输入首个词时，按首词前缀补充更多命令
     if (firstTokenOnly) {
       const head = cmd.split(/\s+/)[0]
-      if (head.startsWith(tokens[0]) && head.length > tokens[0].length && !seen.has(head)) {
+      if (head.startsWith(tokens[0]) && head.length > tokens[0].length && !seen.has(head) && !ignore?.has(head)) {
         seen.add(head)
         items.push(head)
       }

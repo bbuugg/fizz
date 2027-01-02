@@ -224,6 +224,10 @@ type GitPanelProps = {
   onHistoryRefresh?: () => void
   /** diff 选区气泡「添加到会话」：把选中内容作为代码片段交给当前对话的输入框 */
   onInsertSnippet?: (snippet: EditorSnippet) => void
+  /** 冲突文件清单（GitWorkbench 的 gitWorkbench state 查询结果；随刷新更新） */
+  conflicts?: readonly string[]
+  /** 点开一个冲突文件 → 右侧打开冲突编辑器（由 GitWorkbench 接线） */
+  onOpenConflict?: (path: string) => void
 }
 
 export function GitPanel(props: GitPanelProps) {
@@ -285,7 +289,7 @@ function RepositoryPicker(props: GitPanelProps) {
 }
 
 function RepositoryPanel({
-  app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff,
+  app, workspaceId, visible, reloadNonce = 0, tabKey, onChanges, onOpenDiff, onOpenConflict, conflicts,
   onOpenCommitDiff, onDiffsRefresh, onHistoryRefresh, onRefreshingChange, onBusyChange, registerTransfer, repo, drafts, rescan, embedded, sections, selected, onRepositoryStatus, onStatusSettled, onInsertSnippet
 }: GitPanelProps & { repo?: string; drafts: Map<string, string>; rescan: () => void; sections?: ReferenceSections; onRefreshingChange?: (refreshing: boolean) => void; onBusyChange?: (busy: boolean, label?: string | null) => void; registerTransfer?: (handlers: { pull: (remote?: string) => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void; onStatusSettled?: () => void }) {
   const t = useT()
@@ -403,9 +407,10 @@ function RepositoryPanel({
   const readJob = useCallback(() => getCommitMessageJob(jobKey), [jobKey])
   const generationJob = useSyncExternalStore(subscribeJob, readJob, readJob)
   const generating = generationJob?.status === 'running'
-  /** 两组变更列表的展开状态（默认都展开；折叠后标题上的数量与「全部」按钮仍在） */
+  /** 三组变更列表的展开状态（默认都展开；折叠后标题上的数量仍在） */
   const [stagedOpen, setStagedOpen] = useState(true)
   const [unstagedOpen, setUnstagedOpen] = useState(true)
+  const [conflictsOpen, setConflictsOpen] = useState(true)
   /** 树状还是平铺（存在 localStorage，默认树状；面板头部的图标切） */
   const treeView = useGitTreeView()
   /**
@@ -899,9 +904,28 @@ function RepositoryPanel({
   }
 
   const changes = status?.changes ?? []
-  const stagedChanges = changes.filter((c) => c.index !== '.' && c.index !== '?')
-  const unstagedChanges = changes.filter((c) => c.worktree !== '.')
-  const changesOpen = (stagedChanges.length > 0 && stagedOpen) || (unstagedChanges.length > 0 && unstagedOpen)
+  /**
+   * 冲突文件（merge / rebase / cherry-pick / revert 留下的未合并路径，来自 gitWorkbench
+   * state 查询）单独成组，排在「已暂存的更改」前面 —— 解决冲突是最要紧的事，而且
+   * 以前冲突列表逐个铺在顶部横幅里，文件一多就把整个面板顶满。
+   *
+   * 以 conflicts 清单为准（`diff --name-only --diff-filter=U`，比 status 的 UU 字母更权威）：
+   * 清单里偶尔有 status 还没跟上的路径（两次请求落地的时序差），就补一条最小占位。
+   * 这些路径同时从「已暂存 / 更改」两组里剔除，不再各重复出现一次。
+   */
+  const conflictPaths = new Set(conflicts ?? [])
+  const conflictChanges: GitChange[] = (conflicts ?? []).map(
+    (path) => changes.find((c) => c.path === path) ?? { path, index: 'U', worktree: 'U' }
+  )
+  const stagedChanges = changes.filter((c) => c.index !== '.' && c.index !== '?' && !conflictPaths.has(c.path))
+  const unstagedChanges = changes.filter((c) => c.worktree !== '.' && !conflictPaths.has(c.path))
+  const changesOpen =
+    (conflictChanges.length > 0 && conflictsOpen) ||
+    (stagedChanges.length > 0 && stagedOpen) ||
+    (unstagedChanges.length > 0 && unstagedOpen)
+  /** 变更区一共有几个 sticky 标题行：GitSection 用它预留 flex-basis，少算会把标题挤出可视区 */
+  const groupHeaderCount =
+    (conflictChanges.length > 0 ? 1 : 0) + (stagedChanges.length > 0 ? 1 : 0) + (unstagedChanges.length > 0 ? 1 : 0) || 1
 
   /** 批量回滚要动的文件：「更改」组标题的入口 = 只回滚未暂存 + 未跟踪的那一组 */
   const bulkChanges = bulkRollback === 'unstaged' ? unstagedChanges : []
@@ -1172,9 +1196,8 @@ function RepositoryPanel({
     await run(() => app.gitAction(workspaceId, { action: 'stash-drop', ref: target.ref }))
   }
 
-  /** 目录折叠态：两组的 key 带前缀（`s:` / `w:`），取出来时只留目录路径 */
-  function collapsedOf(staged: boolean): ReadonlySet<string> {
-    const prefix = staged ? 's:' : 'w:'
+  /** 目录折叠态：三组的 key 带前缀（`s:` / `w:` / `c:`），取出来时只留目录路径 */
+  function collapsedOf(prefix: string): ReadonlySet<string> {
     const out = new Set<string>()
     for (const [key, collapsed] of Object.entries(collapsedDirs)) {
       if (collapsed && key.startsWith(prefix)) out.add(key.slice(prefix.length))
@@ -1182,8 +1205,8 @@ function RepositoryPanel({
     return out
   }
 
-  function toggleDir(staged: boolean, dirPath: string): void {
-    const key = `${staged ? 's' : 'w'}:${dirPath}`
+  function toggleDir(prefix: string, dirPath: string): void {
+    const key = `${prefix}${dirPath}`
     setCollapsedDirs((prev) => ({ ...prev, [key]: !prev[key] }))
   }
 
@@ -1395,6 +1418,34 @@ function RepositoryPanel({
     )
   }
 
+  /**
+   * 「冲突」组的一行：点行打开右侧冲突编辑器（ours / theirs / 手改都在那里做），
+   * 行尾的加号在这里的语义是「标记为已解决」（git add 把未合并路径清出冲突清单）。
+   * 回退不提供 —— git restore 会拒绝未合并路径，「取哪一边」的取舍交给冲突编辑器。
+   */
+  function conflictRow(change: GitChange, depth: number): ReactNode {
+    const target = openTarget(change, change.worktree)
+    return (
+      <ChangeRow
+        key={`c:${change.path}`}
+        change={change}
+        letter="U"
+        open={selected?.kind === 'conflict' && selected.path === change.path}
+        onToggle={() => onOpenConflict?.(change.path)}
+        onToggleStage={() => void toggleStage(change.path, false)}
+        onOpenFile={target ? () => openWorkspaceFile(target.rel) : undefined}
+        openFileLabel={target?.label}
+        staged={false}
+        stageLabel={t('标记为已解决（暂存）')}
+        rollbackLabel={t('丢弃这个文件未暂存的改动')}
+        busy={rowBusy?.key === `w:${change.path}` ? rowBusy.kind : null}
+        depth={treeView ? depth : 0}
+        shortLabel={treeView ? shortLabel(change) : undefined}
+        hideActions={isMobile}
+      />
+    )
+  }
+
   // 顶部栏的拉取 / 推送直接复用这里的实现，避免两个入口的判据、提示与忙碌态各自一套
   registerTransfer?.({ pull, push: remote => void push(remote), pushBranch: branch => void pushBranch(branch), manageRemotes: openRemoteDialog })
 
@@ -1524,7 +1575,38 @@ function RepositoryPanel({
               </div>
             )}
             {(!sections || changes.length > 0) && (
-              <GitSection open={!sections || changesOpen} headers={stagedChanges.length && unstagedChanges.length ? 2 : 1}>
+              <GitSection open={!sections || changesOpen} headers={groupHeaderCount}>
+                {conflictChanges.length > 0 && (
+                  <div>
+                    {/* 标题行 sticky：与「已暂存的更改 / 更改」同一套；数量用琥珀色与状态码 U 呼应 */}
+                    <div className="group/header relative sticky top-0 z-10 flex items-center gap-1.5 bg-background pr-1.5 text-sm font-medium text-muted-foreground">
+                      <span aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-foreground/10 opacity-0 transition-opacity group-hover/header:opacity-100" />
+                      <button
+                        type="button"
+                        onClick={() => setConflictsOpen((v) => !v)}
+                        aria-expanded={conflictsOpen}
+                        title={conflictsOpen ? t('收起这一组') : t('展开这一组')}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1 text-left text-sm font-medium text-muted-foreground"
+                      >
+                        <GitChevron open={conflictsOpen} />
+                        <span className="shrink-0">{t('冲突')}</span>
+                        <span className="shrink-0 text-amber-500">
+                          {conflictChanges.length}
+                        </span>
+                      </button>
+                    </div>
+                    <GitDisclosure open={conflictsOpen}>
+                      <VirtualChangeList
+                        changes={conflictChanges}
+                        treeView={treeView}
+                        collapsed={collapsedOf('c:')}
+                        onToggleDir={(dir) => toggleDir('c:', dir)}
+                        renderFile={conflictRow}
+                        hideActions={isMobile}
+                      />
+                    </GitDisclosure>
+                  </div>
+                )}
                 {stagedChanges.length > 0 && (
                   <div>
                     {/* 标题行 sticky：滚动时这一组（或下一组）的标题总有一个钉在顶部，随时知道自己在看哪一段 */}
@@ -1578,8 +1660,8 @@ function RepositoryPanel({
                       <VirtualChangeList
                         changes={stagedChanges}
                         treeView={treeView}
-                        collapsed={collapsedOf(true)}
-                        onToggleDir={(dir) => toggleDir(true, dir)}
+                        collapsed={collapsedOf('s:')}
+                        onToggleDir={(dir) => toggleDir('s:', dir)}
                         renderFile={stagedRow}
                         renderDirActions={(dir) => dirActions(dir, true)}
                         renderDirMenu={(dir) => dirMenu(dir, true)}
@@ -1654,8 +1736,8 @@ function RepositoryPanel({
                       <VirtualChangeList
                         changes={unstagedChanges}
                         treeView={treeView}
-                        collapsed={collapsedOf(false)}
-                        onToggleDir={(dir) => toggleDir(false, dir)}
+                        collapsed={collapsedOf('w:')}
+                        onToggleDir={(dir) => toggleDir('w:', dir)}
                         renderFile={unstagedRow}
                         renderDirActions={(dir) => dirActions(dir, false)}
                         renderDirMenu={(dir) => dirMenu(dir, false)}

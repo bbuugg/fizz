@@ -1,5 +1,5 @@
 /**
- * 通用设置：界面语言 + 屏幕常亮 + 默认打开方式 + 运行方式（原生 APK 有本机引擎时）。
+ * 通用设置：界面语言 + 屏幕常亮 + 网络代理 + 默认打开方式 + 运行方式（原生 APK 有本机引擎时）。
  *
  * 通知、存储路径、远程访问与安全、软件更新都已经各自独立成页（见
  * `NotificationsTab` / `StorageTab` / `RemoteAccessTab` / `AboutTab`），
@@ -23,6 +23,8 @@ import {
 } from '@fizz/agent-kit/shared/lib/wake-lock'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import { DefaultFileOpenersTab } from '@fizz/agent-kit/features/settings/DefaultFileOpenersTab'
+import { useFileOpenerDefaults } from '@fizz/agent-kit/shared/lib/file-opener-prefs'
+import { ProxySection } from '@fizz/agent-kit/features/settings/ProxySection'
 import { useMobileRuntimeMode } from '@/runtime/mode-context'
 
 const WAKE_LOCK_OPTIONS: ReadonlyArray<{ value: WakeLockMode; label: string }> = [
@@ -39,6 +41,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
   const lockState = useWakeLockState()
 
   const runtimeMode = useMobileRuntimeMode()
+  const fileOpenerDefaults = useFileOpenerDefaults()
   const runtimeOptions = [
     { value: 'remote' as const, label: tr('连接已有服务端') },
     { value: 'local' as const, label: tr('使用本机引擎') }
@@ -98,14 +101,20 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         )}
       </SettingsGroup>
 
-      <SettingsGroup
-        title={tr('默认打开方式')}
-        description={tr('仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。')}
-      >
-        <div className="px-3.5 py-3">
-          <DefaultFileOpenersTab />
-        </div>
+      <SettingsGroup title={tr('网络代理')}>
+        <ProxySection app={app} />
       </SettingsGroup>
+
+      {Object.keys(fileOpenerDefaults).length > 0 && (
+        <SettingsGroup
+          title={tr('默认打开方式')}
+          description={tr('仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。')}
+        >
+          <div className="px-3.5 py-3">
+            <DefaultFileOpenersTab />
+          </div>
+        </SettingsGroup>
+      )}
 
       {runtimeMode?.localAvailable && (
         <div className="space-y-2">

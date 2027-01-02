@@ -32,6 +32,7 @@ import { normalizeModelEntries } from './model-entries'
 import { detectLanguageFromLocale, type AppLanguage } from '@fizz/i18n'
 import { normalizeContainerPublicSettings, type ContainerPublicSettings } from './container-public'
 import { normalizeDockerConnectionSettings, type DockerConnectionSettings } from './docker-connection'
+import { normalizeProxySettings, type StoredProxySettings } from './proxy'
 import { normalizePrefs, DEFAULT_PREFS, type PrefsSnapshot } from './prefs'
 import { normalizeConversationTitleModel, type ConversationTitleModelSetting } from './subagent-settings'
 import type { HistoryMcpSettings } from '@fizz/mcp/history-types'
@@ -258,6 +259,13 @@ export interface CoreData {
    */
   dockerConnectionSettings: DockerConnectionSettings
   /**
+   * **出站网络代理**（直连 / 手动代理），全局一份。
+   *
+   * 密码字段是 SecretBox 密文（同模型 apiKey），读取视图只给 `hasPassword`。
+   * 新增字段，旧数据文件缺了 = 直连（不触发 DATA_VERSION 迁移）。
+   */
+  proxySettings: StoredProxySettings
+  /**
    * **全局（用户级）**插件（`~/.fizz/plugins`）的启停偏好，服务端全局一份、与项目无关。
    *
    * 用户级插件对所有项目都生效，所以它的开关也该是全局的 —— 在设置 →「插件」页统一管。
@@ -325,6 +333,7 @@ function emptyData(): CoreData {
     prefs: { ...DEFAULT_PREFS },
     containerPublicSettings: normalizeContainerPublicSettings(undefined),
     dockerConnectionSettings: normalizeDockerConnectionSettings(undefined),
+    proxySettings: normalizeProxySettings(undefined),
     globalPluginSettings: { disabled: [], hiddenActivities: [] },
     pluginValues: {},
     pluginSecrets: {},
@@ -680,7 +689,9 @@ export class JsonStore {
         // 容器型项目的公网域名：归一化成字符串数组（手改坏 / 缺字段都不抛错）
         containerPublicSettings: normalizeContainerPublicSettings(raw.containerPublicSettings),
         // Docker 连接方式：旧数据文件没这个字段 = 自动探测（形状坏了同样回落 auto）
-        dockerConnectionSettings: normalizeDockerConnectionSettings(raw.dockerConnectionSettings)
+        dockerConnectionSettings: normalizeDockerConnectionSettings(raw.dockerConnectionSettings),
+        // 出站代理：旧数据文件没这个字段 = 直连（地址坏了同样回落直连）
+        proxySettings: normalizeProxySettings(raw.proxySettings)
       }
     } catch {
       // 首次运行 / 文件损坏：从空数据开始（写盘后即为新文件，旧文件被覆盖）

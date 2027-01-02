@@ -121,6 +121,15 @@ export default defineConfig({
         REPO_ROOT,
         'packages/agent-kit/src/features/settings/DefaultFileOpenersTab.tsx'
       ),
+      // 网络代理表单无平台差异，手机 / 扩展直接共用共享实现（不另起副本）
+      '@fizz/agent-kit/features/settings/ProxySection': resolve(
+        REPO_ROOT,
+        'packages/agent-kit/src/features/settings/ProxySection.tsx'
+      ),
+      '@fizz/agent-kit/features/settings/DesktopLauncherSettings': resolve(
+        REPO_ROOT,
+        'packages/agent-kit/src/features/settings/DesktopLauncherSettings.tsx'
+      ),
       '@fizz/agent-kit/features/settings/SettingsShell': resolve(
         REPO_ROOT,
         'packages/agent-kit/src/features/settings/SettingsShell.tsx'

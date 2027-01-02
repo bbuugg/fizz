@@ -9,6 +9,7 @@
  * 这里只放「与抓取逻辑无关的浏览器生命周期」，不 import 任何业务模块（避免循环依赖）。
  */
 import { stripAnsi } from './ansi'
+import { getActiveProxy, playwrightProxyOption } from '@fizz/workspace/proxy'
 
 /** 浏览器类型（playwright 是可选依赖，只取类型、运行时才动态 import） */
 type HeadlessBrowser = Awaited<ReturnType<typeof import('playwright').chromium.launch>>
@@ -58,8 +59,11 @@ export async function launchHeadlessChromium(
   } catch {
     throw new Error(PW_MISSING)
   }
+  // Chromium 不认 HTTP(S)_PROXY 环境变量，出站代理得通过 launch 的 proxy 选项传进去
+  const proxy = playwrightProxyOption(getActiveProxy())
   const launching = pw.chromium.launch({
     headless: true,
+    ...(proxy ? { proxy } : {}),
     // 沙箱在 root / CI 下常失败，按环境退一步
     args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
   })

@@ -46,6 +46,13 @@ import { normalizeBrowserSettings, type BrowserSettings } from './browser-types'
 import { normalizeLanguage, type AppLanguage } from '@fizz/i18n'
 import { normalizeContainerPublicSettings, type ContainerPublicSettings } from './container-public'
 import { normalizeDockerConnectionSettings, type DockerConnectionSettings } from './docker-connection'
+import {
+  normalizeProxySettings,
+  type ProxyRuntimeConfig,
+  type ProxySettingsPatch,
+  type ProxySettingsView,
+  type StoredProxySettings
+} from './proxy'
 import { normalizePrefs, normalizePrefsPatch, type PrefsSnapshot, type PrefsPatch } from './prefs'
 import type { PluginSettingValue, PluginSettings } from '@fizz/plugin'
 import type { AcpAgentInput, AcpAgentView } from '@fizz/acp'
@@ -3440,6 +3447,86 @@ export class AgentDomain {
       })
     })
     return this.store.snapshot().dockerConnectionSettings
+  }
+
+  // ---------- 出站网络代理（设置 →「网络代理」） ----------
+
+  /** 设置页可见视图：不含密码明文，只给 `hasPassword` */
+  getProxySettings(): ProxySettingsView {
+    const stored = this.store.snapshot().proxySettings ?? normalizeProxySettings(undefined)
+    const { password, ...settings } = stored
+    return { settings, hasPassword: !!password }
+  }
+
+  /**
+   * 运行时生效配置的输入（设置 + 已解密密码）—— 只给服务端出站代理模块用，绝不回传前端。
+   * 自动检测模式不在这里探测，交给 `outbound-proxy` 统一解析。
+   */
+  getProxyRuntimeConfig(): ProxyRuntimeConfig {
+    const stored = this.store.snapshot().proxySettings ?? normalizeProxySettings(undefined)
+    const { password, ...settings } = stored
+    return { settings, password: this.decryptProxyPassword(stored) }
+  }
+
+  /** 用「当前配置 + 补丁」解析出临时生效配置（测试连接用，不落盘） */
+  resolveProxyDraftConfig(patch: ProxySettingsPatch): ProxyRuntimeConfig {
+    const stored = this.store.snapshot().proxySettings ?? normalizeProxySettings(undefined)
+    const merged: StoredProxySettings = {
+      ...stored,
+      ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+      ...(patch.url !== undefined ? { url: patch.url } : {}),
+      ...(patch.username !== undefined ? { username: patch.username } : {}),
+      ...(patch.noProxy !== undefined ? { noProxy: patch.noProxy } : {}),
+      password:
+        patch.password === null
+          ? undefined
+          : patch.password
+            ? this.store.encryptSecret(patch.password)
+            : stored.password
+    }
+    const normalized = normalizeProxySettings(merged)
+    const { password, ...settings } = normalized
+    return { settings, password: this.decryptProxyPassword(normalized) }
+  }
+
+  /**
+   * 存出站代理设置（`patch` 缺的字段 = 保留）。
+   *
+   * 密码语义：`password` 为非空字符串 → 替换并加密落盘；`null` → 清除；缺省 / 空串 → 保持原密码。
+   */
+  saveProxySettings(patch: ProxySettingsPatch): ProxySettingsView {
+    this.store.mutate((d) => {
+      const prev = d.proxySettings ?? normalizeProxySettings(undefined)
+      const nextPassword =
+        patch.password === null
+          ? undefined
+          : patch.password
+            ? this.store.encryptSecret(patch.password)
+            : prev.password
+      d.proxySettings = normalizeProxySettings({
+        ...prev,
+        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+        ...(patch.url !== undefined ? { url: patch.url } : {}),
+        ...(patch.username !== undefined ? { username: patch.username } : {}),
+        ...(patch.noProxy !== undefined ? { noProxy: patch.noProxy } : {}),
+        password: nextPassword
+      })
+    })
+    return this.getProxySettings()
+  }
+
+  /** 解密代理密码；解密失败按无密码处理（记一行日志，不拖垮出站请求） */
+  private decryptProxyPassword(stored: StoredProxySettings): string {
+    if (!stored.password) return ''
+    try {
+      return this.store.decryptSecret(stored.password) ?? ''
+    } catch (err) {
+      console.warn(
+        '[proxy] 代理密码解密失败（按无密码处理）：',
+        err instanceof Error ? err.message : String(err)
+      )
+      return ''
+    }
   }
 
   // ---------- 插件启停偏好 ----------

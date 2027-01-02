@@ -46,6 +46,10 @@ export interface GitChangesSlot {
   registerTransfer: (handlers: { pull: (remote?: string) => void; push: (remote?: string) => void; pushBranch: (branch: string) => void; manageRemotes: () => void } | undefined) => void
   /** 本地更改面板的写操作（拉取 / 提交 / 重置…）完成后通知外层刷新提交历史、分支与预览 */
   onHistoryRefresh: () => void
+  /** 冲突文件清单（gitWorkbench state 的 `diff --name-only --diff-filter=U`；随状态刷新） */
+  conflicts: readonly string[]
+  /** 「冲突」分组里点开一个文件 → 右侧打开冲突编辑器 */
+  onOpenConflict: (path: string) => void
   selected: GitPreviewTarget | null
   reloadNonce: number
 }
@@ -266,7 +270,7 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
     <GitStashesSection open={stashesOpen} onOpenChange={setStashesOpen}
       status={status} execute={confirm} busy={busy} selectedStash={page === 'stashes' ? stashView?.ref : undefined} onSelectStash={selectStash} />
   </>
-  const changesPane = children({ onOpenDiff: (path, staged, deleted, openPath) => selectFrom('changes', { kind: 'local', path, staged, deleted, openPath }), onRepositoryStatus: receiveStatus, onStatusSettled: () => setStatusSettled(true), onDiffsRefresh: refreshPreview, onRefreshingChange: setChangesRefreshing, onBusyChange: (busyValue, label) => { setChangesBusy(busyValue); setChangesBusyLabel(label ?? null) }, registerTransfer: handlers => { transferRef.current = handlers }, onHistoryRefresh: refreshHistory, selected: page === 'changes' ? selected : null, reloadNonce: refreshed }, { content: sections, historyOpen, stashesOpen })
+  const changesPane = children({ onOpenDiff: (path, staged, deleted, openPath) => selectFrom('changes', { kind: 'local', path, staged, deleted, openPath }), onOpenConflict: path => selectFrom('changes', { kind: 'conflict', path }), conflicts: operation.conflicts, onRepositoryStatus: receiveStatus, onStatusSettled: () => setStatusSettled(true), onDiffsRefresh: refreshPreview, onRefreshingChange: setChangesRefreshing, onBusyChange: (busyValue, label) => { setChangesBusy(busyValue); setChangesBusyLabel(label ?? null) }, registerTransfer: handlers => { transferRef.current = handlers }, onHistoryRefresh: refreshHistory, selected: page === 'changes' ? selected : null, reloadNonce: refreshed }, { content: sections, historyOpen, stashesOpen })
   // 不是仓库时拦截整个面板（不显示顶部栏 / 分区）；正常界面整体用 `hidden` 藏起来，
   // 不改变本地更改面板在树里的位置（挪走会卸载重挂 → 状态回到 null → 视图来回切换闪烁）。
   // 首次状态还没落定时也不露正常界面，避免先闪一下顶部栏再切成非仓库提示。
@@ -351,10 +355,13 @@ export function GitWorkbench({ app, workspaceId, repo, repos, selectedRepo, onSe
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-    {(operation.operation || !!operation.conflicts.length) && <Alert role="status" className="flex shrink-0 flex-wrap items-center gap-1 rounded-none border-x-0 border-t-0 p-2 text-xs">
-      <AlertTitle className="text-xs font-normal text-amber-600">{operation.operation ?? t('冲突')} · {operation.conflicts.length} {t('个冲突文件')}</AlertTitle>
-      {operation.conflicts.map(path => <Button key={path} size="xs" variant="outline" onClick={() => selectFrom('changes', { kind: 'conflict', path })}>{path}</Button>)}
-      {operation.operation && <><Button size="xs" disabled={busy || !!operation.conflicts.length} onClick={() => confirm({ action: 'operation', operation: operation.operation!, command: 'continue' }, t('继续当前 Git 操作'))}>{t('继续')}</Button><Button size="xs" variant="outline" disabled={busy} onClick={() => confirm({ action: 'operation', operation: operation.operation!, command: 'abort' }, t('中止当前 Git 操作并恢复操作前状态'))}>{t('中止')}</Button></>}
+    {/* 进行中的 merge / rebase 等操作只占一条细横幅：操作名 + 继续 / 中止。
+        冲突文件清单**不在这里逐个铺按钮**（几十个冲突会把整面板顶满）——
+        列表已在下方「本地更改」的「冲突」分组里逐行列出（见 children 传入的 conflicts）。 */}
+    {operation.operation && <Alert role="status" className="flex shrink-0 flex-wrap items-center gap-1 rounded-none border-x-0 border-t-0 p-2 text-xs">
+      <AlertTitle className="text-xs font-normal text-amber-600">{operation.operation} · {operation.conflicts.length} {t('个冲突文件')}</AlertTitle>
+      <Button size="xs" disabled={busy || !!operation.conflicts.length} onClick={() => confirm({ action: 'operation', operation: operation.operation!, command: 'continue' }, t('继续当前 Git 操作'))}>{t('继续')}</Button>
+      <Button size="xs" variant="outline" disabled={busy} onClick={() => confirm({ action: 'operation', operation: operation.operation!, command: 'abort' }, t('中止当前 Git 操作并恢复操作前状态'))}>{t('中止')}</Button>
     </Alert>}
     <div className="flex min-h-0 flex-1">
       <div style={{ '--git-list-width': `${width}px` } as React.CSSProperties} className={cn('h-full min-h-0 min-w-0 w-full shrink-0 @3xl/git:w-[min(var(--git-list-width),45%)]', previewOpen && 'hidden @3xl/git:block')}>

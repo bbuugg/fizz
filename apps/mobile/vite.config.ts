@@ -193,6 +193,15 @@ export default defineConfig(({ mode }) => {
           import.meta.dirname,
           '../../packages/agent-kit/src/features/settings/DefaultFileOpenersTab.tsx'
         ),
+        // 网络代理表单无平台差异，手机 / 扩展直接共用共享实现（不另起副本）
+        '@fizz/agent-kit/features/settings/ProxySection': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/ProxySection.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/DesktopLauncherSettings': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/DesktopLauncherSettings.tsx'
+        ),
         '@fizz/agent-kit/features/settings/SettingsShell': resolve(
           import.meta.dirname,
           '../../packages/agent-kit/src/features/settings/SettingsShell.tsx'

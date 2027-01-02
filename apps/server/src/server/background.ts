@@ -69,6 +69,15 @@ export function startBackgroundServices(): void {
       }
     )
   )
+  // 出站代理：把盘上的代理设置应用到全局 fetch、子进程环境变量与内置浏览器快照。
+  // 与 docker-connection 同一口径：动态 import state，避免拖住主进程顶层求值。
+  run('outbound-proxy', () =>
+    Promise.all([import('./state'), import('./outbound-proxy')]).then(
+      ([{ domain }, { configureOutboundProxy }]) => {
+        configureOutboundProxy(domain.getProxyRuntimeConfig())
+      }
+    )
+  )
   // 插件注册的模型配置：启动时就挂一遍全局插件，设置页 / 会话立刻能看到（异步，不挡启动）
   run('plugin-models', () => {
     void import('./plugin-models').then((m) => m.refreshPluginModels())

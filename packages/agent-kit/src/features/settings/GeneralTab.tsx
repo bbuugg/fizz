@@ -1,5 +1,5 @@
 /**
- * 通用设置：界面语言 + 屏幕常亮 + 默认打开方式。
+ * 通用设置：界面语言 + 屏幕常亮 + 网络代理 + 默认打开方式。
  *
  * 通知、存储路径、远程访问与安全、软件更新都已经各自独立成页（见
  * `NotificationsTab` / `StorageTab` / `RemoteAccessTab` / `AboutTab`），
@@ -22,7 +22,9 @@ import {
 } from '@fizz/agent-kit/shared/lib/wake-lock'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import { DefaultFileOpenersTab } from '@fizz/agent-kit/features/settings/DefaultFileOpenersTab'
-import { DesktopLauncherSettings } from '@fizz/agent-kit/features/settings/DesktopLauncherSettings'
+import { DesktopLauncherSwitch } from '@fizz/agent-kit/features/settings/DesktopLauncherSettings'
+import { useFileOpenerDefaults } from '@fizz/agent-kit/shared/lib/file-opener-prefs'
+import { ProxySection } from '@fizz/agent-kit/features/settings/ProxySection'
 import { getAgentHost } from '@fizz/agent-client/host'
 
 const WAKE_LOCK_OPTIONS: ReadonlyArray<{ value: WakeLockMode; label: string }> = [
@@ -38,6 +40,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
   const wakeDesired = useWakeLockDesired()
   const lockState = useWakeLockState()
   const launcherHost = getAgentHost()
+  const fileOpenerDefaults = useFileOpenerDefaults()
 
   return (
     <SettingsPage>
@@ -93,20 +96,28 @@ export function GeneralTab({ app }: { app: AgentApp }) {
         )}
       </SettingsGroup>
 
-      {/* 桌面专属：悬浮命令面板（全局快捷键搜索窗）的开关与快捷键 */}
+      <SettingsGroup title={tr('网络代理')}>
+        <ProxySection app={app} />
+      </SettingsGroup>
+
+      {/* 桌面专属：悬浮命令面板（全局快捷键搜索窗）的开关；全局快捷键录制在「快捷键」设置 */}
       {typeof launcherHost.loadDesktopLauncher === 'function' &&
         typeof launcherHost.saveDesktopLauncher === 'function' && (
-          <DesktopLauncherSettings />
+          <SettingsGroup title={tr('悬浮命令面板')}>
+            <DesktopLauncherSwitch />
+          </SettingsGroup>
         )}
 
-      <SettingsGroup
-        title={tr('默认打开方式')}
-        description={tr('仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。')}
-      >
-        <div className="px-3.5 py-3">
-          <DefaultFileOpenersTab />
-        </div>
-      </SettingsGroup>
+      {Object.keys(fileOpenerDefaults).length > 0 && (
+        <SettingsGroup
+          title={tr('默认打开方式')}
+          description={tr('仅显示手动设置过的文件类型。清除后按插件优先级打开；插件停用或卸载后自动移除相关默认项。')}
+        >
+          <div className="px-3.5 py-3">
+            <DefaultFileOpenersTab />
+          </div>
+        </SettingsGroup>
+      )}
     </SettingsPage>
   )
 }

@@ -9,7 +9,7 @@
  * 预测会拿一条 shell 里根本不存在的行去匹配）。
  */
 import { describe, expect, it } from 'vitest'
-import { EMPTY_INPUT_LINE, isTrackableInput, trackInputLine, type InputLine } from './terminal-prediction'
+import { computeSuggestions, EMPTY_INPUT_LINE, isTrackableInput, trackInputLine, type InputLine } from './terminal-prediction'
 
 /** 把一串输入事件依次套到跟踪行上（遇到 null 就是「调用方清空」） */
 function feed(events: string[], start: InputLine = EMPTY_INPUT_LINE): InputLine {
@@ -81,5 +81,42 @@ describe('isTrackableInput', () => {
     expect(isTrackableInput('\x1b[D')).toBe(false)
     expect(isTrackableInput('\x7f')).toBe(false)
     expect(isTrackableInput('')).toBe(false)
+  })
+})
+
+describe('computeSuggestions 的 ignore（Delete 移除建议）', () => {
+  it('被移除的建议不再出现在任何一批里（本会话屏蔽，历史不动）', () => {
+    const history = ['git push', 'git pull', 'git status']
+    const plain = computeSuggestions('git ', history)
+    expect(plain).toContain('git push')
+    const ignored = computeSuggestions('git ', history, new Set(['git push']))
+    expect(ignored).not.toContain('git push')
+    expect(ignored).toContain('git pull')
+    expect(ignored).toContain('git status')
+  })
+
+  it('过滤发生在截断到上限之前：不会因滤掉一条而凭空少一条', () => {
+    // 9 条候选、上限 8：不 ignore 时最后一条被截掉；ignore 掉第 1 条后它顶上来
+    const history = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9']
+    const base = computeSuggestions('a', history)
+    expect(base).toHaveLength(8)
+    expect(base).not.toContain('a9')
+    const after = computeSuggestions('a', history, new Set(['a1']))
+    expect(after).not.toContain('a1')
+    expect(after).toContain('a9')
+    expect(after).toHaveLength(8)
+  })
+
+  it('移除一条不改变其余建议的排序（历史更近的优先）', () => {
+    const history = ['git push', 'git pull', 'git status']
+    const ignored = computeSuggestions('git ', history, new Set(['git push']))
+    expect(ignored[0]).toBe('git pull')
+    expect(ignored[1]).toBe('git status')
+  })
+
+  it('ignore 不影响「已敲前缀」的整行匹配语义本身', () => {
+    const history = ['docker ps -a']
+    expect(computeSuggestions('docker ps', history)).toEqual(['docker ps -a'])
+    expect(computeSuggestions('docker ps', history, new Set(['docker ps -a']))).toEqual([])
   })
 })
