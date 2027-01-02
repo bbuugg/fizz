@@ -183,24 +183,36 @@ export function FilePreviewDialog({
   }, [entry, kind, isMedia, editable, source])
 
   const hasContent = text !== null || mediaUrl !== null || archive !== null
+  /**
+   * 需要确定高度的预览（iframe / 插件自带预览组件按 `h-full` 撑满）：
+   * 其余文件按内容自然高度展示，对话框最高到 46rem / 88dvh 后内容区内部滚动，
+   * 不再用固定的 `h-[min(46rem,88dvh)]` 给短片 / 图片 / 短文本留一大片底部空白。
+   */
+  const fillsViewport = previewKind === 'html' || (kind === 'pdf' && !pluginPreview) || Boolean(pluginPreview)
 
   return (
     <Dialog open={!!entry} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="flex h-[min(46rem,88dvh)] flex-col gap-3 sm:max-w-4xl">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[min(46rem,88dvh)] flex-col gap-3 sm:max-w-4xl">
+        <DialogHeader className="shrink-0">
           <DialogTitle className="truncate">{entry?.name}</DialogTitle>
           <DialogDescription className="truncate font-mono text-xs">
             {entry?.path} · {entry?.isDir ? '文件夹' : formatSize(entry?.size ?? 0)}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md bg-secondary/40">
+        <div
+          className={[
+            'min-h-0 overflow-auto rounded-md bg-secondary/40',
+            fillsViewport ? 'h-[min(32rem,64dvh)] overflow-hidden' : '',
+            kind === 'image' ? '[&_img]:max-h-[min(38rem,66dvh)]' : ''
+          ].filter(Boolean).join(' ')}
+        >
           {loading ? (
-            <div className="flex h-full items-center justify-center">
+            <div className="flex min-h-36 items-center justify-center">
               <Loader2 className="size-5 animate-spin text-muted-foreground" />
             </div>
           ) : error && !hasContent ? (
-            <div className="flex h-full items-center justify-center px-6">
+            <div className="flex min-h-36 items-center justify-center px-6">
               <p className="text-center text-sm text-destructive">{error}</p>
             </div>
           ) : kind === 'pdf' && mediaUrl && !pluginPreview ? (
@@ -224,7 +236,7 @@ export function FilePreviewDialog({
               readOnly
             />
           ) : (
-            <div className="flex h-full items-center justify-center px-6 py-10 text-center text-sm text-muted-foreground">
+            <div className="flex items-center justify-center px-6 py-10 text-center text-sm text-muted-foreground">
               <div>
                 这类文件没有内建预览。
                 <br />

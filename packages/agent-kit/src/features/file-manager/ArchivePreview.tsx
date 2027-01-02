@@ -48,7 +48,7 @@ export function ArchivePreview({ entry, entries, truncated, onExtract, onPickDir
         <Button size="sm" variant="ghost" onClick={() => navigate(parts.slice(0, i + 1).join('/'))}>{part}</Button>
       </span>)}
     </nav>
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
+    <div className="min-h-0 flex-auto overflow-auto overscroll-contain">
       <ul className="space-y-1">
         {nodes.map(node => <li key={node.path} className={cn('flex items-center gap-2 rounded-md px-2', selected.has(node.path) && 'bg-accent')}>
           <Checkbox checked={selected.has(node.path)} aria-label={t('选择 {name}', { name: node.name })} onCheckedChange={checked => {

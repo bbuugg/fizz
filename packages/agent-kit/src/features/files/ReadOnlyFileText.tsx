@@ -208,7 +208,7 @@ export function ReadOnlyFileText({
           </Button>
         </div>
       )}
-      <CodeBlock className="min-h-0 flex-1 rounded-none bg-background text-foreground">
+      <CodeBlock className="min-h-0 flex-auto rounded-none bg-background text-foreground">
         <CodeBlockContent
           key={page.start}
           wrap={wordWrap === 'on'}
