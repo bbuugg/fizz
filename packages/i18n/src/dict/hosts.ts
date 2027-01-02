@@ -187,4 +187,130 @@ export const HOSTS: Record<string, string> = {
     'Fingerprints confirmed on first connect. Deleting one makes the next connect ask again.',
   '还没有信任任何主机密钥。': 'No host keys trusted yet.',
   '撤销信任': 'Revoke trust',
+
+  // ---- 应用日志面板 ----
+  '正在加载日志…': 'Loading logs…',
+  '还没有日志': 'No logs yet',
+  '业务事件会记录在这里': 'Business events are recorded here',
+  '有 {count} 个命名空间未注册（{names}），Tab 名暂用标识代替':
+    '{count} unregistered namespace(s) ({names}); tab labels fall back to their IDs',
+  '共 {total} 条 · 错误 {errors} 条 · {status}': '{total} entries · {errors} error(s) · {status}',
+  '实时同步中': 'Live',
+  '打开日志目录': 'Open log folder',
+  '复制日志目录路径': 'Copy log folder path',
+  '在文件管理器中打开日志目录': 'Open the log folder in the file manager',
+  '日志目录（在服务端所在机器上）：{path}': 'Log folder (on the server machine): {path}',
+  '日志目录路径已复制': 'Log folder path copied',
+  '复制失败，请手动选中': 'Copy failed; please select it manually',
+  '打开目录': 'Open folder',
+  '复制路径': 'Copy path',
+  '尚未连接到服务端': 'Not connected to the server',
+  '日志加载失败': 'Failed to load logs',
+  '连接已断开': 'Connection lost',
+  '日志订阅中断': 'Log stream interrupted',
+
+  // ---- SSH 隧道面板 ----
+  '本地转发（-L）': 'Local forwarding (-L)',
+  '远程转发（-R）': 'Remote forwarding (-R)',
+  '动态代理（-D，SOCKS5）': 'Dynamic proxy (-D, SOCKS5)',
+  '本地转发 -L': 'Local -L',
+  '远程转发 -R': 'Remote -R',
+  '动态代理 -D': 'Dynamic -D',
+  '在服务端所在机器监听一个端口，连接经 SSH 送到「远端主机可达」的目标地址。':
+    'Listens on a port on the server machine and forwards connections over SSH to a target reachable from the remote host.',
+  '让远端主机监听一个端口，连接经 SSH 回到服务端，再送到「服务端所在机器可达」的目标地址。':
+    'Makes the remote host listen on a port and forwards connections over SSH back to the server, then to a target reachable from the server machine.',
+  '在服务端所在机器开一个 SOCKS5 代理，客户端把它当代理即可访问远端内网（无需逐个配端口）。':
+    'Opens a SOCKS5 proxy on the server machine; clients can use it to reach the remote network without configuring each port individually.',
+  '监听端口开在 {server}（服务端所在机器）上，不是当前浏览器这台':
+    'The listening port is on {server} (the server machine), not this browser device',
+  '监听端口开在 {target} 上。': 'The listening port is on {target}.',
+  '有 {count} 条隧道的监听地址不是回环地址（{hosts}）。这些端口不经过登录鉴权，若服务端部署在有公网 IP 的机器上，等于把它们直接暴露出去。':
+    '{count} tunnel(s) listen on a non-loopback address ({hosts}). These ports bypass sign-in authentication; if the server has a public IP, they are exposed publicly.',
+  '先在「主机」里添加一台 SSH 主机，再回来配隧道。':
+    'Add an SSH host under “Hosts” first, then come back to configure tunnels.',
+  '新建一条隧道：本地转发（-L）最常用，动态代理（-D）可以一次打通整个远端内网。':
+    'Create a tunnel: local forwarding (-L) is the most common, while dynamic proxy (-D) opens the entire remote network at once.',
+  '自动启动': 'Auto-start',
+  '{count} 条连接': '{count} connection(s)',
+  '未启动': 'Not started',
+  '「{name}」的配置会被删除{suffix}。删掉之后要重新添加才能再用。':
+    'The configuration of “{name}” will be deleted{suffix}. You will need to add it again to use it.',
+  '，正在运行的监听会先被停止': '; any running listener will be stopped first',
+  '监听端口必须是 0 - 65535 的整数': 'Listening port must be an integer between 0 and 65535',
+  '只有远程转发（-R）可以让远端自动分配端口':
+    'Only remote forwarding (-R) lets the remote side assign a port automatically',
+  '请填写目标地址': 'Enter the target address',
+  '目标端口必须是 1 - 65535 的整数': 'Target port must be an integer between 1 and 65535',
+  '远端主机': 'Remote host',
+  '服务端（{server}）': 'Server ({server})',
+  '服务端（{server}）可达': 'Reachable from the server ({server})',
+  '远端主机可达': 'Reachable from the remote host',
+  '编辑隧道': 'Edit tunnel',
+  '0=自动': '0 = auto',
+  '在远端主机上监听的地址；填 0.0.0.0 还需远端 sshd 开启 GatewayPorts。':
+    'Address to listen on the remote host; using 0.0.0.0 also requires GatewayPorts on the remote sshd.',
+  '在 {server} 上监听的地址；非 127.0.0.1 的端口不经过登录鉴权。':
+    'Address to listen on {server}; ports other than 127.0.0.1 bypass sign-in authentication.',
+  '连接最终送到这里（要求 {scope}）。': 'Connections are ultimately sent here (must be {scope}).',
+  '服务端启动时自动连上并开始监听。': 'Connects and starts listening automatically when the server starts.',
+  '把监听地址设为 {bind}？': 'Set the listening address to {bind}?',
+  '这会让远端主机在所有网卡上监听该端口，任何能访问那台机器的人都可以经它转发；通常还需要远端 sshd 开启 GatewayPorts。':
+    'This makes the remote host listen on all interfaces; anyone who can reach that machine can forward through it. It usually also requires GatewayPorts on the remote sshd.',
+  '这会让 {server} 在所有网卡上监听该端口，且该端口不经过本服务的登录鉴权。若这台机器有公网 IP，等于把目标服务直接暴露到公网。':
+    'This makes {server} listen on all interfaces, bypassing this service’s sign-in authentication. If the machine has a public IP, the target service is effectively exposed to the internet.',
+  '仍然使用': 'Use anyway',
+  '运行中的隧道（{count}）：{names}': 'Running tunnels ({count}): {names}',
+  '运行中的 SSH 隧道：{count} 条': 'Running SSH tunnels: {count}',
+  '隧道 {count}': 'Tunnels {count}',
+
+  // ---- 脚本面板 ----
+  '逐行写进所选主机的终端。': 'Sent line by line to the selected host’s terminal.',
+  '运行失败：{reason}': 'Run failed: {reason}',
+  '（脚本不存在）': '(script not found)',
+  '还没有主机或终端，请先在主机侧栏用「+」添加。':
+    'No hosts or terminals yet — add one with “+” in the host sidebar first.',
+  '连接并运行': 'Connect & run',
+  '保存失败': 'Failed to save',
+  '已新建脚本': 'Script created',
+  '这个脚本改了还没保存，关掉的话这些修改会丢掉。':
+    'This script has unsaved changes that will be lost if you close it.',
+  '这个新脚本还没保存，关掉的话刚写的内容会丢掉。':
+    'This new script has not been saved; closing will discard what you wrote.',
+  '放弃修改': 'Discard changes',
+  '继续编辑': 'Keep editing',
+  '运行': 'Run',
+  '编辑脚本': 'Edit script',
+  '运行时选主机，逐行写进该终端。':
+    'Pick a host when running; the script is typed line by line into that terminal.',
+  '{name}（本地终端）': '{name} (local terminal)',
+  '（空脚本）': '(empty script)',
+  '已删除分组「{name}」：{detail}': 'Deleted group “{name}”: {detail}',
+  '组内脚本已一并删除': 'scripts in the group were also deleted',
+  '组内脚本已移到「未分组」': 'scripts in the group were moved to “Ungrouped”',
+  '可复用的命令片段 · 共 {scripts} 个 · {groups} 个分组 · 选任意主机运行':
+    'Reusable command snippets · {scripts} script(s) · {groups} group(s) · run on any host',
+  '把常用的命令存成脚本，之后选一台主机直接跑。':
+    'Save frequently used commands as scripts, then pick a host and run them.',
+  '没有匹配「{query}」的脚本。': 'No scripts matching “{query}”.',
+  '「{name}」将被删除{suffix}': '“{name}” will be deleted{suffix}',
+  '，组内共 {count} 个脚本。': '; the group contains {count} script(s).',
+  '同时删除组内的脚本': 'Also delete scripts in this group',
+  '组内脚本将一并删除，该操作不可撤销。':
+    'Scripts in the group will be deleted too. This cannot be undone.',
+  '不勾选时，组内脚本会移到「未分组」。':
+    'If unchecked, scripts in the group are moved to “Ungrouped”.',
+  '「{name}」将被永久删除，该操作不可撤销。':
+    '“{name}” will be permanently deleted. This cannot be undone.',
+
+  // ---- 应用日志命名空间展示名（服务端 app-log-namespaces.ts 注册）----
+  '应用（日志命名空间）': 'App',
+  'Agent': 'Agent',
+  'SSH': 'SSH',
+  'SFTP': 'SFTP',
+  'Git': 'Git',
+  'MCP': 'MCP',
+  '语音合成': 'Text to speech',
+  '鉴权': 'Auth',
+  '系统': 'System',
 }

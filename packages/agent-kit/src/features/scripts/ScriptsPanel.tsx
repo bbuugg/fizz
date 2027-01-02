@@ -78,6 +78,7 @@ import { ScriptEditDialog } from '@fizz/agent-kit/features/scripts/ScriptEditDia
 import { openRunScriptDialog } from '@fizz/agent-kit/shared/lib/script-run'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { t } from '@fizz/i18n'
 import { DropLine, useRowDrop, type DragItem } from '@fizz/agent-kit/shared/lib/group-dnd'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { ROW_ACTION_CLASS } from '@fizz/agent-kit/shared/components/RowAction'
@@ -124,7 +125,7 @@ function previewTextOf(script: ScriptEntry): string {
     .split('\n')
     .map((l) => l.trim())
     .find((l) => l.length > 0 && !l.startsWith('#'))
-  return first || '（空脚本）'
+  return first || t('（空脚本）')
 }
 
 export function ScriptsPanel() {
@@ -292,7 +293,10 @@ export function ScriptsPanel() {
     const ok = await app.deleteScriptGroup(target.id, alsoScripts)
     if (ok) {
       toast.success(
-        `已删除分组「${target.name}」：${alsoScripts ? '组内脚本已一并删除' : '组内脚本已移到「未分组」'}`
+        tr('已删除分组「{name}」：{detail}', {
+          name: target.name,
+          detail: alsoScripts ? tr('组内脚本已一并删除') : tr('组内脚本已移到「未分组」')
+        })
       )
     }
   }
@@ -318,7 +322,10 @@ export function ScriptsPanel() {
       {/* 顶部工具条：版式见 `PanelHeader`（标题在左、按钮在右，窄了按钮只留图标） */}
       <PanelHeader
         title={tr('脚本')}
-        description={`可复用的命令片段 · 共 ${scripts.length} 个 · ${groups.length} 个分组 · 选任意主机运行`}
+        description={tr('可复用的命令片段 · 共 {scripts} 个 · {groups} 个分组 · 选任意主机运行', {
+          scripts: scripts.length,
+          groups: groups.length
+        })}
         actions={
           <>
             <Button
@@ -363,13 +370,13 @@ export function ScriptsPanel() {
             <div className="space-y-1">
               <p className="text-sm font-medium">{tr('还没有脚本')}</p>
               <p className="text-xs text-muted-foreground">
-                把常用的命令存成脚本，之后选一台主机直接跑。
+                {tr('把常用的命令存成脚本，之后选一台主机直接跑。')}
               </p>
             </div>
           </div>
         ) : noMatch ? (
           <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-10 text-center text-sm text-muted-foreground">
-            没有匹配「{search}」的脚本。
+            {tr('没有匹配「{query}」的脚本。', { query: search })}
           </div>
         ) : (
           /*
@@ -466,7 +473,7 @@ export function ScriptsPanel() {
       <Dialog open={groupEdit !== null} onOpenChange={(o) => !o && setGroupEdit(null)}>
         <DialogContent className="sm:max-w-[400px]">
           <DialogHeader>
-            <DialogTitle>{groupEdit?.id ? '重命名分组' : '新建分组'}</DialogTitle>
+            <DialogTitle>{groupEdit?.id ? tr('重命名分组') : tr('新建分组')}</DialogTitle>
           </DialogHeader>
           <Input
             variant="muted"
@@ -480,10 +487,10 @@ export function ScriptsPanel() {
           />
           <DialogFooter>
             <Button data-dialog-dismiss="" variant="ghost" onClick={() => setGroupEdit(null)}>
-              取消
+              {tr('取消')}
             </Button>
             <Button disabled={!groupEdit?.name.trim()} onClick={() => void submitGroupEdit()}>
-              保存
+              {tr('保存')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -504,8 +511,10 @@ export function ScriptsPanel() {
             <DialogTitle>{tr('删除分组？')}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            「{pendingGroupDelete?.name}」将被删除
-            {groupScriptCount > 0 ? `，组内共 ${groupScriptCount} 个脚本。` : '。'}
+            {tr('「{name}」将被删除{suffix}', {
+              name: pendingGroupDelete?.name ?? '',
+              suffix: groupScriptCount > 0 ? tr('，组内共 {count} 个脚本。', { count: groupScriptCount }) : '。'
+            })}
           </p>
           {groupScriptCount > 0 && (
             <label className="flex items-center gap-2 text-sm">
@@ -513,20 +522,20 @@ export function ScriptsPanel() {
                 checked={deleteGroupScripts}
                 onCheckedChange={(v) => setDeleteGroupScripts(v === true)}
               />
-              同时删除组内的脚本
+              {tr('同时删除组内的脚本')}
             </label>
           )}
           <p className="text-xs text-muted-foreground">
             {deleteGroupScripts
-              ? '组内脚本将一并删除，该操作不可撤销。'
-              : '不勾选时，组内脚本会移到「未分组」。'}
+              ? tr('组内脚本将一并删除，该操作不可撤销。')
+              : tr('不勾选时，组内脚本会移到「未分组」。')}
           </p>
           <DialogFooter>
             <Button autoFocus data-dialog-dismiss="" variant="ghost" onClick={() => setPendingGroupDelete(null)}>
-              取消
+              {tr('取消')}
             </Button>
             <Button variant="destructive" onClick={() => void confirmGroupDelete()}>
-              删除
+              {tr('删除')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -537,13 +546,13 @@ export function ScriptsPanel() {
         open={pendingDelete !== null}
         title={tr('删除脚本？')}
         description={
-          pendingDelete ? `「${pendingDelete.name}」将被永久删除，该操作不可撤销。` : ''
+          pendingDelete ? tr('「{name}」将被永久删除，该操作不可撤销。', { name: pendingDelete.name }) : ''
         }
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
           const target = pendingDelete
           setPendingDelete(null)
-          if (target) void app.deleteScript(target.id).then((ok) => ok && toast.success('已删除'))
+          if (target) void app.deleteScript(target.id).then((ok) => ok && toast.success(tr('已删除')))
         }}
       />
     </div>
@@ -639,16 +648,16 @@ function GroupRow({
       <ContextMenuContent className="w-48">
         <ContextMenuItem onSelect={onNew}>
           <Plus className="size-4" />
-          在此分组新建脚本
+          {tr('在此分组新建脚本')}
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onSelect={onRename}>
           <Pencil className="size-4" />
-          重命名
+          {tr('重命名')}
         </ContextMenuItem>
         <ContextMenuItem variant="destructive" onSelect={onDelete}>
           <Trash2 className="size-4" />
-          删除分组
+          {tr('删除分组')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
@@ -751,22 +760,22 @@ function ScriptCard({
       <ContextMenuContent className="w-48">
         <ContextMenuItem onSelect={onOpen}>
           <FileCode2 className="size-4" />
-          编辑
+          {tr('编辑')}
         </ContextMenuItem>
         <ContextMenuItem onSelect={onRun}>
           <Play className="size-4" />
-          运行
+          {tr('运行')}
         </ContextMenuItem>
         {script.groupId && (
           <ContextMenuItem onSelect={onMoveOut}>
             <FolderInput className="size-4" />
-            移出分组
+            {tr('移出分组')}
           </ContextMenuItem>
         )}
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={onDelete}>
           <Trash2 className="size-4" />
-          删除
+          {tr('删除')}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

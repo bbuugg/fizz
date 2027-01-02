@@ -115,10 +115,10 @@ export function ScriptEditDialog({
         ...(!active && defaultGroupId ? { groupId: defaultGroupId } : {})
       })
       if (!ok) {
-        toast.error('保存失败')
+        toast.error(tr('保存失败'))
         return
       }
-      toast.success(editing ? '已保存' : '已新建脚本')
+      toast.success(editing ? tr('已保存') : tr('已新建脚本'))
       onSaved?.()
       onOpenChange(false)
     } finally {
@@ -147,12 +147,12 @@ export function ScriptEditDialog({
   const requestClose = async (): Promise<void> => {
     if (dirty && !saving) {
       const ok = await confirm({
-        title: '放弃未保存的修改？',
+        title: tr('放弃未保存的修改？'),
         description: editing
-          ? '这个脚本改了还没保存，关掉的话这些修改会丢掉。'
-          : '这个新脚本还没保存，关掉的话刚写的内容会丢掉。',
-        confirmLabel: '放弃修改',
-        cancelLabel: '继续编辑',
+          ? tr('这个脚本改了还没保存，关掉的话这些修改会丢掉。')
+          : tr('这个新脚本还没保存，关掉的话刚写的内容会丢掉。'),
+        confirmLabel: tr('放弃修改'),
+        cancelLabel: tr('继续编辑'),
         destructive: true
       })
       if (!ok) return
@@ -171,9 +171,9 @@ export function ScriptEditDialog({
       {/* 高度封顶 + 内部滚动：`HostDialog` 同一套（编辑器给固定高度，头部 / 脚注不滚） */}
       <DialogContent className="flex max-h-[85vh] flex-col gap-3 overflow-hidden sm:max-w-[640px]">
         <DialogHeader>
-          <DialogTitle>{editing ? '编辑脚本' : '新建脚本'}</DialogTitle>
+          <DialogTitle>{editing ? tr('编辑脚本') : tr('新建脚本')}</DialogTitle>
           <DialogDescription>
-            运行时选主机，逐行写进该终端。
+            {tr('运行时选主机，逐行写进该终端。')}
           </DialogDescription>
         </DialogHeader>
 
@@ -223,10 +223,10 @@ export function ScriptEditDialog({
 
         <DialogFooter>
           <Button data-dialog-dismiss="" variant="ghost" onClick={() => void requestClose()}>
-            取消
+            {tr('取消')}
           </Button>
           <Button disabled={!name.trim() || saving} onClick={() => void save()}>
-            {saving ? '保存中…' : '保存'}
+            {saving ? tr('保存中…') : tr('保存')}
           </Button>
         </DialogFooter>
       </DialogContent>

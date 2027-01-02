@@ -40,6 +40,7 @@ import type {
   OpProgress
 } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { onDirectoryChanged } from '@fizz/agent-kit/shared/lib/file-transfer/jobs'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 const VIEW_KEY = 'fizz.file-manager.view'
 const HIDDEN_KEY = 'fizz.file-manager.show-hidden'
@@ -75,6 +76,7 @@ export interface BatchResult {
  * 不能因为父级重渲染换了参数就把用户弹回起点。
  */
 export function useFileBrowser(source: BrowserSource, initialPath?: string) {
+  const t = useT()
   const sourceRef = useRef(source)
   sourceRef.current = source
   const initialPathRef = useRef(initialPath)
@@ -148,7 +150,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       } catch (err) {
         if (!aliveRef.current || seq !== seqRef.current) return null
         const message = messageOf(err)
-        if (opts?.silent) toast.error('刷新失败：' + message)
+        if (opts?.silent) toast.error(t('刷新失败：{reason}', { reason: message }))
         else setError(message)
         return null
       } finally {
@@ -372,7 +374,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
   /** 改完东西后的收尾：清选中 + 静默刷新 + 汇总失败 */
   const afterBatch = useCallback(
     (result: BatchResult, successText: string) => {
-      if (result.ok) toast.success(`${successText} ${result.ok} 项`)
+      if (result.ok) toast.success(t('{verb} {count} 项', { verb: successText, count: result.ok }))
       if (result.failures.length) toast.error(result.failures[0])
       setSelected(new Set())
       reload({ silent: true })
@@ -384,7 +386,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     async (name: string): Promise<boolean> => {
       const src = sourceRef.current
       if (!src.mkdir) return false
-      const ok = await runOp(() => src.mkdir!(path, name), `已新建文件夹「${name}」`)
+      const ok = await runOp(() => src.mkdir!(path, name), t('已新建文件夹「{name}」', { name }))
       if (ok) reload({ silent: true })
       return ok
     },
@@ -395,7 +397,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     async (name: string): Promise<boolean> => {
       const src = sourceRef.current
       if (!src.createFile) return false
-      const ok = await runOp(() => src.createFile!(path, name), `已新建文件「${name}」`)
+      const ok = await runOp(() => src.createFile!(path, name), t('已新建文件「{name}」', { name }))
       if (ok) reload({ silent: true })
       return ok
     },
@@ -418,7 +420,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       const src = sourceRef.current
       if (!src.batchRename) return false
       if (src.enqueueOperation) return enqueueOperation({ op: 'batchRename', paths, base })
-      const ok = await runOp(() => src.batchRename!(paths, base), `已重命名 ${paths.length} 项`)
+      const ok = await runOp(() => src.batchRename!(paths, base), t('已重命名 {count} 项', { count: paths.length }))
       if (ok) {
         setSelected(new Set())
         reload({ silent: true })
@@ -430,12 +432,12 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
 
   const copySelection = useCallback((paths: string[]) => {
     setClipboard({ mode: 'copy', paths })
-    toast.success(`已复制 ${paths.length} 项`)
+    toast.success(t('已复制 {count} 项', { count: paths.length }))
   }, [])
 
   const cutSelection = useCallback((paths: string[]) => {
     setClipboard({ mode: 'cut', paths })
-    toast.success(`已剪切 ${paths.length} 项`)
+    toast.success(t('已剪切 {count} 项', { count: paths.length }))
   }, [])
 
   /** 粘贴到当前目录（剪切 = 移动，复制 = 复制） */
@@ -449,10 +451,10 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       return
     }
     const run = clipMode === 'cut' ? src.move : src.copy
-    const result = await runBatch(clipMode === 'cut' ? '正在移动' : '正在复制', paths, (item) =>
+    const result = await runBatch(clipMode === 'cut' ? t('正在移动') : t('正在复制'), paths, (item) =>
       run(item, path)
     )
-    afterBatch(result, clipMode === 'cut' ? '已移动' : '已复制')
+    afterBatch(result, clipMode === 'cut' ? t('已移动') : t('已复制'))
     // 剪切成功后剪贴板就该空了；复制保留（可以连续粘贴到多个目录）
     if (clipMode === 'cut' && !result.failures.length) setClipboard(null)
   }, [clipboard, path, runBatch, afterBatch, enqueueOperation])
@@ -480,7 +482,10 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       }
       if (skipped.length) {
         toast.error(
-          `「${skipped[0]}」${op === 'move' ? '不能移动到' : '不能复制到'}它自己或它的子目录里`
+          t('「{name}」{verb}它自己或它的子目录里', {
+            name: skipped[0],
+            verb: op === 'move' ? t('不能移动到') : t('不能复制到')
+          })
         )
         return
       }
@@ -489,10 +494,10 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
         await enqueueOperation({ op, paths: items, to: destDir })
         return
       }
-      const result = await runBatch(op === 'copy' ? '正在复制' : '正在移动', items, (item) =>
+      const result = await runBatch(op === 'copy' ? t('正在复制') : t('正在移动'), items, (item) =>
         run(item, destDir)
       )
-      afterBatch(result, op === 'copy' ? '已复制' : '已移动')
+      afterBatch(result, op === 'copy' ? t('已复制') : t('已移动'))
     },
     [runBatch, afterBatch, enqueueOperation]
   )
@@ -511,11 +516,11 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
         return
       }
       const result = await runBatch(
-        mode === 'trash' ? '正在移到回收站' : '正在删除',
+        mode === 'trash' ? t('正在移到回收站') : t('正在删除'),
         paths,
         (item) => src.remove!(item, mode)
       )
-      afterBatch(result, mode === 'trash' ? '已移到回收站' : '已删除')
+      afterBatch(result, mode === 'trash' ? t('已移到回收站') : t('已删除'))
     },
     [runBatch, afterBatch, enqueueOperation]
   )
@@ -561,7 +566,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
     try {
       await src.download(items)
     } catch (err) {
-      toast.error(`下载失败：${messageOf(err)}`)
+      toast.error(t('下载失败：{reason}', { reason: messageOf(err) }))
     }
   }, [])
 
@@ -575,7 +580,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
         if (ok) reload({ silent: true })
         return ok
       } catch (err) {
-        toast.error(`下载失败：${messageOf(err)}`)
+        toast.error(t('下载失败：{reason}', { reason: messageOf(err) }))
         return false
       }
     },
@@ -600,7 +605,7 @@ export function useFileBrowser(source: BrowserSource, initialPath?: string) {
       try {
         await src.upload(files, path)
       } catch (err) {
-        toast.error(`上传失败：${messageOf(err)}`)
+        toast.error(t('上传失败：{reason}', { reason: messageOf(err) }))
       }
       if (src.key !== 'local' && aliveRef.current) reload({ silent: true })
     },

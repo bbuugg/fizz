@@ -49,12 +49,12 @@ export function GeneralTab({ app }: { app: AgentApp }) {
           title={tr('界面语言')}
           icon={<Languages className="size-3.5" />}
           description={tr('界面显示的语言')}
-          valueLabel={app.language === 'en' ? 'English' : tr('中文')}
+          valueLabel={APP_LANGUAGES.find((item) => item.value === app.language)?.label ?? '中文'}
           value={app.language}
           onSelect={(next) => void app.saveLanguage(next)}
           options={APP_LANGUAGES.map((item) => ({
             value: item.value,
-            label: item.label === 'English' ? 'English' : tr('中文')
+            label: item.label
           }))}
         />
       </SettingsGroup>

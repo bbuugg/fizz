@@ -81,7 +81,7 @@ export function NameDialog({
         </div>
         <DialogFooter>
           <Button data-dialog-dismiss="" variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
+            {t('取消')}
           </Button>
           <Button onClick={submit} disabled={!value.trim()}>
             {confirmText ?? t('确定')}
@@ -135,10 +135,10 @@ export function DownloadUrlDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Link className="size-4" />
-            远程下载
+            {t('远程下载')}
           </DialogTitle>
           <DialogDescription className="break-all">
-            文件会保存到 {dirPath}
+            {t('文件会保存到 {path}', { path: dirPath })}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
@@ -162,7 +162,7 @@ export function DownloadUrlDialog({
               variant="muted"
               id="fm-download-name"
               value={name}
-              placeholder={guessed || '从链接推断'}
+              placeholder={guessed || t('从链接推断')}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') submit()
@@ -170,15 +170,15 @@ export function DownloadUrlDialog({
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            大文件在后台下载，进度与取消在状态栏的任务列表里。
+            {t('大文件在后台下载，进度与取消在状态栏的任务列表里。')}
           </p>
         </div>
         <DialogFooter>
           <Button data-dialog-dismiss="" variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
+            {t('取消')}
           </Button>
           <Button disabled={!validUrl} onClick={submit}>
-            下载
+            {t('下载')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -274,7 +274,7 @@ export function PropertiesDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Info className="size-4" />
-            属性
+            {t('属性')}
           </DialogTitle>
           <DialogDescription>{entry?.name}</DialogDescription>
         </DialogHeader>
@@ -282,7 +282,7 @@ export function PropertiesDialog({
           <dt className="text-muted-foreground">{t('路径')}</dt>
           <dd className="font-mono break-all">{entry?.path}</dd>
           <dt className="text-muted-foreground">{t('类型')}</dt>
-          <dd>{entry && hasLinkBadge(entry) ? t(linkLabel(entry)) : entry?.isDir ? '文件夹' : '文件'}</dd>
+          <dd>{entry && hasLinkBadge(entry) ? t(linkLabel(entry)) : entry?.isDir ? t('文件夹') : t('普通文件')}</dd>
           {entry && isHardLink(entry) && <>
             <dt className="text-muted-foreground">{t('硬链接数')}</dt>
             <dd>{entry.nlink} · {t('这些文件名共享同一份内容，修改会同步生效。')}</dd>
@@ -309,7 +309,7 @@ export function PropertiesDialog({
         {children}
         <DialogFooter>
           <Button data-dialog-dismiss="" variant="ghost" onClick={onClose}>
-            关闭
+            {t('关闭')}
           </Button>
         </DialogFooter>
       </DialogContent>

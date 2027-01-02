@@ -231,7 +231,7 @@ export function FileBrowser({
     actions.push({
       key: 'download',
       icon: <Download className="size-3.5" />,
-      label: '下载选中项',
+      label: t('下载选中项'),
       disabled: !count,
       onClick: () => void requestDownload(selectedEntries)
     })
@@ -241,7 +241,7 @@ export function FileBrowser({
       {
         key: 'copy',
         icon: <Copy className="size-3.5" />,
-        label: '复制',
+        label: t('复制'),
         disabled: !count,
         dividerBefore: actions.length > 0,
         onClick: () => browser.copySelection(selectedEntries.map((entry) => entry.path))
@@ -249,7 +249,7 @@ export function FileBrowser({
       {
         key: 'cut',
         icon: <Scissors className="size-3.5" />,
-        label: '剪切',
+        label: t('剪切'),
         disabled: !count,
         onClick: () => browser.cutSelection(selectedEntries.map((entry) => entry.path))
       },
@@ -257,8 +257,8 @@ export function FileBrowser({
         key: 'paste',
         icon: <ClipboardPaste className="size-3.5" />,
         label: browser.clipboard
-          ? `粘贴 ${browser.clipboard.paths.length} 项到当前目录`
-          : '剪贴板是空的',
+          ? t('粘贴 {count} 项到当前目录', { count: browser.clipboard.paths.length })
+          : t('剪贴板是空的'),
         disabled: !browser.clipboard,
         onClick: () => void browser.paste()
       }
@@ -268,7 +268,7 @@ export function FileBrowser({
     actions.push({
       key: 'rename',
       icon: <Pencil className="size-3.5" />,
-      label: '重命名',
+      label: t('重命名'),
       disabled: !singleEntry,
       dividerBefore: actions.length > 0,
       onClick: () => singleEntry && setNameDialog({ kind: 'rename', entry: singleEntry })
@@ -280,11 +280,11 @@ export function FileBrowser({
       icon: <Trash2 className="size-3.5" />,
       label: canTrash
         ? count > 1
-          ? `把选中的 ${count} 项移到回收站`
-          : '移到回收站'
+          ? t('把选中的 {count} 项移到回收站', { count })
+          : t('移到回收站')
         : count > 1
-          ? `删除选中的 ${count} 项（不可恢复）`
-          : '删除（不可恢复）',
+          ? t('删除选中的 {count} 项（不可恢复）', { count })
+          : t('删除（不可恢复）'),
       disabled: !count,
       danger: true,
       onClick: () => requestDelete(selectedEntries.map((entry) => entry.path))
@@ -293,7 +293,7 @@ export function FileBrowser({
   actions.push({
     key: 'properties',
     icon: <Info className="size-3.5" />,
-    label: '属性',
+    label: t('属性'),
     disabled: !singleEntry,
     onClick: () => singleEntry && setPropsEntry(singleEntry)
   })
@@ -301,7 +301,7 @@ export function FileBrowser({
     actions.push({
       key: 'batch-rename',
       icon: <ListOrdered className="size-3.5" />,
-      label: '批量重命名为「名字 (1).ext」「名字 (2).ext」…',
+      label: t('批量重命名为「名字 (1).ext」「名字 (2).ext」…'),
       disabled: count < 2,
       onClick: () => setNameDialog({ kind: 'batch-rename' })
     })
@@ -324,14 +324,14 @@ export function FileBrowser({
     actions.push({
       key: 'extract',
       icon: <FolderInput className="size-3.5" />,
-      label: '解压到…',
+      label: t('解压到…'),
       onClick: () => archives.extract(singleEntry)
     })
   }
   actions.push({
     key: 'clear',
     icon: <X className="size-3.5" />,
-    label: '取消选择',
+    label: t('取消选择'),
     disabled: !count,
     dividerBefore: true,
     onClick: browser.clearSelection
@@ -343,7 +343,7 @@ export function FileBrowser({
   const remoteDownloadItem = source.downloadUrl ? (
     <DropdownMenuItem onSelect={() => setDownloadUrlOpen(true)}>
       <Globe className="size-3.5" />
-      远程下载
+      {t('远程下载')}
     </DropdownMenuItem>
   ) : null
   const uploadExtra =
@@ -429,24 +429,24 @@ export function FileBrowser({
         open={nameDialog !== null}
         title={
           nameDialog?.kind === 'new-dir'
-            ? '新建文件夹'
+            ? t('新建文件夹')
             : nameDialog?.kind === 'new-file'
-              ? '新建文件'
+              ? t('新建文件')
               : nameDialog?.kind === 'batch-rename'
-                ? '批量重命名'
-                : '重命名'
+                ? t('批量重命名')
+                : t('重命名')
         }
         description={
           nameDialog?.kind === 'batch-rename'
-            ? `选中的 ${count} 项会变成「名字 (1).ext」「名字 (2).ext」…`
+            ? t('选中的 {count} 项会变成「名字 (1).ext」「名字 (2).ext」…', { count })
             : nameDialog?.kind === 'rename'
               ? nameDialog.entry.path
               : browser.path
         }
-        label={nameDialog?.kind === 'batch-rename' ? '新名字（不含序号与扩展名）' : '名字'}
+        label={nameDialog?.kind === 'batch-rename' ? t('新名字（不含序号与扩展名）') : t('名字')}
         defaultValue={nameDialog?.kind === 'rename' ? nameDialog.entry.name : ''}
         confirmText={
-          nameDialog?.kind === 'new-dir' || nameDialog?.kind === 'new-file' ? '创建' : '确定'
+          nameDialog?.kind === 'new-dir' || nameDialog?.kind === 'new-file' ? t('创建') : t('确定')
         }
         onOpenChange={(open) => !open && setNameDialog(null)}
         onSubmit={(value) => {

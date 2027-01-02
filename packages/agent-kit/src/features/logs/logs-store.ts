@@ -21,6 +21,7 @@
  */
 import type { AppLogEntry, AppLogFrame, AppLogNamespace } from '@fizz/workspace'
 import type { AgentApi } from '@fizz/agent-client/api'
+import { t } from '@fizz/i18n'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 
 /** 客户端本地最多留多少条（与服务端环形缓冲同值）—— 只用来防「面板开着很久」时无限增长 */
@@ -99,7 +100,7 @@ async function start(): Promise<void> {
   const api = getApi()
   if (!api) {
     // 还没连上服务端：不是错误，等连接建立后用户再打开面板即可
-    setState({ loaded: true, status: 'error', error: '尚未连接到服务端' })
+    setState({ loaded: true, status: 'error', error: t('尚未连接到服务端') })
     return
   }
   starting = true
@@ -121,7 +122,7 @@ async function start(): Promise<void> {
     setState({
       loaded: true,
       status: 'error',
-      error: err instanceof Error ? err.message : '日志加载失败'
+      error: err instanceof Error ? err.message : t('日志加载失败')
     })
   }
 }
@@ -142,13 +143,13 @@ async function subscribe(since: number): Promise<void> {
     await api.streamAppLog(since, applyFrame, controller.signal)
     // 正常返回 = 连接被服务端关掉：标成断开，等下一次 acquire 或手动重连
     if (!controller.signal.aborted) {
-      setState({ status: 'error', error: '连接已断开' })
+      setState({ status: 'error', error: t('连接已断开') })
     }
   } catch (err) {
     if (controller.signal.aborted) return
     setState({
       status: 'error',
-      error: err instanceof Error ? err.message : '日志订阅中断'
+      error: err instanceof Error ? err.message : t('日志订阅中断')
     })
   }
 }

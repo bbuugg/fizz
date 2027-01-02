@@ -74,7 +74,7 @@ export function FileEditorDialog({
 
   const files = () => {
     const api = apiRef.current
-    if (!api) throw new Error('还没连上服务端，稍后再试')
+    if (!api) throw new Error(t('还没连上服务端，稍后再试'))
     return api.files
   }
 
@@ -126,7 +126,7 @@ export function FileEditorDialog({
     if (!entry || previewKind !== 'html') return undefined
     return htmlPreviewTargetFor(entry, (path) => {
       const api = apiRef.current
-      if (!api) return Promise.reject(new Error('还没连上服务端，稍后再试'))
+      if (!api) return Promise.reject(new Error(t('还没连上服务端，稍后再试')))
       return api.files.mediaUrl(path)
     })
   }, [entry, previewKind])
@@ -141,7 +141,7 @@ export function FileEditorDialog({
     setConfirmDiscard(false)
     setSaveDialogOpen(false)
     if (target?.kind !== 'file' || target.entry.isDir || !editable) {
-      if (target?.kind === 'file' && !target.entry.isDir) setError('这个文件不能用文本方式编辑')
+      if (target?.kind === 'file' && !target.entry.isDir) setError(t('这个文件不能用文本方式编辑'))
       return
     }
 
@@ -153,12 +153,12 @@ export function FileEditorDialog({
         const result = await files().read(path)
         if (cancelled) return
         if (result.encoding === 'base64') {
-          setError('这个文件看起来是二进制，不能用文本方式编辑')
+          setError(t('这个文件看起来是二进制，不能用文本方式编辑'))
           return
         }
         setContent(result.content)
         setSavedContent(result.content)
-        if (result.truncated) setError('文件较大，只显示了前 2MB，保存会覆盖掉未显示的部分')
+        if (result.truncated) setError(t('文件较大，只显示了前 2MB，保存会覆盖掉未显示的部分'))
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -185,10 +185,10 @@ export function FileEditorDialog({
     try {
       await files().op({ op: 'write', path: entry.path, content: next })
       setSavedContent(next)
-      toast.success('已保存')
+      toast.success(t('已保存'))
       onSaved?.(entry.path)
     } catch (err) {
-      toast.error('保存失败：' + (err instanceof Error ? err.message : String(err)))
+      toast.error(t('保存失败：{reason}', { reason: err instanceof Error ? err.message : String(err) }))
     } finally {
       setSaving(false)
     }
@@ -200,12 +200,12 @@ export function FileEditorDialog({
     name: string,
     overwrite: boolean
   ): Promise<SaveFileResult> => {
-    if (!source) return { ok: false, error: '当前文件来源不可用' }
+    if (!source) return { ok: false, error: t('当前文件来源不可用') }
     const path = source.join(dir, name)
     let created = false
     try {
       if (!overwrite) {
-        if (!source.createFile) return { ok: false, error: '当前文件来源不支持新建文件' }
+        if (!source.createFile) return { ok: false, error: t('当前文件来源不支持新建文件') }
         await source.createFile(dir, name)
         created = true
       }
@@ -244,15 +244,15 @@ export function FileEditorDialog({
           <DialogHeader>
             <DialogTitle className="flex min-w-0 items-center gap-2">
               <Pencil className="size-4 shrink-0" />
-              <span className="truncate">{untitled ? `新建 ${fileName}` : `编辑 ${entry?.name}`}</span>
+              <span className="truncate">{untitled ? t('新建 {name}', { name: fileName }) : t('编辑 {name}', { name: entry?.name ?? '' })}</span>
               {untitled || dirty ? (
                 <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-normal text-amber-600">
-                  未保存
+                  {t('未保存')}
                 </span>
               ) : null}
             </DialogTitle>
             <DialogDescription className="truncate font-mono text-xs">
-              {untitled ? '尚未保存 · 保存时选择保存位置和文件名' : entry?.path}
+              {untitled ? t('尚未保存 · 保存时选择保存位置和文件名') : entry?.path}
             </DialogDescription>
           </DialogHeader>
 
@@ -314,7 +314,7 @@ export function FileEditorDialog({
       <ConfirmDialog
         open={confirmDiscard}
         title={t('放弃未保存的修改？')}
-        description={`「${fileName}」还有未保存的改动，关闭后这些改动会丢失。`}
+        description={t('「{name}」还有未保存的改动，关闭后这些改动会丢失。', { name: fileName })}
         confirmText={t('放弃并关闭')}
         onOpenChange={setConfirmDiscard}
         onConfirm={() => {
@@ -326,12 +326,12 @@ export function FileEditorDialog({
       <SaveFileDialog
         open={saveDialogOpen}
         initialDir={initialDir}
-        defaultName={untitled?.name ?? '未命名.txt'}
+        defaultName={untitled?.name ?? t('未命名.txt')}
         source={source}
         onOpenChange={setSaveDialogOpen}
         onSave={saveUntitled}
         onSaved={(path) => {
-          toast.success('已保存')
+          toast.success(t('已保存'))
           onSaved?.(path)
           onClose()
         }}

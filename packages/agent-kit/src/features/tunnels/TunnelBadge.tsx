@@ -21,9 +21,11 @@ import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import { openTunnelTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { tunnelName } from '@fizz/agent-kit/features/tunnels/tunnel-format'
 
 export function TunnelBadge({ side = 'top' }: { side?: 'top' | 'bottom' }) {
+  const t = useT()
   const tunnels = useAgentStore((s) => s.sshTunnels)
   const runtimes = useAgentStore((s) => s.tunnelRuntimes)
 
@@ -38,15 +40,15 @@ export function TunnelBadge({ side = 'top' }: { side?: 'top' | 'bottom' }) {
 
   const count = runningNames.length
   return (
-    <IconTip label={`运行中的隧道（${count}）：${runningNames.join('、')}`} side={side}>
+    <IconTip label={t('运行中的隧道（{count}）：{names}', { count, names: runningNames.join('、') })} side={side}>
       <button
         type="button"
         className={STATUS_ITEM_CLASS}
-        aria-label={`运行中的 SSH 隧道：${count} 条`}
+        aria-label={t('运行中的 SSH 隧道：{count} 条', { count })}
         onClick={() => openTunnelTab()}
       >
         <Network className="size-3" />
-        <span className="tabular-nums">隧道 {count}</span>
+        <span className="tabular-nums">{t('隧道 {count}', { count })}</span>
       </button>
     </IconTip>
   )

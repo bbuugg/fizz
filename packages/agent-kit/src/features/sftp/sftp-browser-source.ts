@@ -55,7 +55,7 @@ export function createSftpBrowserSource(
 ): BrowserSource {
   const api = (): AgentApi => {
     const client = getApi()
-    if (!client) throw new Error('还没连上服务端，稍后再试')
+    if (!client) throw new Error(t('还没连上服务端，稍后再试'))
     return client
   }
 
@@ -76,7 +76,7 @@ export function createSftpBrowserSource(
         list = (await api().sftpList(host.id, remotePath)).entries
       } catch (err) {
         count.fail += 1
-        toast.error(`读取 ${relPrefix || remotePath} 失败：${messageOf(err)}`)
+        toast.error(t('读取 {path} 失败：{reason}', { path: relPrefix || remotePath, reason: messageOf(err) }))
         return
       }
       for (const child of list) {
@@ -103,11 +103,11 @@ export function createSftpBrowserSource(
         else count.fail += 1
       }
     }
-    toast.info(`开始下载文件夹「${entry.name}」…`)
+    toast.info(t('开始下载文件夹「{name}」…', { name: entry.name }))
     await walk(entry.path, '')
     if (count.skipped) toast.info(`${t('目录下载已跳过符号链接')}：${count.skipped}`)
-    if (count.ok) toast.success(`文件夹「${entry.name}」已下载 ${count.ok} 个文件`)
-    else if (!count.fail && !count.skipped) toast.info(`文件夹「${entry.name}」是空的`)
+    if (count.ok) toast.success(t('文件夹「{name}」已下载 {count} 个文件', { name: entry.name, count: count.ok }))
+    else if (!count.fail && !count.skipped) toast.info(t('文件夹「{name}」是空的', { name: entry.name }))
   }
 
   const source: BrowserSource = {
@@ -197,7 +197,7 @@ export function createSftpBrowserSource(
           }
           await runUpload({ file, hostId: host.id, hostLabel: host.name, dir: targetDir })
         } catch (err) {
-          toast.error(`上传「${file.name}」失败：${messageOf(err)}`)
+          toast.error(t('上传「{name}」失败：{reason}', { name: file.name, reason: messageOf(err) }))
         }
       }
     }

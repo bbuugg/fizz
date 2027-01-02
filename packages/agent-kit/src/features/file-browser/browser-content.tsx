@@ -26,6 +26,7 @@ import {
 import { kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import type { FileBrowserController } from '@fizz/agent-kit/features/file-browser/use-file-browser'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export interface BrowserContentProps {
   browser: FileBrowserController
@@ -60,9 +61,10 @@ export function BrowserContent({
   renderBlankMenu,
   mediaUrl,
   cachePrefix,
-  loadingText = '正在读取目录…',
+  loadingText,
   uploadDisabled
 }: BrowserContentProps): React.JSX.Element {
+  const t = useT()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const dragDepthRef = useRef(0)
   const [dragActive, setDragActive] = useState(false)
@@ -268,7 +270,7 @@ export function BrowserContent({
             <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary/60 bg-primary/5">
               <div className="flex flex-col items-center gap-2 text-primary">
                 <Upload className="size-7" />
-                <span className="text-sm">松手即上传到 {browser.path}</span>
+                <span className="text-sm">{t('松手即上传到 {path}', { path: browser.path })}</span>
               </div>
             </div>
           ) : null}
@@ -278,13 +280,13 @@ export function BrowserContent({
               <span>{browser.error}</span>
               <Button variant="outline" size="sm" onClick={browser.retry}>
                 <RefreshCw className="size-3.5" />
-                重试
+                {t('重试')}
               </Button>
             </div>
           ) : browser.loading && entries.length === 0 ? (
             <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
-              {loadingText}
+              {loadingText ?? t('正在读取目录…')}
             </div>
           ) : (
             /*
@@ -296,8 +298,8 @@ export function BrowserContent({
               {visibleEntries.length === 0 ? (
                 <div className="mx-4 mt-10 rounded-md px-4 py-8 text-center text-xs text-muted-foreground">
                   {browser.showHidden
-                    ? '这个目录是空的。'
-                    : '这个目录是空的（也可能全是隐藏文件，点右上角那只眼睛）。'}
+                    ? t('这个目录是空的。')
+                    : t('这个目录是空的（也可能全是隐藏文件，点右上角那只眼睛）。')}
                 </div>
               ) : viewIsGrid ? (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-1 p-2">
@@ -381,7 +383,7 @@ export function BrowserContent({
 
               {browser.truncated ? (
                 <p className="px-3 py-2 text-xs text-amber-600">
-                  条目太多，只显示了前 5000 项 —— 请进入更具体的目录。
+                  {t('条目太多，只显示了前 5000 项 —— 请进入更具体的目录。')}
                 </p>
               ) : null}
               <div data-fb-blank="" aria-hidden className="min-h-16 flex-1" />
