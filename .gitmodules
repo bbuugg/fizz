@@ -1,0 +1,72 @@
+[submodule "plugins/multi-emulator"]
+	path = plugins/multi-emulator
+	url = git@github.com:fizz-plugins/multi-emulator.git
+[submodule "plugins/snow-fox"]
+	path = plugins/snow-fox
+	url = git@github.com:fizz-plugins/snow-fox.git
+[submodule "plugins/agent-trace"]
+	path = plugins/agent-trace
+	url = git@github.com:fizz-plugins/agent-trace.git
+[submodule "plugins/ai-usage"]
+	path = plugins/ai-usage
+	url = git@github.com:fizz-plugins/ai-usage.git
+[submodule "plugins/api-client"]
+	path = plugins/api-client
+	url = git@github.com:fizz-plugins/api-client.git
+[submodule "plugins/aquarium"]
+	path = plugins/aquarium
+	url = git@github.com:fizz-plugins/aquarium.git
+[submodule "plugins/frp"]
+	path = plugins/frp
+	url = git@github.com:fizz-plugins/frp.git
+[submodule "plugins/gguf-finder"]
+	path = plugins/gguf-finder
+	url = git@github.com:fizz-plugins/gguf-finder.git
+[submodule "plugins/meet"]
+	path = plugins/meet
+	url = git@github.com:fizz-plugins/meet.git
+[submodule "plugins/oss"]
+	path = plugins/oss
+	url = git@github.com:fizz-plugins/oss.git
+[submodule "plugins/pdf-viewer"]
+	path = plugins/pdf-viewer
+	url = git@github.com:fizz-plugins/pdf-viewer.git
+[submodule "plugins/pomodoro-timer"]
+	path = plugins/pomodoro-timer
+	url = git@github.com:fizz-plugins/pomodoro-timer.git
+[submodule "plugins/redis"]
+	path = plugins/redis
+	url = git@github.com:fizz-plugins/redis.git
+[submodule "plugins/storage-to"]
+	path = plugins/storage-to
+	url = git@github.com:fizz-plugins/storage-to.git
+[submodule "plugins/toolbox"]
+	path = plugins/toolbox
+	url = git@github.com:fizz-plugins/toolbox.git
+[submodule "plugins/wecom-notify"]
+	path = plugins/wecom-notify
+	url = git@github.com:fizz-plugins/wecom-notify.git
+[submodule "plugins/office-viewer"]
+	path = plugins/office-viewer
+	url = git@github.com:fizz-plugins/office-viewer.git
+[submodule "plugins/magpie"]
+	path = plugins/magpie
+	url = git@github.com:fizz-plugins/magpie.git
+[submodule "plugins/speech-cloud"]
+	path = plugins/speech-cloud
+	url = git@github.com:fizz-plugins/speech-cloud.git
+[submodule "plugins/speech-local"]
+	path = plugins/speech-local
+	url = git@github.com:fizz-plugins/speech-local.git
+[submodule "plugins/tts-local"]
+	path = plugins/tts-local
+	url = git@github.com:fizz-plugins/tts-local.git
+[submodule "plugins/edge-tts"]
+	path = plugins/edge-tts
+	url = git@github.com:fizz-plugins/edge-tts.git
+[submodule "plugins/goal"]
+	path = plugins/goal
+	url = git@github.com:fizz-plugins/goal.git
+[submodule "plugins/todo"]
+	path = plugins/todo
+	url = git@github.com:fizz-plugins/todo.git

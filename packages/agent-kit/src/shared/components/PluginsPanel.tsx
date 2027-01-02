@@ -3307,7 +3307,7 @@ export function PluginsPanel({
   const renderCatalogCard = (item: PluginCatalogItem, online = false): React.ReactNode => (
     <li
       key={item.id}
-      className="flex min-w-0 items-start gap-3 rounded-lg border border-border/60 bg-card p-3"
+      className="flex min-w-0 items-start gap-3 rounded-lg border border-border/60 bg-card p-3.5"
     >
       {item.icon ? (
         <img
@@ -3321,9 +3321,10 @@ export function PluginsPanel({
         </span>
       )}
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex min-w-0 items-center gap-1.5">
+        {/* 名字不截断：版本标签独占换行也不挤占标题宽度 */}
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
           <span
-            className="min-w-0 truncate text-sm font-medium text-foreground"
+            className="min-w-0 break-words text-sm font-medium text-foreground"
             title={pluginNameOf(item.i18n, item.name)}
           >
             {pluginNameOf(item.i18n, item.name)}
@@ -3332,9 +3333,8 @@ export function PluginsPanel({
             <span className="shrink-0 text-[0.625rem] text-muted-foreground">{item.updateAvailable && item.installedVersion ? `v${item.installedVersion} → ` : ''}v{item.version}</span>
           )}
         </div>
-        {/* 标题 20px + 间距 4px + 一行描述 16px = 40px，与图标等高 */}
         <p
-          className="line-clamp-1 text-xs text-muted-foreground"
+          className="line-clamp-2 text-xs leading-4 text-muted-foreground"
           title={pluginDescOf(item.i18n, item.description) || item.id}
         >
           {pluginDescOf(item.i18n, item.description) || item.id}
@@ -3691,7 +3691,7 @@ export function PluginsPanel({
           if (!open) setCatalogError(null)
         }}
       >
-        <DialogContent className="flex h-[70vh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl md:max-w-2xl xl:max-w-4xl">
+        <DialogContent className="flex h-[70vh] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(56rem,calc(100%-2rem))]">
           <DialogHeader className="shrink-0 px-4 pt-4 pb-3 pr-12">
             <DialogTitle>{tr('从插件库安装')}</DialogTitle>
             <DialogDescription>
@@ -3812,14 +3812,15 @@ export function PluginsPanel({
                         {tr('{count} 个', { count: group.plugins.length })}
                       </span>
                     </div>
-                    <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+                    {/* 列数按弹窗自身宽度算：每格至少 22rem，才放得下图标 + 完整名字/版本 + 安装按钮 */}
+                    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-2.5">
                       {group.plugins.map((item) => renderCatalogCard(item, catalogTab === 'online'))}
                     </ul>
                   </section>
                 ))}
               </div>
             ) : (
-              <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-2.5">
                 {catalogFiltered.map((item) => renderCatalogCard(item, catalogTab === 'online'))}
               </ul>
             )}
