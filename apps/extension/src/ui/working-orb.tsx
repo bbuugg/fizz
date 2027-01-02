@@ -12,7 +12,7 @@ function readPrimaryColor(): string | undefined {
   return color.startsWith('rgb(') || color.startsWith('rgba(') ? color : undefined
 }
 
-/** libraries.dev/orbs 的「处理中」粒子球，搭配可见的状态文字使用。 */
+/** libraries.dev/orbs 的「推理中」粒子球，搭配可见的状态文字使用。 */
 export function WorkingOrb({ className }: { className?: string }) {
   const [color, setColor] = useState<string | undefined>(readPrimaryColor)
 
@@ -39,7 +39,7 @@ export function WorkingOrb({ className }: { className?: string }) {
   return (
     <ThinkingOrb
       aria-hidden="true"
-      state="working"
+      state="solving"
       size={20}
       color={color}
       theme="auto"
