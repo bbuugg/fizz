@@ -148,3 +148,25 @@ it('error 事件不写入消息 parts', () => {
   foldEventIntoParts(parts, { type: 'error', message: '未能压缩上下文，已保留原始历史。' })
   expect(parts).toEqual([{ type: 'text', text: '已生成' }])
 })
+
+
+// 防回归：子智能体内部的请求重试只回滚它自己的过程输出，不能动父消息或其它派活卡。
+it('subagent-event 嵌套 request-start / retry 只回滚该子智能体的过程输出', () => {
+  const parts: AgentMessagePart[] = [{ type: 'text', text: '父正文' }]
+  foldEventIntoParts(parts, { type: 'tool-call', toolCallId: 'parent-1', toolName: 'agent-explorer', input: {} })
+  foldEventIntoParts(parts, {
+    type: 'subagent-start', toolCallId: 'parent-1', subagentId: 'explorer', task: '找入口'
+  })
+  const sub = (event: Extract<import('@fizz/agent/types').AgentStreamEvent, { type: 'subagent-event' }>['event']) =>
+    foldEventIntoParts(parts, { type: 'subagent-event', toolCallId: 'parent-1', event })
+  sub({ type: 'text-delta', delta: '已完成的步骤' })
+  sub({ type: 'request-start' })
+  sub({ type: 'text-delta', delta: '失败尝试的半截' })
+  sub({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
+  expect(parts[0]).toEqual({ type: 'text', text: '父正文' })
+  const card = parts[1]
+  expect(card?.type).toBe('tool-call')
+  if (card?.type === 'tool-call') {
+    expect(card.delegation?.parts).toEqual([{ type: 'text', text: '已完成的步骤' }])
+  }
+})

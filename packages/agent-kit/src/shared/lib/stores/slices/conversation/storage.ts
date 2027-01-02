@@ -169,6 +169,20 @@ export const loadCompactionMaxOutputTokens = (): number =>
 export const saveCompactionMaxOutputTokens = (value: number): void =>
   saveCompactionNumber(COMPACTION_MAX_OUTPUT_KEY, value, MIN_COMPACTION_MAX_OUTPUT_TOKENS, MAX_COMPACTION_MAX_OUTPUT_TOKENS);
 
+/** 子智能体模型请求自动重试次数（0 = 不限制）：默认 2，越界夹回 0–1000 */
+const SUBAGENT_MAX_RETRIES_KEY = "fizz.web.subagentMaxRetries";
+const DEFAULT_SUBAGENT_MAX_RETRIES = 2;
+const MAX_SUBAGENT_MAX_RETRIES = 1000;
+export const loadSubagentMaxRetries = (): number =>
+  loadCompactionNumber(
+    SUBAGENT_MAX_RETRIES_KEY,
+    DEFAULT_SUBAGENT_MAX_RETRIES,
+    0,
+    MAX_SUBAGENT_MAX_RETRIES,
+  );
+export const saveSubagentMaxRetries = (value: number): void =>
+  saveCompactionNumber(SUBAGENT_MAX_RETRIES_KEY, value, 0, MAX_SUBAGENT_MAX_RETRIES);
+
 /** 子智能体空闲看门狗（秒；0 = 关闭）：默认 120，越界夹回 0–86400 */
 const SUBAGENT_IDLE_TIMEOUT_KEY = "fizz.web.subagentIdleTimeout";
 export const loadSubagentIdleTimeoutSec = (): number =>
@@ -218,6 +232,8 @@ export interface ConversationPrefs {
   backgroundHardTimeoutMin: number;
   /** 模型请求重试次数（0 = 不限制） */
   maxRetries: number;
+  /** 子智能体模型请求重试次数（0 = 不限制） */
+  subagentMaxRetries: number;
   /** 一轮最多跑多少步（工具轮） */
   maxSteps: number;
   /** 同一批工具调用的并发上限 */
@@ -236,6 +252,7 @@ export function loadConversationPrefs(): ConversationPrefs {
     confirmTimeoutMin: loadConfirmTimeout(),
     backgroundHardTimeoutMin: loadBackgroundHardTimeout(),
     maxRetries: loadMaxRetries(),
+    subagentMaxRetries: loadSubagentMaxRetries(),
     maxSteps: loadMaxSteps(),
     toolCallConcurrency: loadToolCallConcurrency(),
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
@@ -249,6 +266,7 @@ const PREF_KEYS = new Set([
   CONFIRM_TIMEOUT_KEY,
   BACKGROUND_HARD_TIMEOUT_KEY,
   MAX_RETRIES_KEY,
+  SUBAGENT_MAX_RETRIES_KEY,
   MAX_STEPS_KEY,
   TOOL_CONCURRENCY_KEY,
   COMPACTION_MAX_OUTPUT_KEY,

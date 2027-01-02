@@ -655,3 +655,49 @@ describe('Pi 原生插话内容', () => {
     expect(events.filter(event => event.type === 'user-injected')).toEqual([{ type: 'user-injected', message: followup }])
   })
 })
+
+describe('子智能体看门狗 · 重试心跳', () => {
+  it('子智能体连续重试期间由 request-start / retry 刷新看门狗，超过空闲阈值也不中止', async () => {
+    vi.useFakeTimers()
+    try {
+      let call = 0
+      fetchMock.mockImplementation(async () => {
+        call += 1
+        if (call === 1) {
+          return fakeStream([
+            { type: 'tool-call', toolCallId: 'p1', toolName: 'agent-explorer', input: { task: '查入口' } }
+          ], { finish: 'tool-calls' })
+        }
+        if (call >= 2 && call <= 4) {
+          // 每次失败请求都卡在阔值以内，但连续重试总时长（240ms）超过 100ms 看门狗
+          return new Promise<Response>((resolve) => {
+            setTimeout(() => resolve(fakeStream([
+              { type: 'error', error: new Error(UPSTREAM_ERROR) }
+            ])), 80)
+          })
+        }
+        if (call === 5) return fakeStream([{ type: 'text-delta', text: '子结论' }])
+        return fakeStream([{ type: 'text-delta', text: '父结论' }])
+      })
+      const events: AgentStreamEvent[] = []
+      const pending = runAgent(baseOptions((event) => events.push(event), {
+        subagentIdleTimeoutMs: 100,
+        assemble: () => ({
+          instructions: 'SYS',
+          capabilities: { subagents: { ids: ['explorer'], maxRetries: 5 } }
+        })
+      }))
+      await vi.advanceTimersByTimeAsync(1000)
+      const result = await pending
+      expect(result.finishReason).toBe('done')
+      expect(call).toBe(6)
+      const nested = events.flatMap((event) =>
+        event.type === 'subagent-event' ? [event.event] : []
+      )
+      expect(nested.filter((event) => event.type === 'request-start').length).toBeGreaterThanOrEqual(4)
+      expect(nested.filter((event) => event.type === 'retry')).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

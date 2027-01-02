@@ -515,6 +515,13 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
     typeof input.maxRetries === 'number' && Number.isFinite(input.maxRetries) && input.maxRetries >= 0
       ? Math.round(input.maxRetries)
       : prefs.maxRetries
+  // 子智能体有独立的重试次数配置（不跟随主 Agent）；非法值回落服务端偏好
+  const subagentMaxRetries =
+    typeof input.subagentMaxRetries === 'number' &&
+    Number.isFinite(input.subagentMaxRetries) &&
+    input.subagentMaxRetries >= 0
+      ? Math.round(input.subagentMaxRetries)
+      : prefs.subagentMaxRetries
   // 同一批 tool-call 的并发上限（设置页里的偏好）；非法值回落服务端偏好
   const toolCallConcurrency =
     typeof input.toolCallConcurrency === 'number' && Number.isFinite(input.toolCallConcurrency)
@@ -1188,6 +1195,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
                     : {}),
                   ...(subagentModel ? { model: subagentModel } : {}),
                   ...(subagentSettings.maxSteps ? { maxSteps: subagentSettings.maxSteps } : {}),
+                  maxRetries: subagentMaxRetries,
                   ...(turnImages.length > 0
                     ? { images: { attachments: turnImages, read: readAttachmentBytes } }
                     : {})

@@ -8,6 +8,7 @@ const mock = vi.hoisted(() => ({
   descriptors: [] as Array<{ id: string; enabled: boolean }>,
   conversation: { id: 'conv', workspaceId: 'ws', backend: 'builtin', configId: 'cfg', modelId: 'model', contextWindow: 48_000, messages: [] },
   model: { id: 'cfg', name: 'Model', kind: 'openai-compatible', model: 'model', models: [{ id: 'model', contextWindow: 100_000 }] } as AiModelConfig,
+  subagentSettings: { enabled: [] } as { enabled: string[] },
 }))
 vi.mock('@fizz/agent', () => ({ buildAgentSystemPrompt: () => 'prompt', defaultContextWindowFromEnv: () => 200_000 }))
 vi.mock('../state', () => ({
@@ -15,9 +16,9 @@ vi.mock('../state', () => ({
     getConversation: () => mock.conversation,
     getWorkspace: () => ({ id: 'ws', name: 'Workspace', path: '/workspace', container: { image: 'node' } }),
     resolveModelConfig: () => mock.model,
-    getSubagentSettings: () => ({ enabled: [] }),
+    getSubagentSettings: () => mock.subagentSettings,
     getHistoryMcp: () => ({ builtin: false, acp: false }),
-    getPrefs: () => ({ 'fizz.web.subagentIdleTimeout': 120 }),
+    getPrefs: () => ({ 'fizz.web.subagentIdleTimeout': 120, 'fizz.web.subagentMaxRetries': '2' }),
     markConversationUnseen: vi.fn(),
     mutateConversationQueue: vi.fn(),
   }, emitServerEvent: vi.fn(), markDirty: vi.fn(),
@@ -51,6 +52,7 @@ function deferred<T>() {
 beforeEach(() => {
   vi.clearAllMocks()
   mock.descriptors = []
+  mock.subagentSettings = { enabled: [] }
   vi.stubGlobal('fetch', mock.fetch)
   mock.ready.mockResolvedValue({ port: 8080, health: { protocolVersion: CONTAINER_PROTOCOL_VERSION }, skillMounts: [] })
   mock.createRun.mockImplementation((input) => ({
@@ -135,5 +137,26 @@ describe('容器上下文窗口', () => {
     if (!result.ok) throw new Error(result.message)
     expect(result.run.contextWindow).toBe(100_000)
     await finished.promise
+  })
+})
+
+describe('容器子智能体重试次数', () => {
+  it('跟随请求覆盖，未提供时回落服务端偏好', async () => {
+    mock.subagentSettings = { enabled: ['explorer'] }
+    mock.fetch.mockImplementation(async () => new Response('data: {"type":"done","result":{"finishReason":"done"}}\n\n'))
+    const finished = deferred<void>()
+    mock.finishRun.mockImplementation(() => finished.resolve())
+
+    const first = await startContainerTurn({ conversationId: 'conv', text: 'hi', subagentMaxRetries: 7 })
+    if (!first.ok) throw new Error(first.message)
+    await finished.promise
+    expect(JSON.parse(String(mock.fetch.mock.calls.at(-1)![1].body)).subagents).toMatchObject({ maxRetries: 7 })
+
+    const secondDone = deferred<void>()
+    mock.finishRun.mockImplementation(() => secondDone.resolve())
+    const second = await startContainerTurn({ conversationId: 'conv', text: 'hi' })
+    if (!second.ok) throw new Error(second.message)
+    await secondDone.promise
+    expect(JSON.parse(String(mock.fetch.mock.calls.at(-1)![1].body)).subagents).toMatchObject({ maxRetries: 2 })
   })
 })

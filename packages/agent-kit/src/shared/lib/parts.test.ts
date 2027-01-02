@@ -423,3 +423,31 @@ it('错误事件不生成 ⚠️ 文本 part（错误只走 toast）', () => {
   parts = applyEvent(parts, { type: 'error', message: '未能压缩上下文，已保留原始历史。' })
   expect(parts).toEqual([{ type: 'text', text: '已生成的正文' }])
 })
+
+
+// 防回归：子智能体内部重试只回滚它自己的过程记录，父正文与进度摘要都要跟着回退。
+it('子智能体嵌套 request-start / retry 回滚失败输出并保留之前步骤', () => {
+  let parts: AgentMessagePart[] = []
+  parts = applyEvent(parts, { type: 'text-delta', delta: '父正文' })
+  parts = applyEvent(parts, { type: 'tool-call', toolCallId: 'p', toolName: 'agent-explorer', input: {} })
+  parts = applyEvent(parts, {
+    type: 'subagent-start', toolCallId: 'p', subagentId: 'explorer', task: '找入口'
+  })
+  const inner = (event: Extract<import('@fizz/agent/types').AgentStreamEvent, { type: 'subagent-event' }>['event']) => {
+    parts = applyEvent(parts, { type: 'subagent-event', toolCallId: 'p', event })
+  }
+  inner({ type: 'text-delta', delta: '已完成步骤' })
+  inner({ type: 'request-start' })
+  inner({ type: 'text-delta', delta: '失败尝试' })
+  inner({ type: 'tool-call', toolCallId: 'failed', toolName: 'read', input: {} })
+  inner({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
+  expect(parts[0]).toEqual({ type: 'text', text: '父正文' })
+  const card = parts[1]
+  expect(card?.type).toBe('tool-call')
+  if (card?.type === 'tool-call') {
+    expect(card.delegation?.parts).toEqual([{ type: 'text', text: '已完成步骤' }])
+    expect(card.subagentText).toBe('已完成步骤')
+    expect(card.subagentTool).toBeUndefined()
+    expect(card.subagentToolCount).toBe(0)
+  }
+})

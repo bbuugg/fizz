@@ -274,14 +274,31 @@ function applyContentEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
        * `delegation` 可能还没有（start 帧丢了）：那种情况只做第 2 件，不建空记录 ——
        * 一条没有 subagentId / task 的记录进了历史反而更难看懂。
        */
+      const nextDelegationParts = call.delegation
+        ? applyEvent(call.delegation.parts, inner)
+        : undefined
+      const retryTools = inner.type === 'retry' && nextDelegationParts
+        ? nextDelegationParts.filter((part) => part.type === 'tool-call')
+        : []
+      const retryLastTool = retryTools.at(-1)
       const patched: AgentMessagePart = {
         ...call,
-        ...(call.delegation
-          ? { delegation: { ...call.delegation, parts: applyEvent(call.delegation.parts, inner) } }
+        ...(call.delegation && nextDelegationParts
+          ? { delegation: { ...call.delegation, parts: nextDelegationParts } }
           : {}),
         ...(inner.type === 'text-delta'
           ? { subagentText: (call.subagentText ?? '') + inner.delta }
-          : {}),
+          : inner.type === 'retry' && nextDelegationParts
+            // 重试回滚了失败尝试的 delegation.parts，卡片上的进度摘要与工具计数也要跟着回滚
+            ? {
+                subagentText: nextDelegationParts
+                  .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+                  .join(''),
+                subagentTool: retryLastTool?.toolName,
+                subagentToolCount: retryTools.length,
+                subagentToolId: retryLastTool?.toolCallId
+              }
+            : {}),
         ...(inner.type === 'tool-call'
           ? {
               subagentTool: inner.toolName,

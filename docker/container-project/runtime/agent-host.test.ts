@@ -212,6 +212,7 @@ describe('容器 Agent 装配', () => {
         ids: ['explorer', 'custom-check'],
         defs: [{ id: 'custom-check', name: '自定义核对', description: '检查实现', tools: ['read'] }],
         maxSteps: { explorer: 17 },
+        maxRetries: 6,
         model: { model: 'fallback', models: [], apiKey: 'fallback-key' },
         perIdModels: { explorer: { model: 'fast', models: [], apiKey: 'fast-key' } }
       }
@@ -224,6 +225,7 @@ describe('容器 Agent 装配', () => {
       ids: ['explorer', 'custom-check'],
       defs: [{ id: 'custom-check' }],
       maxSteps: { explorer: 17 },
+      maxRetries: 6,
       model: { model: 'fallback' },
       perIdModels: { explorer: { model: 'fast' } },
       images: { attachments: [{ name: 'diagram.png', url: imageUrl, mediaType: 'image/png' }] }

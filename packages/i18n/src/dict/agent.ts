@@ -386,6 +386,7 @@ export const AGENT: Record<string, string> = {
   '分钟': 'min',
   '（不超时）': ' (no timeout)',
   '模型请求重试': 'Model request retries',
+  '子智能体模型请求重试': 'Subagent model request retries',
   '0 = 不限；已跑完的工具步骤不会重跑': '0 = unlimited; finished tool steps are not re-run',
   '次': '',
   '（不限制）': ' (unlimited)',

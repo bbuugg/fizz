@@ -35,6 +35,7 @@ import {
   loadPluginRpcTimeoutSec,
   loadSandboxMode,
   loadSubagentIdleTimeoutSec,
+  loadSubagentMaxRetries,
   loadToolCallConcurrency,
 } from "./storage";
 import { loadPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
@@ -90,6 +91,7 @@ export const createConversationSlice: StateCreator<
     confirmTimeoutMin: loadConfirmTimeout(),
     backgroundHardTimeoutMin: loadBackgroundHardTimeout(),
     maxRetries: loadMaxRetries(),
+    subagentMaxRetries: loadSubagentMaxRetries(),
     toolCallConcurrency: loadToolCallConcurrency(),
     maxSteps: loadMaxSteps(),
     compactionMaxOutputTokens: loadCompactionMaxOutputTokens(),
