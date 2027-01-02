@@ -938,6 +938,41 @@ export const SETTINGS: Record<string, string> = {
   '代理连接正常': 'Proxy connection OK',
   '全局快捷键': 'Global shortcuts',
   '系统级生效（应用不在前台时）': 'Active system-wide even when the app is not in the foreground',
+  // 快捷键动作名
+  '用文件管理器打开工作区': 'Open workspace in file manager',
+  '切换到下一个标签': 'Switch to next tab',
+  '切换到上一个标签': 'Switch to previous tab',
+  // 外观：内置主题与标签风格
+  '中性灰 · 标准密度': 'Neutral gray · Standard density',
+  '海雾': 'Sea Mist',
+  '冷蓝灰 · 紧凑': 'Cool blue-gray · Compact',
+  '森野': 'Forest',
+  '微绿 · 衬线标题': 'Subtle green · Serif headings',
+  '暖砂': 'Warm Sand',
+  '米黄 · 纸纹 · 宽松': 'Cream · Paper texture · Spacious',
+  '暮紫': 'Dusk Plum',
+  '紫灰 · 悬浮 · 星点': 'Purple-gray · Floating · Starry accents',
+  '方角 · 等宽 · 扫描线': 'Square corners · Monospace · Scanlines',
+  '高对比': 'High Contrast',
+  '纯黑白 · 无阴影': 'Pure black and white · No shadows',
+  '极简': 'Minimal',
+  // 模型配置
+  '{count} 个模型': '{count} models',
+  '窗口是输入 + 输出的总上限；「默认」={default}。':
+    'Window is the combined input + output limit; "Default" = {default}.',
+  '由插件「{name}」注册': 'Registered by plugin "{name}"',
+  '打开插件设置查看 {name}': 'Open plugin settings for {name}',
+  '进入 {name}': 'Open {name}',
+  '上下文窗口 {size}': 'Context window {size}',
+  // 技能
+  '{count} 个位置': '{count} locations',
+  '这里列的是服务端上的目录（技能就在那台机器上）。选中的目录会加进「额外发现目录」。':
+    'Directories on the server (where skills live). Selected directories are added to "Extra discovery directories".',
+  '<目录>': '<dir>',
+  '<名字>': '<name>',
+  // 用量页
+  '近 {days} 天': 'Last {days} days',
+  '输入 {input} / 输出 {output}': 'Input {input} / Output {output}',
   '系统级全局热键，应用不在前台时也生效。':
     'System-level global hotkey; works even when the app is not in the foreground.',
   '系统代理': 'System proxy',

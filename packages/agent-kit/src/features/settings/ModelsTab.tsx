@@ -723,7 +723,9 @@ export function ModelsTab({
       {view === 'root' && (
         <SettingsGroup
           title={tr('模型')}
-          footer={tr('窗口是输入 + 输出的总上限；「默认」=' + DEFAULT_CONTEXT_WINDOW.toLocaleString() + '。')}
+          footer={tr('窗口是输入 + 输出的总上限；「默认」={default}。', {
+            default: DEFAULT_CONTEXT_WINDOW.toLocaleString()
+          })}
         >
           <SettingsRow
             title={tr('会话标题生成模型')}

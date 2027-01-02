@@ -103,7 +103,7 @@ export function SkillsTab({
    */
   const { pick, node: dirPicker } = useDirectoryPicker(
     app,
-    '这里列的是服务端上的目录（技能就在那台机器上）。选中的目录会加进「额外发现目录」。'
+    tr('这里列的是服务端上的目录（技能就在那台机器上）。选中的目录会加进「额外发现目录」。')
   )
 
   const refresh = (): void => {
@@ -235,7 +235,7 @@ export function SkillsTab({
           })}
           {skills.length === 0 && (
             <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
-              {tr('没扫到技能。在任一位置放入')} {'<目录>'}/SKILL.md {tr('后点「刷新」。')}
+              {tr('没扫到技能。在任一位置放入')} {tr('<目录>')}/SKILL.md {tr('后点「刷新」。')}
             </p>
           )}
           {skills.length > 0 && shown.length === 0 && (
@@ -336,7 +336,7 @@ export function SkillsTab({
         )}
         description={(
           <span>
-            {tr('这些目录下的')} {'<名字>'}/SKILL.md {tr('会被扫到')}
+            {tr('这些目录下的')} {tr('<名字>')}/SKILL.md {tr('会被扫到')}
           </span>
         )}
       >

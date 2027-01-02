@@ -120,7 +120,7 @@ useEffect(() => {
           }}
         >
           <RefreshCw className={cn('size-3', loading && 'animate-spin')} />
-          刷新
+          {tr('刷新')}
         </Button>
       </div>
 
@@ -143,7 +143,7 @@ onClick={() => {
                 : 'text-muted-foreground hover:bg-secondary/50 hover:text-foreground'
             )}
           >
-            近 {w} 天
+            {tr('近 {days} 天', { days: w })}
           </button>
         ))}
         {loading && <Loader2 className="size-3 animate-spin text-muted-foreground" />}
@@ -161,7 +161,7 @@ onClick={() => {
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-border/60 px-3.5 py-3">
             <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
               <Gauge className="size-3.5" />
-              合计
+              {tr('合计')}
             </span>
             <span className="text-sm font-medium">
               {summary.total.totalTokens.toLocaleString()} token
@@ -246,7 +246,10 @@ onClick={() => {
                       {compact(item.totalTokens)}
                     </span>
                     <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                      in {compact(item.inputTokens)} / out {compact(item.outputTokens)}
+                      {tr('输入 {input} / 输出 {output}', {
+                        input: compact(item.inputTokens),
+                        output: compact(item.outputTokens)
+                      })}
                     </span>
                   </div>
                 ))}
