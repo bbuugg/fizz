@@ -140,13 +140,16 @@ import {
 import type {
   PluginCatalogItem,
   PluginDescriptor,
+  PluginGitPreview,
   PluginSettingValue,
   PluginSettingView,
   PluginSettings
 } from '@fizz/plugin'
 
-/** 独立分发的插件仓库组织：只经 openExternal 打开，桌面端 file:// 下不能裸用 <a> */
-const PLUGIN_ORG_URL = 'https://github.com/fizz-plugins'
+/** 独立分发的插件仓库组织：外链经 openExternal 打开，安装 URL 由服务端白名单校验 */
+const PLUGIN_ORG = 'fizz-plugins'
+const PLUGIN_ORG_URL = `https://github.com/${PLUGIN_ORG}`
+const onlinePluginRepoUrl = (id: string): string => `${PLUGIN_ORG_URL}/${encodeURIComponent(id)}.git`
 
 /** 插件列表按标签分组的本地偏好（设备形态相关，只存本地） */
 const GROUP_BY_TAG_PREF = 'fizz.plugins.groupByTag'
@@ -1584,6 +1587,13 @@ export function PluginsPanel({
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [catalogKeyword, setCatalogKeyword] = useState('')
+  /** 在线插件目录（fizz-plugins 组织）：与随包目录分开缓存，手动刷新失败保留旧列表 */
+  const [catalogTab, setCatalogTab] = useState<'bundled' | 'online'>('online')
+  const [onlineItems, setOnlineItems] = useState<PluginCatalogItem[] | null>(null)
+  const onlineGenRef = useRef(0)
+  const [onlineLoading, setOnlineLoading] = useState(false)
+  const [onlineRefreshing, setOnlineRefreshing] = useState(false)
+  const [onlineError, setOnlineError] = useState<string | null>(null)
   /** 确认时固定本批清单，搜索词不影响「全部」的范围。 */
   const [pendingUpdates, setPendingUpdates] = useState<PluginCatalogItem[] | null>(null)
   // 后台任务安装插件：弹窗展示步骤 / 日志 / 错误，取消走 background-tasks 接口（不依赖连接断开）
@@ -1935,6 +1945,7 @@ export function PluginsPanel({
     refreshAfterInstallRef.current = () => {
       refreshSurfaces()
       void loadCatalog()
+      void loadOnlineCatalog()
     }
   })
 
@@ -2083,17 +2094,44 @@ export function PluginsPanel({
     }
   }, [api, ready])
 
+  const loadOnlineCatalog = useCallback(async (refresh = false): Promise<void> => {
+    if (!api || !ready) return
+    const gen = ++onlineGenRef.current
+    if (refresh) setOnlineRefreshing(true)
+    else {
+      setOnlineLoading(true)
+      setOnlineError(null)
+    }
+    try {
+      const result = await api.listOnlinePluginCatalog(refresh)
+      if (gen === onlineGenRef.current) setOnlineItems(result.plugins)
+    } catch (err) {
+      if (gen !== onlineGenRef.current) return
+      if (refresh) toast.error(tr('刷新在线插件列表失败：{error}', { error: messageOf(err) }))
+      else setOnlineError(messageOf(err))
+    } finally {
+      if (gen === onlineGenRef.current) {
+        setOnlineLoading(false)
+        setOnlineRefreshing(false)
+      }
+    }
+  }, [api, ready])
+
   useEffect(() => {
-    // 连接变化时先废弃旧请求；未连接时 loadCatalog 会直接返回。
+    // 连接变化时先废弃旧请求；未连接时 loadCatalog / loadOnlineCatalog 会直接返回。
     catalogGenRef.current++
     setCatalogItems(null)
     void loadCatalog()
-  }, [loadCatalog])
+    onlineGenRef.current++
+    setOnlineItems(null)
+    void loadOnlineCatalog()
+  }, [loadCatalog, loadOnlineCatalog])
 
   const openCatalogDialog = (): void => {
     setCatalogKeyword('')
     setCatalogOpen(true)
     void loadCatalog()
+    void loadOnlineCatalog()
   }
 
   /** 安装插件库中的插件：弹出安装界面走后台任务，步骤、日志、取消都在弹窗里 */
@@ -2338,11 +2376,12 @@ export function PluginsPanel({
   const hasTags = plugins.some((p) => pluginTagsOf(p).length > 0)
   const groupByTag = groupByTagPref && hasTags
   const tagGroups = groupByTag ? groupPluginsByTag(shown) : []
-  /** 插件库列表：搜索 + 按标签分组，沿用同一份本地分组偏好 */
+  /** 插件库列表：随包 / 在线按页签取，搜索 + 按标签分组沿用同一份本地分组偏好 */
+  const activeCatalogItems = catalogTab === 'online' ? onlineItems : catalogItems
   const catalogQuery = catalogKeyword.trim().toLowerCase()
-  const catalogFiltered = catalogItems
+  const catalogFiltered = activeCatalogItems
     ? catalogQuery
-      ? catalogItems.filter((item) =>
+      ? activeCatalogItems.filter((item) =>
           [
             pluginNameOf(item.i18n, item.name),
             item.id,
@@ -2350,9 +2389,9 @@ export function PluginsPanel({
             ...pluginTagsOf(item)
           ].some((field) => field.toLowerCase().includes(catalogQuery))
         )
-      : catalogItems
+      : activeCatalogItems
     : []
-  const catalogHasTags = (catalogItems ?? []).some((item) => pluginTagsOf(item).length > 0)
+  const catalogHasTags = (activeCatalogItems ?? []).some((item) => pluginTagsOf(item).length > 0)
   const catalogGroupByTag = groupByTagPref && catalogHasTags
   const catalogTagGroups = catalogGroupByTag ? groupPluginsByTag(catalogFiltered) : []
   /** 安装落盘目录（用户级可写根），供组名右侧「打开安装位置」打开 */
@@ -2928,6 +2967,7 @@ export function PluginsPanel({
     refreshSurfaces()
     void load()
     void loadCatalog()
+    void loadOnlineCatalog()
   }
   const installDisabled = loading || !ready || installing
   const installMenuContent = (
@@ -3268,8 +3308,8 @@ export function PluginsPanel({
     )
   }
 
-  /** 插件库条目卡片（平铺与分组共用） */
-  const renderCatalogCard = (item: PluginCatalogItem): React.ReactNode => (
+  /** 插件库条目卡片（平铺与分组共用）：在线条目复用 Git 安装确认与后台任务 */
+  const renderCatalogCard = (item: PluginCatalogItem, online = false): React.ReactNode => (
     <li
       key={item.id}
       className="flex min-w-0 items-start gap-3 rounded-lg border border-border/60 bg-card p-3"
@@ -3311,7 +3351,14 @@ export function PluginsPanel({
           variant={item.installed ? 'outline' : 'secondary'}
           className="shrink-0"
           disabled={(item.installed && !item.updateAvailable) || busy || !ready}
-          onClick={() => setPendingInstall({ kind: 'catalog', item })}
+          onClick={() => {
+            if (!online) {
+              setPendingInstall({ kind: 'catalog', item })
+              return
+            }
+            const preview: PluginGitPreview = { ...item, revision: '', previewId: '' }
+            setPendingInstall({ kind: 'git', url: onlinePluginRepoUrl(item.id), preview, revision: '', previewId: '' })
+          }}
         >
           {item.updateAvailable ? tr('更新') : item.installed ? tr('已安装') : tr('安装')}
         </Button>
@@ -3662,10 +3709,30 @@ export function PluginsPanel({
           <DialogHeader className="shrink-0 px-4 pt-4 pb-3 pr-12">
             <DialogTitle>{tr('从插件库安装')}</DialogTitle>
             <DialogDescription>
-              {tr('列出随产品分发的 plugins 目录里的插件，选中后才会安装到本机并启用。')}
+              {catalogTab === 'online'
+                ? tr('列出 fizz-plugins 组织分发的插件，选中后从 GitHub 安装到本机并启用。')
+                : tr('列出随产品分发的 plugins 目录里的插件，选中后才会安装到本机并启用。')}
             </DialogDescription>
           </DialogHeader>
           <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-1.5">
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant={catalogTab === 'bundled' ? 'secondary' : 'outline'}
+                onClick={() => setCatalogTab('bundled')}
+              >
+                {tr('随包插件')}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={catalogTab === 'online' ? 'secondary' : 'outline'}
+                onClick={() => setCatalogTab('online')}
+              >
+                {tr('在线插件')}
+              </Button>
+            </div>
             <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -3707,6 +3774,20 @@ export function PluginsPanel({
                 {tr('按标签分组')}
               </Button>
             )}
+            {catalogTab === 'online' && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={onlineLoading || onlineRefreshing}
+                title={tr('刷新在线插件列表')}
+                aria-label={tr('刷新在线插件列表')}
+                onClick={() => void loadOnlineCatalog(true)}
+              >
+                <RotateCw className={cn('size-3.5', onlineRefreshing && 'animate-spin')} />
+                {tr('刷新列表')}
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -3718,23 +3799,25 @@ export function PluginsPanel({
             </Button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            {catalogLoading && !catalogItems ? (
+            {(catalogTab === 'online' ? onlineLoading && !onlineItems : catalogLoading && !catalogItems) ? (
               <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
-                {tr('正在加载插件库…')}
+                {catalogTab === 'online' ? tr('正在加载在线插件…') : tr('正在加载插件库…')}
               </div>
-            ) : catalogError && !catalogItems ? (
+            ) : (catalogTab === 'online' ? onlineError && !onlineItems : catalogError && !catalogItems) ? (
               <div className="space-y-3 py-8 text-center">
                 <p className="text-xs text-muted-foreground">
-                  {tr('读取插件失败：{error}', { error: catalogError })}
+                  {tr(catalogTab === 'online' ? '读取在线插件列表失败：{error}' : '读取插件失败：{error}', {
+                    error: (catalogTab === 'online' ? onlineError : catalogError) ?? ''
+                  })}
                 </p>
-                <Button size="sm" variant="outline" onClick={() => void loadCatalog()}>
+                <Button size="sm" variant="outline" onClick={() => void (catalogTab === 'online' ? loadOnlineCatalog() : loadCatalog())}>
                   {tr('重试')}
                 </Button>
               </div>
-            ) : !catalogItems?.length ? (
+            ) : !activeCatalogItems?.length ? (
               <p className="py-10 text-center text-xs text-muted-foreground">
-                {tr('插件库中没有可安装的插件')}
+                {catalogTab === 'online' ? tr('在线插件列表为空') : tr('插件库中没有可安装的插件')}
               </p>
             ) : catalogFiltered.length === 0 ? (
               <p className="py-10 text-center text-xs text-muted-foreground">
@@ -3753,14 +3836,14 @@ export function PluginsPanel({
                       </span>
                     </div>
                     <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-                      {group.plugins.map(renderCatalogCard)}
+                      {group.plugins.map((item) => renderCatalogCard(item, catalogTab === 'online'))}
                     </ul>
                   </section>
                 ))}
               </div>
             ) : (
               <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-                {catalogFiltered.map(renderCatalogCard)}
+                {catalogFiltered.map((item) => renderCatalogCard(item, catalogTab === 'online'))}
               </ul>
             )}
           </div>

@@ -2177,6 +2177,9 @@ export function createApi(
     /** 离线插件库及安装状态。 */
     listPluginCatalog: () =>
       request<{ plugins: PluginCatalogItem[] }>("/api/plugins/catalog"),
+    /** 在线插件目录（fizz-plugins 组织）；refresh 强制重新拉取远端列表。 */
+    listOnlinePluginCatalog: (refresh = false) =>
+      request<{ plugins: PluginCatalogItem[] }>(`/api/plugins/registry${refresh ? "?refresh=1" : ""}`),
     /** Git 安装前只读预检：结果经后台任务详情的 result 返回，不执行插件或 npm。 */
     startPluginGitPreview: (taskId: string, url: string) =>
       request<{ taskId: string }>("/api/plugins/install-task", {

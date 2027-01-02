@@ -1,0 +1,143 @@
+/**
+ * 在线插件目录：从 `fizz-plugins` GitHub 组织发现公开插件，复用 `PluginCatalogItem`
+ * 与 `source: 'git'` 安装链路。服务端统一缓存，客户端刷新失败时保留旧列表不清除。
+ */
+import type { PluginCatalogItem } from '@fizz/plugin'
+import { discoverServerPlugins } from './plugin-roots'
+import { isNewerPluginVersion } from './plugin-catalog'
+
+const ORG = 'fizz-plugins'
+const REPOS_API = `https://api.github.com/orgs/${ORG}/repos?per_page=100&type=public`
+const RAW_BASE = `https://raw.githubusercontent.com/${ORG}`
+const CACHE_TTL_MS = 15 * 60 * 1000
+const FETCH_TIMEOUT_MS = 8000
+const CONCURRENCY = 6
+const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const BRANCH_RE = /^[A-Za-z0-9._/-]{1,100}$/
+const ICON_MIME: Record<string, string> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon'
+}
+
+interface OrgRepo {
+  name: string
+  default_branch?: string
+  archived?: boolean
+  fork?: boolean
+}
+
+interface Manifest {
+  id?: string
+  name?: string
+  description?: string
+  version?: string
+  tags?: string[]
+  icon?: string
+  i18n?: PluginCatalogItem['i18n']
+}
+
+let cache: { items: PluginCatalogItem[]; fetchedAt: number } | null = null
+let inflight: Promise<PluginCatalogItem[]> | null = null
+
+async function fetchBytes(url: string, maxBytes = 256 * 1024): Promise<Buffer> {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    headers: { Accept: 'application/vnd.github+json' }
+  })
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${url}`)
+  const bytes = Buffer.from(await response.arrayBuffer())
+  if (bytes.byteLength > maxBytes) throw new Error(`响应过大：${url}`)
+  return bytes
+}
+
+async function fetchText(url: string, maxBytes = 256 * 1024): Promise<string> {
+  return (await fetchBytes(url, maxBytes)).toString('utf8')
+}
+
+async function mapWithLimit<T, R>(items: T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let cursor = 0
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++
+      results[index] = await map(items[index])
+    }
+  }))
+  return results
+}
+
+async function loadIcon(repo: string, branch: string, icon: string | undefined): Promise<string | undefined> {
+  // 远端清单的 icon 必须是插件根目录内的相对文件名，不接受 data URI 或外部 URL
+  if (!icon || !/^[A-Za-z0-9._-]{1,80}$/.test(icon)) return undefined
+  const dot = icon.lastIndexOf('.')
+  const mime = dot < 0 ? undefined : ICON_MIME[icon.slice(dot).toLowerCase()]
+  if (!mime) return undefined
+  try {
+    const url = `${RAW_BASE}/${repo}/${encodeURIComponent(branch)}/${icon}`
+    const bytes = await fetchBytes(url, 48 * 1024)
+    const uri = mime === 'image/svg+xml'
+      ? `data:image/svg+xml,${encodeURIComponent(bytes.toString('utf8'))}`
+      : `data:${mime};base64,${bytes.toString('base64')}`
+    return uri.length <= 64_000 ? uri : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function loadRepoItem(repo: OrgRepo, installed: Map<string, string>): Promise<PluginCatalogItem | null> {
+  if (!REPO_NAME_RE.test(repo.name) || repo.archived || repo.fork) return null
+  const branch = repo.default_branch ?? 'main'
+  if (!BRANCH_RE.test(branch)) return null
+  let manifest: Manifest
+  try {
+    manifest = JSON.parse(await fetchText(`${RAW_BASE}/${repo.name}/${encodeURIComponent(branch)}/plugin.json`)) as Manifest
+  } catch {
+    return null
+  }
+  // 清单 id 必须与仓库名一致，否则「点安装」会装错仓库
+  if (manifest.id !== repo.name || !manifest.name) return null
+  const installedVersion = installed.get(manifest.id)
+  const icon = await loadIcon(repo.name, branch, manifest.icon)
+  return {
+    id: manifest.id,
+    name: manifest.name,
+    ...(manifest.description ? { description: manifest.description } : {}),
+    ...(manifest.version ? { version: manifest.version } : {}),
+    ...(manifest.tags ? { tags: manifest.tags } : {}),
+    ...(manifest.i18n ? { i18n: manifest.i18n } : {}),
+    ...(icon ? { icon } : {}),
+    installed: Boolean(installedVersion),
+    ...(installedVersion ? { installedVersion } : {}),
+    updateAvailable: isNewerPluginVersion(manifest.version, installedVersion)
+  }
+}
+
+async function fetchOnlineCatalog(): Promise<PluginCatalogItem[]> {
+  const repos = JSON.parse(await fetchText(REPOS_API)) as OrgRepo[]
+  if (!Array.isArray(repos)) throw new Error('组织仓库列表格式不正确')
+  const installed = new Map((await discoverServerPlugins()).map(item => [item.id, item.manifest?.version]))
+  const items = await mapWithLimit(repos, CONCURRENCY, repo => loadRepoItem(repo, installed))
+  return items.filter((item): item is PluginCatalogItem => item !== null)
+    .sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** `refresh` 强制重新拉取；普通请求在缓存有效期内直接复用，失败时回退到上次成功的缓存。 */
+export async function listOnlinePluginCatalog(opts: { refresh?: boolean } = {}): Promise<PluginCatalogItem[]> {
+  if (!opts.refresh && cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) return cache.items
+  if (inflight) return inflight
+  inflight = fetchOnlineCatalog().then(items => {
+    cache = { items, fetchedAt: Date.now() }
+    return items
+  }).finally(() => { inflight = null })
+  try {
+    return await inflight
+  } catch (err) {
+    if (!opts.refresh && cache) return cache.items
+    throw err
+  }
+}
