@@ -80,7 +80,7 @@ import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { DropLine, useRowDrop, type DragItem } from '@fizz/agent-kit/shared/lib/group-dnd'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { ROW_ACTION_CLASS } from '@fizz/agent-kit/shared/components/RowAction'
-import type { ScriptEntry, ScriptGroup } from '@fizz/contracts/types'
+import type { ScriptEntry, ScriptGroup } from '@fizz/workspace/script-types'
 
 /** react-dnd 拖拽类型：脚本与分组各一种，落点按类型分别处理 */
 const DND_SCRIPT = 'script-item'

@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import '@fizz/agent-kit/features/chat/chat-find.css'
 import { matchTextChunks, searchMessages, type MessageSearchHit } from '@fizz/agent-kit/shared/lib/message-search'
 import { isPanelFindKey } from '@fizz/agent-kit/shared/lib/panel-find-shortcut'

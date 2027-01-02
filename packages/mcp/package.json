@@ -14,6 +14,10 @@
     "./types": {
       "types": "./src/types.ts",
       "default": "./src/types.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
     }
   },
   "files": [
@@ -23,7 +27,6 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@fizz/contracts": "*",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "zod": "^4.6.7",
     "@fizz/plugin": "*"

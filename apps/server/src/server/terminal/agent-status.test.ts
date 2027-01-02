@@ -1,6 +1,6 @@
 /** 钉住终端 CLI agent 身份注入、hook token 校验、hook / OSC 7501 状态更新与退出收尾。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TerminalAgentStatus } from '@fizz/contracts'
+import type { TerminalAgentStatus } from '@fizz/workspace/terminal-agent'
 
 const mocks = vi.hoisted(() => ({
   tokens: new Map<string, string>(),

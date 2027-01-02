@@ -79,14 +79,7 @@ import { tunnelName, tunnelSummary } from '@fizz/agent-kit/features/tunnels/tunn
 import { getToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import type {
-  HostConfig,
-  SshHostConfig,
-  SshTunnel,
-  SshTunnelInput,
-  SshTunnelRuntime,
-  SshTunnelType
-} from '@fizz/contracts/types'
+import type { HostConfig, SshHostConfig, SshTunnel, SshTunnelInput, SshTunnelRuntime, SshTunnelType } from '@fizz/workspace/host-types'
 
 /** 回环地址：默认绑定，且是**唯一**不需要二次确认的选择 */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost'])

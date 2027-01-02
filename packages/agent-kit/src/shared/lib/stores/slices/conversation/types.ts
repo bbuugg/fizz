@@ -2,22 +2,18 @@
  * 对话 slice 的类型真源：每会话的「对话现场」（`ConvSlice`）、草稿 ACP 档位，
  * 以及整块 `ConversationSlice`（store 上暴露的字段与方法签名）。纯类型，运行时零成本。
  */
-import type { AgentBackend, AgentChatMessage, AgentConfirmRequest, AgentConversation, AiPermissionMode, AiReasoningEffort, AskFollowupRequest, UploadFileRef } from "@fizz/contracts/types"
+import type { AgentBackend, AiPermissionMode, AiReasoningEffort } from "@fizz/workspace/model-settings"
+import type { AgentChatMessage, UploadFileRef } from "@fizz/workspace/message-types"
+import type { AgentConfirmRequest, AskFollowupRequest } from "@fizz/agent/types"
+import type { AgentConversation } from "@fizz/workspace/conversation-types"
 import type { ChatStreamFrame } from "@fizz/agent"
 import type { ConversationHistoryResult } from "@fizz/workspace";
-import type {
-  AcpConfigOptionState,
-  AcpModesState,
-  AcpPermissionMode,
-  AcpThoughtLevelState,
-  AskFollowupAnswer,
-  CommandSandboxMode,
-  AgentTarget,
-  ConversationSubagentEvent,
-  ConversationSubagentSettledEvent,
-  QueuedMessage,
-} from "@fizz/contracts/types";
-import { type BrowserSettings } from "@fizz/contracts";
+import type { AcpConfigOptionState, AcpModesState, AcpPermissionMode, AcpThoughtLevelState } from "@fizz/acp/session-types";
+import type { AskFollowupAnswer } from "@fizz/agent/types";
+import type { CommandSandboxMode, AgentTarget } from "@fizz/workspace/model-settings";
+import type { ConversationSubagentEvent, ConversationSubagentSettledEvent } from "@fizz/agent/event-types";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
+import type { BrowserSettings } from "@fizz/workspace/browser-types";
 import type { LiveTpsState } from "../../../live-tps";
 
 export type { QueuedMessage };

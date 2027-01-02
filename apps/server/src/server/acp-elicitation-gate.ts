@@ -14,12 +14,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { AcpElicitationReply, AcpElicitationRequest } from '@fizz/acp'
-import type {
-  AskFollowupAnswer,
-  AskFollowupRequest,
-  FollowupOption,
-  FollowupQuestion
-} from '@fizz/contracts/types'
+import type { AskFollowupAnswer, AskFollowupRequest, FollowupOption, FollowupQuestion } from '@fizz/agent/types'
 import { emit, type ChatRun } from './chat-run'
 import { releaseFollowupsFor } from './followup-gate'
 import { emitServerEvent, pendingFollowups } from './state'

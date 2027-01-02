@@ -1,5 +1,5 @@
 /** 跨 Agent 的有界交接。结构化历史优先；文本仅是明确标注的历史资料，不伪造工具调用。 */
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { buildHandoff } from './handoff-context'
 
 /** 只对明确的「会话不存在 / 方法不支持」重建；busy、鉴权、断连等结果未知时拒绝猜测。 */

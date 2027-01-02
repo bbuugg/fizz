@@ -50,7 +50,7 @@ import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { HostConfig, HostKind, SshAuthType, SshCharset, SshHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, HostKind, SshAuthType, SshCharset, SshHostConfig } from '@fizz/workspace/host-types'
 import {
   DEFAULT_SSH_PORT,
   hostSummary,

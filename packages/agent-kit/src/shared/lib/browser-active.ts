@@ -6,7 +6,7 @@
  * SSE `tool-result` 的工具名判断该不该弹出浏览器面板。服务端在浏览器 MCP
  * 真正执行成功后广播 `browser:active`，这里只负责挑会话 id。
  */
-import type { ServerEvent } from '@fizz/contracts/types'
+import type { ServerEvent } from '@fizz/agent/event-types'
 
 export function browserActiveConversationId(event: ServerEvent): string | undefined {
   return event.type === 'browser:active' ? event.conversationId : undefined

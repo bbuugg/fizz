@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from './workspace-types'
 import {
   conversationRootFor,
   fallbackConversationRoot,

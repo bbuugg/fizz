@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Cloud, FileCode2, Folder, Loader2, MessageSquare, SquareTerminal } from 'lucide-react'
 import { CommandGroup, CommandItem } from '@fizz/ui/command'
-import type { PaletteResult, PaletteResultItem } from '@fizz/contracts'
+import type { PaletteResult, PaletteResultItem } from '@fizz/plugin/plugin-palette'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { getLanguage } from '@fizz/i18n'
 import { cachePaletteResult, paletteContextId, paletteItemKey, paletteMatches, paletteSearchQueue, searchPaletteTree, type PaletteProvider, type PaletteResultCache } from '@fizz/agent-kit/shared/lib/palette-data'

@@ -12,3 +12,6 @@ export * from './protocol'
 export * from './handoff'
 export * from './log'
 export * from './api-types'
+
+export * from './session-types'
+export * from './identity'

@@ -7,7 +7,7 @@
  * - 自动模式下有已配置的服务端服务却用了浏览器 → 桌面端（没有 Web Speech）直接不可用。
  */
 import { describe, expect, it } from 'vitest'
-import type { SpeechProviderInfo } from '@fizz/contracts'
+import type { SpeechProviderInfo } from '@fizz/plugin/speech'
 import { resolveVoiceEngine, voiceEngineNoneMessage } from './select'
 
 function provider(

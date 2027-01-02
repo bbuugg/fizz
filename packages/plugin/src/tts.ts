@@ -138,3 +138,10 @@ export interface TtsSynthesizeResult {
   format: string
   audioBase64: string
 }
+
+/** 拼一个语音合成 provider 的 REST 路径（与 `speechProviderPath` 同款） */
+/** 拼一个语音合成 provider 的 REST 路径（与 `speechProviderPath` 同款） */
+export function ttsProviderPath(id: string, suffix?: string): string {
+  const base = `/api/tts/providers/${encodeURIComponent(id)}`;
+  return suffix ? `${base}/${suffix}` : base;
+}

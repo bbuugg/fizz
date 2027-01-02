@@ -10,8 +10,8 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import { GitBranch, Loader2 } from 'lucide-react'
-import type { AgentWorkspace } from '@fizz/contracts/types'
-import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/api'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import { WORKTREE_IDENTIFIER_RE } from '@fizz/git/worktree-id'
 import { Button } from '@fizz/ui/button'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage'

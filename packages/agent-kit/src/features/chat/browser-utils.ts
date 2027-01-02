@@ -1,5 +1,5 @@
 /** 仅存本次面板使用的交互信息。网址记录不保存凭据、查询参数或片段。 */
-import type { BrowserBox, BrowserDisplay, BrowserInputEvent } from '@fizz/contracts'
+import type { BrowserBox, BrowserDisplay, BrowserInputEvent } from '@fizz/workspace/browser-types'
 
 export function addressTarget(value: string) {
   const s = value.trim()

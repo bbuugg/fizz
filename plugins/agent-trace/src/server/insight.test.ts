@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceEvent } from '@fizz/plugin/agent-trace'
 import type { SessionMessageFact } from '@fizz/plugin'
 import { TraceTimingTracker, summarizeTimingBreakdown } from './timing'
 import { buildDashboard, dayKeyOf, startOfLocalDay, type ConversationBrief } from './insight'

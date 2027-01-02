@@ -28,7 +28,6 @@
     "@fizz/agent-kit": "*",
     "@fizz/capacitor-app-updater": "file:./plugins/app-updater",
     "@fizz/capacitor-local-runtime": "file:./plugins/local-runtime",
-    "@fizz/contracts": "*",
     "@fizz/shells": "*",
     "@fizz/ui-tokens": "*",
     "@shadcn/react": "^0.3.1",

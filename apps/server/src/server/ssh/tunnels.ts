@@ -37,12 +37,7 @@
  */
 import net from 'node:net'
 import type { ClientChannel, TcpConnectionDetails } from 'ssh2'
-import type {
-  SshTunnel,
-  SshTunnelRuntime,
-  SshTunnelStatus,
-  SshTunnelsSnapshot
-} from '@fizz/contracts/types'
+import type { SshTunnel, SshTunnelRuntime, SshTunnelStatus, SshTunnelsSnapshot } from '@fizz/workspace/host-types'
 import { appLog } from '@fizz/workspace'
 import { connectWithJumps, type ConnectedChain } from './connect'
 import { domain, markDirty } from '../state'

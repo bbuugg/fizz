@@ -2,7 +2,7 @@
 import { constants, promises as fs } from 'node:fs'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { Transform } from 'node:stream'
-import type { FmExtractOptions } from '@fizz/contracts'
+import type { FmExtractOptions } from '@fizz/workspace/archive'
 
 export const MAX_ARCHIVE_ENTRIES = 100_000
 export const MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024

@@ -2,7 +2,7 @@
  * action 层：queue。叶子层 —— action 之间只通过 `get().xxx()` 互相调用，
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  */
-import type { QueuedMessage } from "@fizz/contracts/types";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
 import { ApiError } from "@fizz/agent-client/api";
 import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";

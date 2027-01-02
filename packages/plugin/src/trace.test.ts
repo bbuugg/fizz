@@ -1,7 +1,7 @@
 /** 防回归：追踪不能阻塞生成、泄露凭据或把并发工具混为一条；队列过载必须有界可见。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emitTrace, flushTrace, sanitizeTraceData, subscribeTrace } from './trace'
-import type { AgentTraceBatch } from '@fizz/contracts'
+import type { AgentTraceBatch } from './agent-trace'
 const target = { conversationId: 'c', requestId: 'r', workspaceId: 'w' }
 const disposers: Array<() => void> = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); vi.useRealTimers() })

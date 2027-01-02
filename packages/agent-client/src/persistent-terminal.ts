@@ -1,4 +1,4 @@
-import { TERMINAL_WS_PATH, sshTerminalWsPath } from '@fizz/contracts/api'
+import { TERMINAL_WS_PATH, sshTerminalWsPath } from '@fizz/workspace/terminal-paths'
 import type { SshConnectProgress, TerminalServerMessage } from '@fizz/workspace'
 import type { TerminalOpenOptions, TerminalProcess, WorkbenchSocket } from './host'
 import { createManagedSocket } from './managed-socket'

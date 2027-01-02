@@ -14,7 +14,7 @@
  *    引擎里，该有按钮就有。别按「手机包」身份写死 —— 同一份产物两种运行环境都要用；
  * 4. 不注册 Service Worker（见 `app/client-root.tsx`）。
  */
-import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 import type { Connection } from '@fizz/agent-client/api'
 import { getServerBaseOverride, type AgentHost } from '@fizz/agent-client/host'
 import { isNativeShell } from '@fizz/agent-kit/shared/lib/native-notify'

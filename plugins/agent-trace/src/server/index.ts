@@ -9,7 +9,7 @@
  * 设置项只在 `plugin.json` 的静态 `settings` 声明。
  * 所有洞察口径（Token 汇总、缓存命中率、分段耗时、模型计价、项目与会话排行）都在本插件内计算。
  */
-import type { AgentTraceBatch, AgentTraceCapture } from '@fizz/contracts'
+import type { AgentTraceBatch, AgentTraceCapture } from '@fizz/plugin/agent-trace'
 import { TraceStore } from './store'
 import { PriceBook } from './pricing'
 import { buildDashboard, startOfLocalDay, type ConversationBrief, type WorkspaceBrief } from './insight'

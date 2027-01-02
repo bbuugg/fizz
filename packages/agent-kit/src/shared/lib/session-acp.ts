@@ -1,5 +1,5 @@
 /** ACP 配置的会话视图。默认控制当前回合；传入模型选择器正在展示的 agent 时编辑下一轮。 */
-import type { AcpPermissionMode } from '@fizz/contracts/types'
+import type { AcpPermissionMode } from '@fizz/acp/session-types'
 import type { AgentStore } from './stores/agent-store'
 import type { ChatTarget, DraftAcpState } from './stores/slices/conversation/types'
 import { itemById } from './list-index'

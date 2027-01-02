@@ -20,7 +20,7 @@ import { Loader2 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { WorkspaceSettingsPage, type WorkspaceSettingsPageProps } from './WorkspaceSettingsPage'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { WorkspaceDeleteInput } from '@fizz/workspace'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 

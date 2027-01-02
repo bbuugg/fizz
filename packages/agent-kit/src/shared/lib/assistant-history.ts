@@ -23,8 +23,8 @@
  * - 整份 JSON 超过 {@link MAX_CHARS} 就先丢老会话、再对半砍最新那份的消息。
  * 任何一步失败（配额满 / 隐私模式禁用 storage）都只静默放弃落盘 —— 内存里的现场不受影响。
  */
-import { normalizeHistoryMessages } from '@fizz/contracts/types'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import { normalizeHistoryMessages } from '@fizz/workspace/message-parts'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 
 /** 会话池存档 */
 const STORAGE_KEY = 'fizz.agent.assistant.conversations.v2'

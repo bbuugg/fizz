@@ -3,11 +3,7 @@
  * 命中汇总 / 截断旗子 / 搜索起点透传也不能被后续重构悄悄改掉。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type {
-  WorkspaceBackend,
-  WorkspaceSearchFile,
-  WorkspaceSearchOptions
-} from '@fizz/contracts/workspace'
+import type { WorkspaceBackend, WorkspaceSearchFile, WorkspaceSearchOptions } from '@fizz/workspace/workspace'
 import { CONTENT_SEARCH_LIMIT, searchWorkspaceContent } from './workspace-content-search'
 
 type FakeFile = { file: string; hits: Array<{ line: number; text: string }> }

@@ -9,7 +9,7 @@
  * ripgrep 与 `find` 全部 mock：单测里不 spawn 真实进程、不碰真实磁盘。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/workspace/workspace'
 import { ripgrepListFiles } from '@fizz/tools'
 import { searchWorkspaceFiles } from './workspace-file-search'
 import {

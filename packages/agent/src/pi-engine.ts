@@ -1,7 +1,7 @@
 /** Pi 负责模型请求、步骤调度与上下文策略；Fizz 保留配置、权限、安全边界和持久化。
  * 整轮共用一个内存会话，由 Pi 原生重试与插话队列推进，绝不发现 ~/.pi、项目扩展或 Pi 自带的本地工具。
  */
-import { assistantSliceId } from '@fizz/contracts/api'
+import { assistantSliceId } from '@fizz/workspace/message-parts'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,8 @@ import {
   type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, SettingsManager,
   type ExtensionFactory, type LoadExtensionsResult, type ResourceLoader, type ToolDefinition
 } from '@earendil-works/pi-coding-agent'
-import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from './types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { piCompactionPolicy, piContextMeasurement, piHistory, type PiSessionState } from './pi-history'
 import { installedPiExtensions } from './pi-extensions'
 import { piTransport } from './pi-transport'

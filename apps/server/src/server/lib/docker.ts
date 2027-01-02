@@ -25,11 +25,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import Docker from 'dockerode'
-import {
-  DEFAULT_DOCKER_CONNECTION_SETTINGS,
-  normalizeDockerConnectionSettings,
-  type DockerConnectionSettings
-} from '@fizz/contracts'
+import { DEFAULT_DOCKER_CONNECTION_SETTINGS, normalizeDockerConnectionSettings, type DockerConnectionSettings } from '@fizz/workspace/docker-connection'
 
 // ---------- 连接 ----------
 

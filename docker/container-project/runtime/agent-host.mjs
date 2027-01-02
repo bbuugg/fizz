@@ -20,7 +20,7 @@
  * ⚠️ **本文件是独立 mjs、不在 `@fizz/*` 的构建里**，所以：
  *  - 它**不能** `import '@fizz/...'`，只 `import` 同目录的 `runtime.mjs`（bundle 产物）
  *    与 Node 内置模块；
- *  - `PROTOCOL_VERSION` 只能是与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION`
+ *  - `PROTOCOL_VERSION` 只能是与 `@fizz/workspace/container-types` 的 `CONTAINER_PROTOCOL_VERSION`
  *    **同值的字面量** —— 改一处必须改两处（宿主握手时会比对，不一致直接报重建容器）。
  */
 import { createServer } from 'node:http'
@@ -42,7 +42,7 @@ import {
 const PORT = Number(process.env.PORT ?? 8080)
 /** 运行环境 id（各 env Dockerfile 的 `ENV FIZZ_CONTAINER_ENV=<id>` 设进来） */
 const ENV_ID = process.env.FIZZ_CONTAINER_ENV ?? 'unknown'
-/** ⚠️ 必须与 `@fizz/contracts` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
+/** ⚠️ 必须与 `@fizz/workspace/container-types` 的 `CONTAINER_PROTOCOL_VERSION` 同值 */
 const PROTOCOL_VERSION = 9
 /** 工作区挂载点（固定，不用环境变量传三遍） */
 const WORKSPACE = '/workspace'

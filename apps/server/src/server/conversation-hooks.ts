@@ -20,7 +20,7 @@
  */
 import { withPluginCallContext, type PluginCallContext } from '@fizz/plugin'
 import { appLog } from '@fizz/workspace'
-import type { ServerEvent } from '@fizz/contracts/types'
+import type { ServerEvent } from '@fizz/agent/event-types'
 import {
   conversationHookDispatch,
   type ConversationHookWorkspace

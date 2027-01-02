@@ -1,6 +1,6 @@
 /** AI 文本段完成后的自动朗读触发器；初次挂载历史消息时不追播。 */
 import { useEffect, useRef } from 'react'
-import { TTS_NONE_PROVIDER_ID } from '@fizz/contracts'
+import { TTS_NONE_PROVIDER_ID } from '@fizz/plugin/tts'
 import { usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { enqueueAutoReadAloud } from './auto-read-aloud'
 

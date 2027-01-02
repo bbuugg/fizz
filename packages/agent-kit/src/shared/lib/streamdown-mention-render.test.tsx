@@ -15,7 +15,7 @@ import { Streamdown, defaultRehypePlugins } from 'streamdown'
 import { MentionChipElement } from '@fizz/agent-kit/features/chat/file-mentions'
 import { MessageResponse } from '@fizz/agent-kit/shared/ai-elements/message'
 import { WorkspaceFileOpenerProvider } from '@fizz/agent-kit/features/files/open-file'
-import { quoteLinkOf } from '@fizz/contracts/quote-pointer'
+import { quoteLinkOf } from '@fizz/agent/quote-pointer'
 import { mentionChipsPlugin } from './streamdown-mentions'
 
 function render(text: string, withOpener = true, production = false): string {

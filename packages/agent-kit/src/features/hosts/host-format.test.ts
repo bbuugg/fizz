@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { hostPaletteFields, hostSummary, parseKeepaliveInput, parsePortInput } from './host-format'
-import type { HostConfig } from '@fizz/contracts/types'
+import type { HostConfig } from '@fizz/workspace/host-types'
 
 function sshHost(overrides: Partial<Record<string, unknown>> = {}): HostConfig {
   return {

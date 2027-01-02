@@ -3,18 +3,7 @@
 import { open } from 'node:fs/promises'
 import type { CDPSession, Download, FileChooser, Page, Request, Response } from 'playwright'
 import { networkBody, networkDetail } from './network'
-import {
-  BROWSER_DOWNLOAD_CHUNK_BYTES,
-  BROWSER_DOWNLOAD_MAX_BYTES,
-  BROWSER_UPLOAD_CHUNK_BYTES,
-  BROWSER_UPLOAD_MAX_BYTES,
-  type BrowserCommand,
-  type BrowserDisplay,
-  type BrowserDownload,
-  type BrowserLog,
-  type BrowserNetworkEntry,
-  type BrowserResult
-} from '@fizz/contracts'
+import { BROWSER_DOWNLOAD_CHUNK_BYTES, BROWSER_DOWNLOAD_MAX_BYTES, BROWSER_UPLOAD_CHUNK_BYTES, BROWSER_UPLOAD_MAX_BYTES, type BrowserCommand, type BrowserDisplay, type BrowserDownload, type BrowserLog, type BrowserNetworkEntry, type BrowserResult } from '@fizz/workspace/browser-types'
 
 declare const window: { find(text: string, sensitive: boolean, backward: boolean, wrap: boolean): boolean }
 

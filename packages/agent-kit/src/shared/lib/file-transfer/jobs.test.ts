@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { AgentApi } from '@fizz/agent-client/api'
-import { FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/api'
+import { FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/workspace/upload'
 import { createLocalBrowserSource } from '@fizz/agent-kit/features/file-manager/local-browser-source'
 import type { AgentStore } from '../stores/agent-store'
 import { createTransferSlice, retainRecent } from '../stores/slices/transfer'

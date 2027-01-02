@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 /** 最多保留的运行时数量；超出按最近最少使用淘汰并释放。 */
 const MAX_SHARED_RUNTIMES = 8

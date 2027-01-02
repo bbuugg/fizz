@@ -199,3 +199,17 @@ export function decodeSpeechPcm(bytes: Uint8Array): Float32Array {
 export function encodeSpeechPcm(pcm: Float32Array): Uint8Array {
   return new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength).slice()
 }
+
+/** 拼一个语音 provider 的 REST 路径（id 形如 `plugin:<pluginId>:<id>`，必须整段编码）。 */
+/**
+ * 拼一个语音 provider 的 REST 路径（id 形如 `plugin:<pluginId>:<id>`，必须整段编码）。
+ *
+ * 调用点共用这一份（web 端 api / 设置页 / 服务端路由），免得哪一处忘了 encode
+ * 就把 id 里的 `:` 拆成多段路径。
+ *
+ * @param suffix 追加的子路径（`'test'` → `…/providers/<id>/test`）
+ */
+export function speechProviderPath(id: string, suffix?: string): string {
+  const base = `/api/speech/providers/${encodeURIComponent(id)}`;
+  return suffix ? `${base}/${suffix}` : base;
+}

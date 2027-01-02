@@ -1,4 +1,4 @@
-import type { CreateOrchestrationRunInput } from '@fizz/contracts'
+import type { CreateOrchestrationRunInput } from '@fizz/workspace/orchestration'
 import { createOrchestrationRun } from '@/lib/server/orchestration'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

@@ -40,7 +40,7 @@
  */
 import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { createLocalBackend } from './backend'
 import { summarizeLongOutput } from './output-log'
 import { browserRuntimeInfo } from './playwright-browsers'

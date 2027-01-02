@@ -29,11 +29,8 @@
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Check, ChevronDown, Loader2, Play, RefreshCw, Square } from 'lucide-react'
-import type {
-  AgentWorkspace,
-  ContainerProjectsSnapshot,
-  ContainerProjectState
-} from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { ContainerProjectsSnapshot, ContainerProjectState } from '@fizz/workspace/container-types'
 import { Button } from '@fizz/ui/button'
 import { SpinnerButton } from '@fizz/ui/spinner-button'
 import { useStateSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'

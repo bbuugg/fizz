@@ -10,7 +10,7 @@
  * 每条回调都记进应用日志（`terminal` 命名空间），排查「为什么状态没变」时能直接看到
  * 收到了什么、落成了什么状态。
  */
-import type { AgentHookEventInput } from '@fizz/contracts'
+import type { AgentHookEventInput } from '@fizz/workspace/terminal-agent'
 import { appLog } from '@fizz/workspace'
 import { applyTerminalHookEvent, verifyTerminalHookToken } from './agent-status'
 

@@ -9,12 +9,7 @@
  *  2. **位置**：`|x - targetX| <= tolerance`。
  *  3. **一次性**：挑战无论成败，校验后即作废。
  */
-import type {
-  CaptchaAnswer,
-  CaptchaChallenge,
-  CaptchaTrackPoint,
-  CaptchaVerifyResponse
-} from '@fizz/contracts'
+import type { CaptchaAnswer, CaptchaChallenge, CaptchaTrackPoint, CaptchaVerifyResponse } from '@fizz/workspace/captcha-types'
 import { randomId, randomInt } from './prng'
 import { encodePng, pngDataUrl } from './png'
 import { createScene, renderBackground, renderPiece } from './scene'

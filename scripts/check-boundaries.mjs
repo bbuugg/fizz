@@ -2,15 +2,14 @@
  * 包边界检查：把 AGENTS.md「架构对号入座」那张表的硬约束变成可执行的东西。
  *
  * ## 为什么需要它
- * 那张表的每一条（contracts 零 Electron / agent-client 零 React / packages 不反向依赖 apps…）
+ * 那张表的每一条（workspace 零 Electron / agent-client 零 React / packages 不反向依赖 apps…）
  * 都只能靠人记。写错不会报错、不会红，只会**把整条运行时拖进一个不该有它的产物**：
- * `contracts` 里 value-import 一次 `@fizz/agent`，浏览器侧产物就会多出 `node:fs` 之类
+ * `workspace` 里 value-import 一次 `@fizz/agent`，浏览器侧产物就会多出 `node:fs` 之类
  * 一堆东西（甚至构建直接失败，报错还指向别处）。所以要在提交前拦下来。
  *
  * ## 判定口径（关键）
  * **`import type` 与纯类型的具名导入不算依赖** —— 编译期擦除，不进产物。这正是
- * `contracts` 能 `import type { AcpAgentConfig } from '@fizz/acp'` 的原因
- * （见 `packages/contracts/src/api.ts` 的注释）。所以每条规则要说清是
+ * `acp` 能 `import type { ChatRunSummary } from '@fizz/agent'` 的原因。所以每条规则要说清是
  * 「连类型都禁」还是「只禁值导入」（`allowTypeOnly`）。
  *
  * 算纯类型的三条：`import type {X} from 'm'`、`import {type A, type B} from 'm'`（具名项
@@ -61,12 +60,6 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'release', '.vite'])
  */
 const RULES = [
   {
-    from: 'contracts',
-    why: '契约层是浏览器 / 移动端 / 服务端共用的类型真源，一旦值依赖运行时包，前端产物会被整条拖进来',
-    allowTypeOnly: true,
-    ban: /^(electron|react|react-dom|@fizz\/(agent|tools|skills|plugin|mcp|git|shells|workspace|agent-kit|agent-client|agent-host|ui|i18n)(\/|$))/
-  },
-  {
     from: 'workspace',
     why: '存储层要能被任意宿主复用，值依赖 agent 运行时会把 Node 侧整包拖进渲染进程',
     allowTypeOnly: true,
@@ -104,9 +97,9 @@ const RULES = [
   },
   {
     from: 'i18n',
-    why: '文案包要能被任何层引用（含浏览器与服务端工具描述），只能压在 contracts 之上，不能反过来依赖业务包',
+    why: '文案包要能被任何层引用（含浏览器与服务端工具描述），不能反过来依赖业务包',
     allowTypeOnly: true,
-    ban: /^(electron|react|react-dom|@fizz\/(?!contracts(\/|$)))/
+    ban: /^(electron|react|react-dom|@fizz\/)/
   },
   {
     from: 'plugin',
@@ -146,9 +139,9 @@ const RULES = [
   },
   {
     from: 'acp',
-    why: 'ACP 是外部 agent 协议层（被 contracts / agent 引用），不能反向依赖它们',
+    why: 'ACP 是外部 agent 协议层（被 agent 引用），不能反向依赖它们',
     allowTypeOnly: true,
-    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace|contracts)(\/|$))/
+    ban: /^(electron|react|@fizz\/(agent|agent-kit|agent-client|agent-host|ui|workspace)(\/|$))/
   }
 ]
 
@@ -162,6 +155,11 @@ const EXCEPTIONS = [
     unit: 'packages/agent-host',
     spec: /^@fizz\/server(\/|$)/,
     why: 'desktop 经 agent-host **进程内直连同一个 server**（AGENTS.md：没有第二条对话链路），这是那条设计的落点'
+  },
+  {
+    unit: 'packages/skills',
+    spec: /^@fizz\/workspace\/workspace$/,
+    why: 'resolveInside 是纯 Node 的路径安全叶子模块（原先在 contracts/workspace），技能读取 SKILL.md 要与工作区同一套越界校验；不碰 workspace 存储层'
   }
 ]
 

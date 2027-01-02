@@ -40,16 +40,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Pencil, Plus, Trash2, Zap } from 'lucide-react'
 import { toast } from 'sonner'
-import {
-  QUICK_ACTION_KINDS,
-  WORKSPACE_CONFIG_VERSION,
-  newQuickActionId,
-  normalizeQuickAction,
-  validateQuickAction,
-  type QuickAction,
-  type QuickActionKind,
-  type WorkspaceConfigSnapshot
-} from '@fizz/contracts/workspace-config'
+import { QUICK_ACTION_KINDS, WORKSPACE_CONFIG_VERSION, newQuickActionId, normalizeQuickAction, validateQuickAction, type QuickAction, type QuickActionKind, type WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@fizz/ui/dialog'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'

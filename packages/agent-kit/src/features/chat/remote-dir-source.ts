@@ -10,7 +10,7 @@
  */
 import type { DirPickerSource } from '@fizz/agent-kit/shared/components/ServerDirPicker'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { HostConfig } from '@fizz/contracts/types'
+import type { HostConfig } from '@fizz/workspace/host-types'
 
 /**
  * 远端 POSIX 路径的上级目录；`/` 没有上级。

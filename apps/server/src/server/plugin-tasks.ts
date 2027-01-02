@@ -4,7 +4,7 @@
  * 后台登记与隔离由本模块负责；持久化调度由 createManagedTasks 组合此登记表与续轮服务。
  */
 import { withPluginCallContext, type PluginDescriptor, type PluginTasksService } from '@fizz/plugin'
-import type { ActivePluginTask } from '@fizz/contracts'
+import type { ActivePluginTask } from '@fizz/plugin/plugin-task'
 import { domain } from './state'
 import { getBackgroundTask, startBackgroundTask } from './background-tasks'
 

@@ -12,7 +12,7 @@ vi.mock('node:fs/promises', () => ({
   stat: vi.fn(async (path: string) => ({ size: Buffer.byteLength(fs.files.get(path) || '') }))
 }))
 import { TraceStore } from './store'
-import type { AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceEvent } from '@fizz/plugin/agent-trace'
 const event = (kind: string, data = {}, id = 'r', at = Date.now()): AgentTraceEvent => ({ version: 1, sequence: 1, conversationId: 'c', requestId: id, kind, data, at })
 beforeEach(() => { fs.files.clear(); fs.fail = false })
 describe('TraceStore', () => {

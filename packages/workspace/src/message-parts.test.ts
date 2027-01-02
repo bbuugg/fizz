@@ -1,22 +1,13 @@
 /**
- * `appendPartDelta` 的合并边界。
+ * 对话 parts 合并助手与历史归一化的边界。
  *
- * 这是在防一条**肉眼很难发现**的错位：文本增量合并时从尾部往前找「最近一条同类
+ * `appendPartDelta` 防的是肉眼很难发现的错位：文本增量合并时从尾部往前找「最近一条同类
  * part」，若允许跨过 `file` 继续找，图片之后的正文会被并进图片**前面**那段文本里，
  * 渲染出来就是「先说完话，图又跑到开头」（ACP agent 回传图片后才出现的路径）。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentMessagePart } from './types'
-import {
-  appendPartDelta,
-  foldCompactionEvent,
-  isContainerWorkspace,
-  isRemoteWorkspace,
-  mergeAcpToolContent,
-  MIN_CONTEXT_WINDOW,
-  normalizeConversationTitleModel,
-  resolveEffectiveContextWindow,
-} from './types'
+import type { AgentMessagePart } from './message-types'
+import { appendPartDelta, foldCompactionEvent, mergeAcpToolContent, foldToolResult, normalizeHistoryMessages } from './message-parts'
 
 const image: AgentMessagePart = {
   type: 'file',
@@ -55,31 +46,6 @@ describe('appendPartDelta', () => {
     const parts: AgentMessagePart[] = []
     appendPartDelta(parts, 'text', '')
     expect(parts).toEqual([])
-  })
-})
-
-/** 防回归：会话窗口设有 20k 下限与模型上限；未设置时继续跟随模型 / 服务端兜底。 */
-describe('resolveEffectiveContextWindow', () => {
-  const models = [{ id: 'small', contextWindow: 64_000 }, { id: 'default' }]
-
-  it('无会话覆盖时跟随模型上限或 fallback', () => {
-    expect(resolveEffectiveContextWindow(models, 'small', null, 200_000)).toBe(64_000)
-    expect(resolveEffectiveContextWindow(models, 'default', undefined, 128_000)).toBe(128_000)
-  })
-
-  it('允许会话调低窗口，但绝不超过模型上限', () => {
-    expect(resolveEffectiveContextWindow(models, 'small', 32_000, 200_000)).toBe(32_000)
-    expect(resolveEffectiveContextWindow(models, 'small', 96_000, 200_000)).toBe(64_000)
-  })
-
-  it('会话覆盖不会低于 20k；模型上限低于 20k 时仍服从模型上限', () => {
-    expect(resolveEffectiveContextWindow(models, 'small', 1_000, 200_000)).toBe(MIN_CONTEXT_WINDOW)
-    expect(resolveEffectiveContextWindow([{ id: 'tiny', contextWindow: 16_000 }], 'tiny', 1_000)).toBe(16_000)
-  })
-
-  it('忽略非法会话值并回到模型上限', () => {
-    expect(resolveEffectiveContextWindow(models, 'small', Number.NaN, 200_000)).toBe(64_000)
-    expect(resolveEffectiveContextWindow(models, 'small', -1, 200_000)).toBe(64_000)
   })
 })
 
@@ -161,22 +127,6 @@ describe('foldCompactionEvent 透传轮内压缩锚点', () => {
   })
 })
 
-describe('isContainerWorkspace', () => {
-  it('有 container 就是容器型项目，缺省 / null 都不是', () => {
-    expect(isContainerWorkspace({ container: {} as never })).toBe(true)
-    expect(isContainerWorkspace({})).toBe(false)
-    expect(isContainerWorkspace(null)).toBe(false)
-    expect(isContainerWorkspace(undefined)).toBe(false)
-  })
-
-  it('远端工作区不会被误判成容器型（两条判据互不串）', () => {
-    const remoteOnly = { remote: { hostId: 'h' }, container: undefined }
-    const containerOnly = { container: {} as never, remote: undefined }
-    expect(isContainerWorkspace(remoteOnly)).toBe(false)
-    expect(isRemoteWorkspace(containerOnly)).toBe(false)
-  })
-})
-
 describe('mergeAcpToolContent', () => {
   const diff = (path: string, oldText: string, newText: string) =>
     ({ type: 'diff', path, oldText, newText })
@@ -205,16 +155,26 @@ describe('mergeAcpToolContent', () => {
   })
 })
 
-describe('normalizeConversationTitleModel', () => {
-  it('支持内置模型与 ACP agent，空串与半份配置按未配置处理', () => {
-    expect(normalizeConversationTitleModel({ configId: 'cfg', modelId: 'm' }))
-      .toEqual({ configId: 'cfg', modelId: 'm' })
-    expect(normalizeConversationTitleModel({ acpAgentId: ' codex ', acpModelId: 'gpt-5' }))
-      .toEqual({ acpAgentId: 'codex', acpModelId: 'gpt-5' })
-    expect(normalizeConversationTitleModel({ acpAgentId: 'codex', acpModelId: '' }))
-      .toEqual({ acpAgentId: 'codex' })
-    expect(normalizeConversationTitleModel({ configId: 'cfg' })).toBeNull()
-    expect(normalizeConversationTitleModel({ acpAgentId: '  ' })).toBeNull()
-    expect(normalizeConversationTitleModel(null)).toBeNull()
+
+const call = (toolCallId: string) => ({ type: 'tool-call' as const, toolCallId, toolName: 'read', input: {} })
+const result = (toolCallId: string) => ({ type: 'tool-result' as const, toolCallId, toolName: 'read', output: 'failed', isError: true })
+
+describe('工具历史归一化', () => {
+  it('收口时移除流式字段，不修改旧快照，也不追加孤儿结果', () => {
+    const before = { ...call('b'), liveOutput: { stdout: 'partial', stderr: '' }, inputText: '{' }
+    const parts: AgentMessagePart[] = [call('a'), before]
+    foldToolResult(parts, result('b'))
+    foldToolResult(parts, result('missing'))
+    expect(parts).toEqual([call('a'), { ...call('b'), output: 'failed', isError: true }])
+    expect(before.liveOutput.stdout).toBe('partial')
+  })
+
+  it('旧记录按消息与委派隔离，保留已有输出，合并独立结果并丢弃孤儿', () => {
+    const parts = [call('a'), { ...call('b'), output: false }, result('b'), result('a'), result('missing'),
+      { ...call('parent'), delegation: { parts: [call('b'), result('b')] } }]
+    const messages = normalizeHistoryMessages(JSON.parse(JSON.stringify([{ parts }, { parts: [result('a')] }])))
+    expect(messages[0]?.parts).toEqual([{ ...call('a'), output: 'failed', isError: true }, { ...call('b'), output: false },
+      { ...call('parent'), delegation: { parts: [{ ...call('b'), output: 'failed', isError: true }] } }])
+    expect(messages[1]?.parts).toEqual([])
   })
 })

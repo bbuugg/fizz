@@ -5,7 +5,7 @@
  * PATCH /api/conversations/:id/target → 设置/清除会话记住的模型（在 target/route.ts 里）
  */
 import type { ConversationRenameInput } from '@fizz/workspace'
-import { agentBrowserSessionId } from '@fizz/contracts'
+import { agentBrowserSessionId } from '@fizz/workspace/browser-types'
 import { abortAcpTurn } from '@fizz/acp'
 import { browserSessions } from '@fizz/tools'
 import { domain } from '@/lib/server/state'

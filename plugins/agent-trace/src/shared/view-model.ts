@@ -1,5 +1,5 @@
 /** 页面纯投影：同名并行工具按调用 ID 配对；只使用观测到的时间，不反推历史执行耗时。 */
-import type { AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceEvent } from '@fizz/plugin/agent-trace'
 export interface TraceNode {
   id: string
   kind: string

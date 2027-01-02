@@ -4,7 +4,7 @@
  * UI 不应从一个看似通用的字段名（例如 `read.file_path`）推断外部 Agent 的工具含义。
  * 每个适配器按来源明确声明语义；未注册 / 未知工具回到通用展示，保留原始 input/output。
  */
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 
 export type ToolDisplaySemantic =
   | 'command'

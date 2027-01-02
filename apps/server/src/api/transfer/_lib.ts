@@ -14,12 +14,7 @@ import { Buffer } from 'node:buffer'
 import { basename } from 'node:path'
 import { kindOfFile, parseTransferDocument, parseTransferPayload } from '@fizz/workspace'
 import { createZip, looksLikeZip, readZip } from '@/lib/server/lib/zip'
-import type {
-  TransferEntry,
-  TransferFormat,
-  TransferKind,
-  TransferPayload
-} from '@fizz/contracts/types'
+import type { TransferEntry, TransferFormat, TransferKind, TransferPayload } from '@fizz/workspace/transfer-types'
 
 /** 认得出哪些 kind（路由入参校验用；顺序即界面里的显示顺序） */
 const KINDS: TransferKind[] = ['hosts', 'scripts', 'models']

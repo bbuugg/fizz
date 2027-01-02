@@ -11,7 +11,7 @@
  * 流式编辑预览还必须只解一层 JSON；转义跨增量时不能闪出乱码或误改正文里的字面反斜杠。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import {
   applyEvent,
   clipboardHtmlOf,
@@ -400,7 +400,7 @@ describe('clipboardHtmlOf', () => {
 it('原生重试回滚到本次请求前，保留此前文本、工具和插话现场', () => {
   let parts: AgentMessagePart[] = [{ type: 'text', text: '已完成的分析' },
     { type: 'tool-call', toolCallId: 'done', toolName: 'read', input: {}, output: 'ok' }]
-  const emit = (event: import('@fizz/contracts/types').AgentStreamEvent) => {
+  const emit = (event: import('@fizz/agent/types').AgentStreamEvent) => {
     parts = applyEvent(parts, event)
   }
   emit({ type: 'request-start' })

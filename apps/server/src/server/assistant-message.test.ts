@@ -15,7 +15,8 @@
  * 有 `usage` 就只写 `usage`（它自带耗时），没有才写 `durationMs`，绝不两个都写。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentChatMessage, TurnUsage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { TurnUsage } from '@fizz/workspace/conversation-types'
 import { buildAssistantMessage } from './assistant-message'
 
 type ToolCallPart = Extract<AgentChatMessage['parts'][number], { type: 'tool-call' }>

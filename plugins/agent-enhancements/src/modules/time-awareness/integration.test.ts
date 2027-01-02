@@ -1,6 +1,7 @@
 /** 防回归：真实插件接入宿主后只有临近上限才报预算，停用插件不影响最后一步的纯文本硬闸。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { runAgent } from '@fizz/agent'
 import plugin from './index'
 

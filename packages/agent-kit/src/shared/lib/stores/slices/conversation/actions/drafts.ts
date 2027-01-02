@@ -1,5 +1,5 @@
 /** 未发送对话的独立现场；只保留打开的草稿，绑定会话或关闭时回收。 */
-import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/contracts/types'
+import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/workspace/workspace-types'
 import { clearChatDraft, loadDraftWorkspace, markChatPersisted, saveDraftWorkspace } from '@fizz/agent-kit/shared/lib/chat-draft'
 import { localSessionOf, updateLocalSession } from '../session-index'
 import { loadLocalSettings, localConversationId } from '../local-conversation'

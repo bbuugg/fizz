@@ -27,15 +27,7 @@ import {
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { toolLabel } from '@fizz/agent-kit/shared/lib/parts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import {
-  SUBAGENT_DESCRIPTION_MAX,
-  SUBAGENT_INSTRUCTIONS_MAX,
-  SUBAGENT_MAX_STEPS,
-  SUBAGENT_MIN_STEPS,
-  SUBAGENT_NAME_MAX,
-  SUBAGENT_TOOL_KEYS,
-  type SubagentDefinition
-} from '@fizz/contracts/types'
+import { SUBAGENT_DESCRIPTION_MAX, SUBAGENT_INSTRUCTIONS_MAX, SUBAGENT_MAX_STEPS, SUBAGENT_MIN_STEPS, SUBAGENT_NAME_MAX, SUBAGENT_TOOL_KEYS, type SubagentDefinition } from '@fizz/workspace/subagent-settings'
 
 /** 弹窗里正在编辑的一份草稿（保存时再折算成 `SubagentDefinition`） */
 export interface SubagentDraft {

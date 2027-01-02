@@ -1,4 +1,4 @@
-import type { PluginTaskLimits, PluginTaskState } from '@fizz/contracts'
+import type { PluginTaskLimits, PluginTaskState } from '../plugin-task'
 import type { ManagedPluginTasks, PluginTaskPolicy, PluginTasksService, PluginTaskRuntime } from './tasks'
 import type { PluginStorageService } from './storage'
 import type { PluginTurnsService } from './turns'

@@ -21,7 +21,7 @@
  * 模型列表由全局已安装插件提供，插件库不参与加载。
  */
 import type { ModelsService } from '@fizz/plugin'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { activates, discoverServerPlugins, pluginFingerprint } from './plugin-roots'
 import { domain } from './state'
 import type { PluginModelEntry } from '@fizz/workspace'

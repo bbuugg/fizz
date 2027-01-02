@@ -1,7 +1,7 @@
 /** 防回归：容器轮次必须带会话窗口、转发轮中修改，并补齐准备 / 起跑请求在途时的最新值。全程 mock。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AiModelConfig } from '@fizz/contracts/types'
-import { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import { CONTAINER_PROTOCOL_VERSION } from '@fizz/workspace/container-types'
 
 const mock = vi.hoisted(() => ({
   ready: vi.fn(), fetch: vi.fn(), createRun: vi.fn(), finishRun: vi.fn(),

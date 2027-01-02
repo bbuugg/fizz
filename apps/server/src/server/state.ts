@@ -16,13 +16,10 @@ import { join } from 'node:path'
 import { AgentDomain, JsonStore, TriggerDomain, type CoreData } from '@fizz/workspace'
 import { setLanguage } from '@fizz/i18n'
 import { loadEnvFile, type EnvFileResult } from '@fizz/workspace'
-import type {
-  AgentChatMessage,
-  AskFollowupAnswer,
-  ServerEvent,
-  SshHostKeyCheckEvent
-} from '@fizz/contracts/types'
-import type { TerminalAgentStatus } from '@fizz/contracts'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AskFollowupAnswer } from '@fizz/agent/types'
+import type { ServerEvent, SshHostKeyCheckEvent } from '@fizz/agent/event-types'
+import type { TerminalAgentStatus } from '@fizz/workspace/terminal-agent'
 import type { ChatRun } from './chat-run'
 import { recoverInterruptedWorkers } from './orchestration-state'
 import { configureAuthSecurity } from '../lib/auth-security'
@@ -151,7 +148,7 @@ interface FizzState {
       /** 身份证据来源（launch / hook / process / title / osc），用于避免弱证据覆盖强证据 */
       agentSource?: string
       launchId?: string
-      completionMode?: import('@fizz/contracts').CliAgentConfig['completionMode']
+      completionMode?: import('@fizz/workspace/terminal-agent').CliAgentConfig['completionMode']
       /** 收到过 hook / OSC 7501 的显式状态：输出活跃度兜底不再覆盖状态 */
       statusExplicit?: boolean
       /** 用户 / 编排向终端写过输入：有输入后的输出才算开始干活，启动画面不算 */

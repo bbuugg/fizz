@@ -5,7 +5,7 @@
  * 必须逐段单引号转义 —— 这里的每个入口都只收已经决定好的参数，不做「聪明」的拼接。
  */
 import { posix } from 'node:path'
-import type { SandboxPolicy } from '@fizz/contracts/workspace'
+import type { SandboxPolicy } from '@fizz/workspace/workspace'
 import { bwrapProfileArgs } from '@fizz/tools'
 
 /** POSIX shell 单引号转义（含单引号的串也能安全落地） */

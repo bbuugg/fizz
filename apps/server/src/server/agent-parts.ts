@@ -3,8 +3,10 @@
  *
  * 纯内存操作:不 emit、不落盘 —— 事件下发与持久化由调用方自己做。
  */
-import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
+import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary } from '@fizz/workspace/message-parts'
+import { ERROR_TEXT_PREFIX } from '@fizz/workspace/message-types'
 
 /**
  * 错误占位的文本 part（`⚠️ ` 前缀，渲染成醒目的一段）。

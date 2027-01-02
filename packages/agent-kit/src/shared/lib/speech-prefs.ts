@@ -10,7 +10,7 @@
  * 收益只是调用点短两个字符，代价是新增一个偏好就要再抄一遍。
  */
 import { useMemo, useSyncExternalStore } from 'react'
-import type { PrefKey } from '@fizz/contracts'
+import type { PrefKey } from '@fizz/workspace/prefs'
 import { readPref, subscribePrefs, writePref } from './prefs-sync'
 
 /** key → 订阅者（`useSyncExternalStore` 的 subscribe 必须是稳定引用，所以按 key 缓存） */

@@ -18,21 +18,19 @@
  *
  * ⚠️ 这里刻意**只放内存**：服务端进程重启后 run 全丢（半截正文不再恢复，用户消息仍在）。
  */
-import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency } from '@fizz/contracts/api'
+import { assistantSliceId } from '@fizz/workspace/message-parts'
+import { buildUserParts } from '@fizz/workspace/upload'
+import { resolveMaxSteps, resolveToolCallConcurrency } from '@fizz/workspace/turn-limits'
 import type { ChatRequest } from '@fizz/agent'
 import type { ConversationQueuePumpInput } from '@fizz/workspace'
-import type { UploadFileRef } from '@fizz/contracts/types'
+import type { UploadFileRef } from '@fizz/workspace/message-types'
 import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
-import {
-  isRemoteWorkspace,
-  normalizeReasoningEffort,
-  resolveContextWindow,
-  resolveEffectiveContextWindow,
-  resolveModelSettings,
-  type AgentStopInfo
-} from '@fizz/contracts/types'
-import type { NativeTurnHistory } from '@fizz/contracts'
-import { DEFAULT_BROWSER_SETTINGS, nativeSessionOf, withNativeSession } from '@fizz/contracts'
+import { isRemoteWorkspace } from '@fizz/workspace/workspace-types'
+import { normalizeReasoningEffort, resolveContextWindow, resolveEffectiveContextWindow, resolveModelSettings } from '@fizz/workspace/model-settings'
+import type { AgentStopInfo } from '@fizz/workspace/conversation-types'
+import type { NativeTurnHistory } from '@fizz/workspace/native-history'
+import { DEFAULT_BROWSER_SETTINGS } from '@fizz/workspace/browser-types'
+import { nativeSessionOf, withNativeSession } from '@fizz/workspace/native-history'
 import { buildMcpToolset } from '@fizz/mcp'
 import {
   browserRuntimeInfo,
@@ -61,16 +59,11 @@ import { acpPromptAttachments } from './acp-attachments'
 import { acpHistory } from './acp-history'
 import { acpMcpServers, readableAcpHistory } from './acp-mcp'
 import { mcpOAuthProviderFor } from './mcp-oauth'
-import type {
-  AcpContextUsage,
-  AgentChatMessage,
-  AgentConversation,
-  AgentStreamEvent,
-  AiModelConfig,
-  DelegationStreamEvent,
-  AiPermissionMode,
-  TurnUsage
-} from '@fizz/contracts/types'
+import type { AcpContextUsage } from '@fizz/acp/session-types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AgentConversation, TurnUsage } from '@fizz/workspace/conversation-types'
+import type { AgentStreamEvent, DelegationStreamEvent } from '@fizz/agent/types'
+import type { AiModelConfig, AiPermissionMode } from '@fizz/workspace/model-settings'
 import type { AcpAgentConfig } from '@fizz/acp'
 import { conversationQueueDispatching, domain, store, emitServerEvent, markDirty } from './state'
 import { createConfirmGate, releaseConfirmsFor } from './confirm-gate'

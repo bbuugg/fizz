@@ -2,30 +2,14 @@
  * 工作区 / 会话 / 模型 / 用量 / 认证 / SSH / SFTP / 终端 / 文件管理器 / 应用日志的 API DTO。
  * 类型真源在本包，前端一律 `import type` 引用（编译期擦除，不拖入 Node 实现）。
  */
-import type {
-  AcpConfigOptionsState,
-  AcpModesState,
-  AcpPermissionMode,
-  AcpThoughtLevelState,
-  AgentBackend,
-  AgentChatMessage,
-  AgentConversation,
-  AgentWorkspace,
-  AgentFsEntry,
-  AgentFsFile,
-  AiApiStyle,
-  AiModelConfig,
-  AiModelEntry,
-  AiProviderKind,
-  AiReasoningEffort,
-  BrowserSettings,
-  ContainerProjectConfig,
-  FileLinkInfo,
-  FmExtractOptions,
-  LocalLinkMetadata,
-  QueuedMessage,
-  RemoteWorkspaceRef
-} from '@fizz/contracts'
+import type { AcpConfigOptionsState, AcpModesState, AcpPermissionMode, AcpThoughtLevelState } from '@fizz/acp/session-types'
+import type { AgentBackend, AiApiStyle, AiModelConfig, AiModelEntry, AiProviderKind, AiReasoningEffort } from './model-settings'
+import type { AgentChatMessage, AgentFsEntry, AgentFsFile, FileLinkInfo, LocalLinkMetadata, QueuedMessage } from './message-types'
+import type { AgentConversation } from './conversation-types'
+import type { AgentWorkspace, RemoteWorkspaceRef } from './workspace-types'
+import type { BrowserSettings } from './browser-types'
+import type { ContainerProjectConfig } from './container-types'
+import type { FmExtractOptions } from './archive'
 import type { AppLogEntry, AppLogNamespace, AppLogScope } from './app-log'
 
 /** 密码验证成功后，启用双重验证的服务器只签发短期登录挑战。 */

@@ -22,13 +22,13 @@ import {
   builtinSlashCommands,
   resolveSlashDispatchFor,
 } from "@fizz/agent-kit/shared/lib/slash-commands";
-import type { UploadFileRef } from "@fizz/contracts/types";
+import type { UploadFileRef } from "@fizz/workspace/message-types";
 import type { MentionItem, MentionSearchResult } from "@fizz/agent-kit/shared/lib/mention-types";
 import { ComposerToolbar } from "@fizz/agent-kit/features/chat/ComposerToolbar";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { useIsMobile } from "@fizz/agent-kit/shared/hooks/useIsMobile";
-import { type AgentChatMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage } from "@fizz/workspace/message-types";
 import { ComposerStatusBar } from "@fizz/agent-kit/features/chat/ComposerStatusBar";
 import { EditMessageBar } from "@fizz/agent-kit/features/chat/EditMessageBar";
 import { McpSelect } from "@fizz/agent-kit/features/chat/McpSelect";

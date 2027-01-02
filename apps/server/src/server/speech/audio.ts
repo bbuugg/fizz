@@ -1,11 +1,11 @@
 /**
  * 语音音频工具：PCM 拼接 + Float32 PCM → 16-bit PCM WAV。
  *
- * 采集端统一送 **16kHz 单声道 Float32**（见 `@fizz/contracts` 的 speech.ts）。
+ * 采集端统一送 **16kHz 单声道 Float32**（见 `@fizz/plugin/speech`）。
  * 云厂商多数接受 wav / pcm，这里提供一份无依赖的 WAV 编码（44 字节 RIFF 头 + 16bit 小端采样），
  * 插件经 `host.audio.encodeWav(pcm)` 使用，不必各自手写头。
  */
-import { SPEECH_SAMPLE_RATE } from '@fizz/contracts'
+import { SPEECH_SAMPLE_RATE } from '@fizz/plugin/speech'
 
 /** 把多块 PCM 拼成一整段（按到达顺序） */
 export function concatPcm(chunks: readonly Float32Array[]): Float32Array {

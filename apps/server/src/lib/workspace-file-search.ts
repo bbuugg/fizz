@@ -14,7 +14,7 @@
  * - 查询为空 = 列最浅的一批文件（刚敲下 `@` 时给一片可选的东西）。
  */
 import { Minimatch } from 'minimatch'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import type { FsSearchHit, FsSearchResult } from '@fizz/workspace'
 import { buildWorkspaceFileIndex, getWorkspaceFileIndex, refreshOnMiss } from './workspace-file-index'
 

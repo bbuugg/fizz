@@ -19,7 +19,7 @@
  * ⚠️ `browser_*` 跑在**服务端那台机器**上，与用户面前的窗口无关 —— 所以无人值守的
  * 定时任务照样能用，两处摆的是同一颗控件。
  */
-import type { BrowserSettings } from '@fizz/contracts'
+import type { BrowserSettings } from '@fizz/workspace/browser-types'
 import { CHAT_ICON_PILL } from '@fizz/agent-kit/features/chat/composer'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

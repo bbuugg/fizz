@@ -24,7 +24,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@fizz/ui/input'
 import { Label } from '@fizz/ui/label'
 import type { SettingsNavigationGroup, SettingsNavigationItem } from '@fizz/ui/settings-navigation'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'

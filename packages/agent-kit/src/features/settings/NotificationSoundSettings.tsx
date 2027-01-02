@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Clock, Music, Play, Upload, Volume2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { DEFAULT_PREFS, NOTIFY_STYLES, NOTIFY_TIMINGS, normalizePref, type PrefKey } from '@fizz/contracts'
+import { DEFAULT_PREFS, NOTIFY_STYLES, NOTIFY_TIMINGS, normalizePref, type PrefKey } from '@fizz/workspace/prefs'
 import { Button } from '@fizz/ui/button'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import { SettingsSwitchRow } from '@fizz/ui/settings-navigation'

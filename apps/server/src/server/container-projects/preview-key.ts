@@ -6,7 +6,7 @@
  * 校验点在 `public-gateway.ts`（公网子域那个监听器），不在容器里。
  */
 import { randomBytes } from 'node:crypto'
-import { PREVIEW_KEY_PATTERN } from '@fizz/contracts'
+import { PREVIEW_KEY_PATTERN } from '@fizz/workspace/container-types'
 
 /**
  * 生成一个预览 key：12 字节随机 → base64url，固定 16 字符。

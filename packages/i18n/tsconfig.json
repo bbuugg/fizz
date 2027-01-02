@@ -13,7 +13,6 @@
     "useDefineForClassFields": true,
     "noEmit": true,
     "paths": {
-      "@fizz/contracts": ["../contracts/src/index.ts"]
     }
   },
   "include": ["src/**/*"]

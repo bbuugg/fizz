@@ -20,7 +20,7 @@
  */
 import { createContext, useCallback, useContext, useSyncExternalStore } from 'react'
 import type { ShellDetectResult } from '@fizz/shells'
-import type { WorkspaceConfigSnapshot } from '@fizz/contracts/workspace-config'
+import type { WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
 import { useAgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useTheme } from '@fizz/agent-kit/shared/hooks/useTheme'
 import { useTriggers } from '@fizz/agent-kit/shared/hooks/useTriggers'

@@ -11,13 +11,7 @@
  * - 生命周期：`finish` 拿最终文本；`cancel` 中止（abort 信号 + 调适配器 `cancel`）；
  *   插件运行时失效时由 `invalidateSpeechProviders` 统一取消进行中的会话。
  */
-import {
-  SPEECH_AUTO_PROVIDER_ID,
-  SPEECH_BROWSER_PROVIDER_ID,
-  SPEECH_MAX_DURATION_SECONDS,
-  SPEECH_SAMPLE_RATE,
-  type SpeechStartOptions
-} from '@fizz/contracts'
+import { SPEECH_AUTO_PROVIDER_ID, SPEECH_BROWSER_PROVIDER_ID, SPEECH_MAX_DURATION_SECONDS, SPEECH_SAMPLE_RATE, type SpeechStartOptions } from '@fizz/plugin/speech'
 import type { SpeechHostContext, SpeechSession } from '@fizz/plugin'
 import { appLog } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'

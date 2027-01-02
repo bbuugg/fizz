@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { scriptSections, UNGROUPED_SECTION_ID } from './script-sections'
-import type { ScriptEntry, ScriptGroup } from '@fizz/contracts/types'
+import type { ScriptEntry, ScriptGroup } from '@fizz/workspace/script-types'
 
 function script(id: string, groupId?: string): ScriptEntry {
   return {

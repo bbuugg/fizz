@@ -11,7 +11,7 @@
  * 读后写 / 严格唯一匹配的行为都在下面钉住。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { resolveInside, type WorkspaceBackend } from '@fizz/contracts/workspace'
+import { resolveInside, type WorkspaceBackend } from '@fizz/workspace/workspace'
 import { applyLiteralEdit, buildAgentTools, globToRegExpSource, type AgentToolOptions } from './tools'
 
 const ROOT = '/root'

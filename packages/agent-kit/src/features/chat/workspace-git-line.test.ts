@@ -6,7 +6,7 @@
  * **非 git 仓库与什么都不知道时留空**（不再写一句「非 git 仓库」）；项目已被移除时也不补一句。
  */
 import { describe, expect, it } from "vitest";
-import type { AgentWorkspace } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import { gitLineOf } from "./workspace-git-line";
 
 /** 中文当 key：直接把 key 原样返回，断言里读的就是原文 */

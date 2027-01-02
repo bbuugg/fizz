@@ -24,7 +24,7 @@
  * 7. ACP 的固定枚举不能追加「其他」或把真实的 Other 值当哨兵，文本字段不应被丢弃。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import {
   OTHER_OPTION_LABEL,
   buildFollowupAnswerItem,

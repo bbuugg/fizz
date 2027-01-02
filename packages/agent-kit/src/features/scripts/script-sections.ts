@@ -8,7 +8,7 @@
  *
  * 空分组**不出段**：清单页要显示它是因为那是拖拽落点，命令面板没有拖拽。
  */
-import type { ScriptEntry, ScriptGroup } from '@fizz/contracts/types'
+import type { ScriptEntry, ScriptGroup } from '@fizz/workspace/script-types'
 
 /** 未分组段的固定 id（不与真实分组 id 冲突，只做 React key） */
 export const UNGROUPED_SECTION_ID = '__ungrouped__'

@@ -1,4 +1,4 @@
-import type { PluginTaskLimits, PluginTaskState } from '@fizz/contracts'
+import type { PluginTaskLimits, PluginTaskState } from '../plugin-task'
 import type { PluginTurnInput } from './turns'
 
 /** 一次性后台任务使用 start；需要检查点和多轮调度时使用 define。 */

@@ -1,7 +1,7 @@
 /** 防止压缩后证据摊平丢条目（工具调用 id、工具结果、纯文本），或摘要超预算。 */
 import { describe, expect, it } from 'vitest'
 import { externalHistoryEvidence, historyEvidence, summarizeToolEvidence } from './history'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 
 it('外部只收脱敏证据，不回灌思考、授权、附件正文和回查工具输出', () => {
   const entries = externalHistoryEvidence([{ id: 'old', role: 'assistant', createdAt: 0, parts: [

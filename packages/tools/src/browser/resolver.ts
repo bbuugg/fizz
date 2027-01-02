@@ -15,7 +15,7 @@
  */
 import type { LaunchOptions } from 'playwright'
 import { browserRuntimeInfo } from '../playwright-browsers'
-import type { BrowserChannel } from '@fizz/contracts'
+import type { BrowserChannel } from '@fizz/workspace/browser-types'
 
 /**
  * Playwright **自带 headless shell** 的目录；没下载过则 null。

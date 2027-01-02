@@ -45,12 +45,10 @@ import type {
   QueuedMessage,
   ConvSlice,
 } from "@fizz/agent-kit/shared/lib/stores/slices/conversation";
-import type {
-  AiPermissionMode,
-  AskFollowupAnswer,
-  UploadFileRef,
-} from "@fizz/contracts";
-import { DEFAULT_BROWSER_SETTINGS } from "@fizz/contracts";
+import type { AiPermissionMode } from "@fizz/workspace/model-settings";
+import type { AskFollowupAnswer } from "@fizz/agent/types";
+import type { UploadFileRef } from "@fizz/workspace/message-types";
+import { DEFAULT_BROWSER_SETTINGS } from "@fizz/workspace/browser-types";
 import { isConversationRunLoaded } from '@fizz/agent-kit/shared/lib/conversation-seen';
 export type { QueuedMessage };
 

@@ -15,26 +15,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Languages, Layers, Loader2, Mic, RefreshCw, Timer, Volume2, Waves } from 'lucide-react'
 import { toast } from 'sonner'
-import {
-  SPEECH_AUTO_PROVIDER_ID,
-  SPEECH_BROWSER_PROVIDER_ID,
-  SPEECH_NONE_PROVIDER_ID,
-  TTS_AUTO_PROVIDER_ID,
-  TTS_BROWSER_PROVIDER_ID,
-  TTS_NONE_PROVIDER_ID,
-  DEFAULT_TTS_PREFETCH_COUNT,
-  DEFAULT_TTS_TIMEOUT_SEC,
-  MAX_TTS_PREFETCH_COUNT,
-  MAX_TTS_TIMEOUT_SEC,
-  MIN_TTS_PREFETCH_COUNT,
-  MIN_TTS_TIMEOUT_SEC,
-  ttsPrefetchCountFromPref,
-  ttsTimeoutSecFromPref,
-  type SpeechProviderInfo,
-  type SpeechProvidersResult,
-  type TtsProviderInfo,
-  type TtsProvidersResult
-} from '@fizz/contracts'
+import { SPEECH_AUTO_PROVIDER_ID, SPEECH_BROWSER_PROVIDER_ID, SPEECH_NONE_PROVIDER_ID, type SpeechProviderInfo, type SpeechProvidersResult } from '@fizz/plugin/speech'
+import { TTS_AUTO_PROVIDER_ID, TTS_BROWSER_PROVIDER_ID, TTS_NONE_PROVIDER_ID, type TtsProviderInfo, type TtsProvidersResult } from '@fizz/plugin/tts'
+import { DEFAULT_TTS_PREFETCH_COUNT, DEFAULT_TTS_TIMEOUT_SEC, MAX_TTS_PREFETCH_COUNT, MAX_TTS_TIMEOUT_SEC, MIN_TTS_PREFETCH_COUNT, MIN_TTS_TIMEOUT_SEC, ttsPrefetchCountFromPref, ttsTimeoutSecFromPref } from '@fizz/workspace/prefs'
 import { Button } from '@fizz/ui/button'
 import { NumberField } from '@fizz/ui/number-field'
 import { Switch } from '@fizz/ui/switch'

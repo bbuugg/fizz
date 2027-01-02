@@ -1,7 +1,7 @@
 /** 防止设置页与助手看到两套内置规格，尤其是零工具覆盖与默认指令的回退语义。 */
 import { describe, expect, it } from 'vitest'
 import { SUBAGENT_SPECS } from '@fizz/agent'
-import { BUILTIN_SUBAGENT_IDS } from '@fizz/contracts/types'
+import { BUILTIN_SUBAGENT_IDS } from '@fizz/workspace/subagent-settings'
 import { builtinSubagentViews } from './subagent-settings'
 
 describe('builtinSubagentViews', () => {

@@ -2,7 +2,7 @@
 import { appendFile, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import type { AgentTraceBatch, AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceBatch, AgentTraceEvent } from '@fizz/plugin/agent-trace'
 import { addTimingTotals, TraceTimingTracker, type TraceTimingTotals } from './timing'
 
 export interface TraceSummary {

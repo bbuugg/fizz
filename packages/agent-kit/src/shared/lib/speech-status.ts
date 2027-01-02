@@ -13,7 +13,7 @@
  * 不可用」处理，不抛错。
  */
 import { useEffect, useSyncExternalStore } from 'react'
-import type { SpeechProvidersResult } from '@fizz/contracts'
+import type { SpeechProvidersResult } from '@fizz/plugin/speech'
 import { createApi } from '@fizz/agent-client/api'
 import { loadConnection } from '@fizz/agent-client/web-host'
 

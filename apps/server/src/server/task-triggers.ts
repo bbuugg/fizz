@@ -6,7 +6,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { CronExpressionParser } from 'cron-parser'
-import { isRemoteWorkspace, type AgentWorkspace, type TaskTrigger, type TaskTriggerInput } from '@fizz/contracts/types'
+import { isRemoteWorkspace, type AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { TaskTrigger, TaskTriggerInput } from '@fizz/workspace/trigger-types'
 import { triggerDomain, domain } from './state'
 import { syncTriggers } from './scheduler'
 import { validateTriggerAction } from './trigger-actions'

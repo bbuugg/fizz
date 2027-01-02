@@ -17,7 +17,9 @@
  * 让 chat-turn 的收尾把已产生的部分正文落盘，再退出。
  */
 import { randomUUID } from 'node:crypto'
-import type { AgentChatMessage, AgentConfirmInput, AiPermissionMode, QueuedMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage, QueuedMessage } from '@fizz/workspace/message-types'
+import type { AgentConfirmInput } from '@fizz/agent/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 import type { ChatRunSummary, ChatStreamFrame } from '@fizz/agent'
 import { abortAcpTurn } from '@fizz/acp'
 import { emitTrace, hasTraceSubscribers } from '@fizz/plugin'
@@ -325,7 +327,7 @@ export async function stopConversationRun(
 /**
  * 当前**所有**在跑的 run（摘要）。
  *
- * 用来给前端的运行态做对账：瞬时事件断线期间会丢（见 `@fizz/contracts/types` 的
+ * 用来给前端的运行态做对账：瞬时事件断线期间会丢（见 `@fizz/agent/event-types` 的
  * `ServerEvent` 说明），这份清单是「权威现状」—— 状态 WS 的 `activeRuns` 快照就是它，
  * 客户端拿它把「谁在跑 / 谁跑完了」补齐。已结束的 run 不在其中。
  */

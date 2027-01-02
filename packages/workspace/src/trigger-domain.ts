@@ -7,7 +7,7 @@
  * 真正的调度在 `apps/server/src/server/scheduler.ts`（进程内 cron / 定时器），
  * 派发后走普通会话链路（chat-turn），**不起容器**。
  */
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from './trigger-types'
 import { JsonStore } from './store'
 
 export class TriggerDomain {

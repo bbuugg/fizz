@@ -1,5 +1,5 @@
 /** 启动恢复与正常编排共用的纯状态转换，不依赖服务端单例。 */
-import type { OrchestrationTask } from '@fizz/contracts'
+import type { OrchestrationTask } from '@fizz/workspace/orchestration'
 import type { CoreData } from '@fizz/workspace'
 
 type WorkerData = Pick<CoreData, 'orchestrationTasks' | 'orchestrationDispatches'>

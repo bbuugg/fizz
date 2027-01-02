@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveDataDir } from '@fizz/workspace'
-import { UPLOAD_EXT_BY_MIME } from '@fizz/contracts/api'
+import { UPLOAD_EXT_BY_MIME } from '@fizz/workspace/upload'
 import type { UploadAdapter } from './types'
 
 /** MIME → 存储扩展名（键集合与 contracts 的 UPLOAD_ALLOWED_MIME 一致，svg 刻意不在内） */

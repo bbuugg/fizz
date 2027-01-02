@@ -1,6 +1,6 @@
 /** 防回归：收藏夹全局一份（进服务端偏好同步），不随会话 / 标签 / 端各存一份。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { normalizePrefsPatch } from '@fizz/contracts'
+import { normalizePrefsPatch } from '@fizz/workspace/prefs'
 import { applyServerPrefs, configurePrefsSync } from '../../shared/lib/prefs-sync'
 import { readBookmarks, removeBookmark, toggleBookmark } from './browser-bookmarks'
 

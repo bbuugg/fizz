@@ -8,7 +8,7 @@
  */
 import { useRef, type RefObject } from 'react'
 import { ImageIcon, Plus } from 'lucide-react'
-import { UPLOAD_IMAGE_ACCEPT } from '@fizz/contracts/api'
+import { UPLOAD_IMAGE_ACCEPT } from '@fizz/workspace/upload'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   DropdownMenu,

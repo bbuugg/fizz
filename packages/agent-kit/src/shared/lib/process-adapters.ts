@@ -1,4 +1,4 @@
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { ASK_FOLLOWUP_TOOL, toolOutputText, toolState } from './parts'
 import { stripAnsi } from './terminal/display'
 

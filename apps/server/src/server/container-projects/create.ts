@@ -10,8 +10,9 @@
  */
 import { promises as fs } from 'node:fs'
 import { basename } from 'node:path'
-import type { AgentWorkspace, ContainerProjectCreateInput } from '@fizz/contracts'
-import { CONTAINER_ENV_IMAGES } from '@fizz/contracts'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { ContainerProjectCreateInput } from '@fizz/workspace/container-types'
+import { CONTAINER_ENV_IMAGES } from '@fizz/workspace/container-types'
 import { cloneRepo } from '@fizz/git'
 import { domain } from '../state'
 import { invalidNameReason } from '../projects-pure'

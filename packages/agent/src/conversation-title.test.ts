@@ -8,7 +8,7 @@
  * 4. 思考耗尽输出预算后空回复被当成成功；长度截断须扩预算重试，仍失败须给出原因。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 const { completePiText } = vi.hoisted(() => ({ completePiText: vi.fn() }))
 

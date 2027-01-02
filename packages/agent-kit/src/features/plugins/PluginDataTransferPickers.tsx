@@ -4,11 +4,7 @@
  */
 import type { ReactNode } from 'react'
 import { Loader2, Upload } from 'lucide-react'
-import type {
-  PluginDataImportResultItem,
-  PluginDataInspectResult,
-  PluginDataTransferDeclaration
-} from '@fizz/contracts'
+import type { PluginDataImportResultItem, PluginDataInspectResult, PluginDataTransferDeclaration } from '@fizz/plugin/plugin-data'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

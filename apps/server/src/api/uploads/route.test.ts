@@ -1,6 +1,6 @@
 // 防止上传接口退回 URL / 插件投递，或在非法 base64、超限与取消时残留附件文件。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { UPLOAD_MAX_BYTES } from '@fizz/contracts/api'
+import { UPLOAD_MAX_BYTES } from '@fizz/workspace/upload'
 import { POST } from './route'
 import { createZip } from '../../server/lib/zip'
 

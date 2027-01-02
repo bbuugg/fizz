@@ -1,5 +1,5 @@
 /** 本地会话从打开时就使用最终 UUID，不读取或迁移旧草稿。 */
-import { isLocalConversationId } from '@fizz/contracts/types'
+import { isLocalConversationId } from '@fizz/workspace/conversation-types'
 import type { ConversationSession } from './types'
 
 function newId(): string {

@@ -5,15 +5,11 @@
  * 容器，必须重建才生效（见 `lifecycle.ts` 的 `specOf`）。语义：**缺省 / 0 = 不限制**，
  * 留给 docker 默认。
  *
- * 边界常量住在 `@fizz/contracts/types`（前端弹窗要用同一份做即时校验），这里只管
+ * 边界常量住在 `@fizz/workspace/container-types`（前端弹窗要用同一份做即时校验），这里只管
  * 「校验成人话」与「落盘前归一化」—— 单独一个文件是为了「新建」与「修改」共用同一套口径，
  * 否则很容易出现「新建时能填 1MB、修改时被拒」这种两套边界。
  */
-import {
-  CONTAINER_CPUS_MAX,
-  CONTAINER_MEMORY_LIMIT_MAX_MB,
-  CONTAINER_MEMORY_LIMIT_MIN_MB
-} from '@fizz/contracts/types'
+import { CONTAINER_CPUS_MAX, CONTAINER_MEMORY_LIMIT_MAX_MB, CONTAINER_MEMORY_LIMIT_MIN_MB } from '@fizz/workspace/container-types'
 
 /** 落盘前归一化：0 / 负数 = 不限制（`0`），小数内存向下取整到 MB */
 export function normalizeMemoryLimitMb(value: number): number {

@@ -12,11 +12,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { applyEvent } from './parts'
-import type {
-  AgentMessagePart,
-  AgentStreamEvent,
-  SubagentDelegation
-} from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
+import type { AgentStreamEvent, SubagentDelegation } from '@fizz/agent/types'
 
 /** 父侧的派活卡：`agent-explorer` 那次工具调用 */
 const call: AgentMessagePart = {

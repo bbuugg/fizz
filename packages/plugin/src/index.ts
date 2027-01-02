@@ -118,3 +118,13 @@ export type {
 
 export * from './tool-definition'
 export * from './api-types'
+
+export * from './plugin-data'
+export * from './plugin-palette'
+export * from './plugin-diagnostics'
+export * from './plugin-task'
+export * from './agent-trace'
+export * from './speech'
+export * from './tts'
+export * from './paths'
+export * from './widget-types'

@@ -5,7 +5,8 @@
  * 桌面端引导加载需要全文，用 ?full=1 让服务端返回含完整消息的会话全集。
  */
 import { randomUUID } from 'node:crypto'
-import { isContainerWorkspace, isLocalConversationId, isRemoteWorkspace } from '@fizz/contracts/types'
+import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/workspace/workspace-types'
+import { isLocalConversationId } from '@fizz/workspace/conversation-types'
 import { abortAcpTurn, createAcpSession } from '@fizz/acp'
 import { domain, markDirty } from '@/lib/server/state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'

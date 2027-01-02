@@ -6,8 +6,8 @@
  * - 请求环境指纹只描述模型可见内容，不含凭据。
  */
 import { createHash } from 'node:crypto'
-import { DEFAULT_CONTEXT_WINDOW } from '@fizz/contracts/types'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import { DEFAULT_CONTEXT_WINDOW } from '@fizz/workspace/model-settings'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import type { Message } from '@earendil-works/pi-ai'
 import type { EngineContextMeasurement } from './engine'
 
@@ -28,7 +28,7 @@ export function measuredContextTokens(usage: unknown): number | undefined {
 /** 首步只复用实际相同的历史前缀；编辑、切模型后自然失效，允许真实下降。 */
 export function reuseContextMeasurement(
   messages: Message[], environment: string,
-  measurement: import('@fizz/contracts/types').TurnUsage['contextMeasurement']
+  measurement: import('@fizz/workspace/conversation-types').TurnUsage['contextMeasurement']
 ): number | undefined {
   if (!measurement || measurement.environment !== environment ||
       !Number.isFinite(measurement.usedTokens) || measurement.usedTokens <= 0) return undefined
@@ -177,7 +177,7 @@ export function measureContext(messages: Message[], options: {
   piTokens?: number
   piMeasured?: boolean
   baseline?: { messages: Message[]; used: number }
-  previous?: import('@fizz/contracts/types').TurnUsage['contextMeasurement']
+  previous?: import('@fizz/workspace/conversation-types').TurnUsage['contextMeasurement']
   environment?: string
 }): number {
   const { baseTokens, measurement, piTokens, piMeasured, baseline, previous, environment } = options

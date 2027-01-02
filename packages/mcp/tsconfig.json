@@ -13,8 +13,6 @@
     "resolveJsonModule": true,
     "noEmit": true,
     "paths": {
-      "@fizz/contracts": ["../contracts/src/index.ts"],
-      "@fizz/contracts/*": ["../contracts/src/*"]
     }
   },
   "include": ["src/**/*"]

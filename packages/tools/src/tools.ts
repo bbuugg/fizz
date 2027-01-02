@@ -26,12 +26,8 @@ import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
 import { gitBashPath } from '@fizz/shells'
 import { buildReadSkillTool, type AgentSkill } from '@fizz/skills'
-import type {
-  WorkspaceBackend,
-  WorkspaceExecResult,
-  WorkspaceSearchFile
-} from '@fizz/contracts/workspace'
-import type { CommandSandboxMode } from '@fizz/contracts/types'
+import type { WorkspaceBackend, WorkspaceExecResult, WorkspaceSearchFile } from '@fizz/workspace/workspace'
+import type { CommandSandboxMode } from '@fizz/workspace/model-settings'
 import { stripAnsi } from './ansi'
 import { createOutputDecoder } from './output-decoder'
 import {
@@ -49,7 +45,7 @@ import {
   sandboxPolicyForMode
 } from './sandbox'
 import type { ConfinedArgv } from './sandbox'
-import type { SandboxMode, SandboxPolicy } from '@fizz/contracts/workspace'
+import type { SandboxMode, SandboxPolicy } from '@fizz/workspace/workspace'
 import { summarizeLongOutput } from './output-log'
 import { startManagedCommand, type ManagedCommandHandle } from './managed-command'
 

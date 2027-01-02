@@ -3,7 +3,7 @@
  * 不能把普通日志误判成来源、堆栈或测试结果。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { exitCodeOf, processFailed, stackTraceOf, taskProgress, testResultsOf, webSourcesOf } from './process-adapters'
 
 function tool(overrides: Partial<Extract<AgentMessagePart, { type: 'tool-call' }>> = {}): Extract<AgentMessagePart, { type: 'tool-call' }> {

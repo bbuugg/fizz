@@ -1,5 +1,5 @@
 /** 服务端原生历史信封；payload 由 Agent 解释，契约层不加载任何 Agent SDK。 */
-import type { AgentChatMessage, AgentMessagePart } from './types'
+import type { AgentChatMessage, AgentMessagePart } from './message-types'
 
 export const NATIVE_HISTORY = Symbol.for('fizz.native-history.v1')
 export interface NativeHistoryEntry {

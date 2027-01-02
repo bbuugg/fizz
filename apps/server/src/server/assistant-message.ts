@@ -18,12 +18,9 @@
  * 两个字段同时写会打架（两个数可能不一致），所以**有 `usage` 时不写 `durationMs`**。
  * 少了这条兜底，中止的轮次刷新后就只剩「思考 ×5 · 工具调用 ×5」的计数摘要。
  */
-import type {
-  AcpContextUsage,
-  AgentChatMessage,
-  AgentStopReason,
-  TurnUsage
-} from '@fizz/contracts/types'
+import type { AcpContextUsage } from '@fizz/acp/session-types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AgentStopReason, TurnUsage } from '@fizz/workspace/conversation-types'
 
 /**
  * 落盘前把「还没结束」的子智能体记录收敛成 `aborted`。

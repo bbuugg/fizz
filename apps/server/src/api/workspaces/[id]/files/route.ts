@@ -7,7 +7,7 @@
  */
 import { junctionMetadata } from '../../../../server/file-manager/junction'
 import { directoryLinks, inspectLink, requestedLink } from '../../../../server/file-manager/links'
-import type { AgentFsEntry } from '@fizz/contracts/types'
+import type { AgentFsEntry } from '@fizz/workspace/message-types'
 import { domain } from '@/lib/server/state'
 import { workspaceFilesBackend } from '@/lib/workspace-files'
 import { jsonError } from '@/app/api/_lib/auth'

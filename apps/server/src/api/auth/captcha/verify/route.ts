@@ -1,7 +1,7 @@
 /**
  * 校验验证码答案：`POST /api/auth/captcha/verify`，body `{ id, answer }`。
  *
- * `answer = { x, track: [{ x, t }] }`（见 `@fizz/contracts` 的 `CaptchaAnswer`）。服务端做三
+ * `answer = { x, track: [{ x, t }] }`（见 `@fizz/workspace/captcha-types` 的 `CaptchaAnswer`）。服务端做三
  * 道判定（轨迹 / 位置 / 一次性），通过则签发一次性 `passToken`，前端随后带着它登录。
  *
  * 这里**不再单独限流**：撞位置需要「一张有效挑战」，而挑战由签发接口按 IP 限流且用一次即废，

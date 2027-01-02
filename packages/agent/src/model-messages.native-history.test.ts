@@ -1,6 +1,6 @@
 /** 防回归：原生记录按永久 ID 绑定，重复正文不串签名，工具批次原样续聊，截断后不复活。 */
 import { it, expect } from 'vitest'
-import { NATIVE_HISTORY, type NativeHistory } from '@fizz/contracts'
+import { NATIVE_HISTORY, type NativeHistory } from '@fizz/workspace/native-history'
 import { createInlineBudget, historyAssistant, toModelMessageGroups } from './model-messages'
 
 it('replays native parallel calls and actual results, not edited display text or display output', async () => {

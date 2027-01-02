@@ -15,7 +15,8 @@
  * 加载：用 jiti **直接跑 TS/JS 源码**（`moduleCache:false`，缓存由本模块自己管），
  * 入口归一化成 Core 的 `Plugin`（默认导出：函数 / 类 / `{ apply }` 对象）。
  */
-import { parsePluginDataTransferDeclarations, parsePluginPalette } from '@fizz/contracts'
+import { parsePluginDataTransferDeclarations } from './plugin-data'
+import { parsePluginPalette } from './plugin-palette'
 import { promises as fs, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'

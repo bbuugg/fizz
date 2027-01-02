@@ -1,4 +1,4 @@
-import type { HostConfig, SshHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, SshHostConfig } from '@fizz/workspace/host-types'
 import { t } from '@fizz/i18n'
 
 /**

@@ -18,11 +18,7 @@
  * `DOCKER_HOST` 环境变量优先于这里的设置 —— 此时保存仍然写盘（换个环境就生效），
  * 但 `envOverride: true` 会让界面说明「现在不生效的是哪一层」。
  */
-import {
-  DOCKER_CONNECTION_MODES,
-  type DockerConnectionSettings,
-  type DockerConnectionView
-} from '@fizz/contracts'
+import { DOCKER_CONNECTION_MODES, type DockerConnectionSettings, type DockerConnectionView } from '@fizz/workspace/docker-connection'
 import { domain } from '@/lib/server/state'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import { configureDockerConnection, dockerEndpoint } from '@/lib/server/lib/docker'

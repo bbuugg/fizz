@@ -17,7 +17,7 @@ import { joinSftpPath, normalizeSftpPath } from '@fizz/agent-kit/shared/lib/sftp
 import { dirOf, nameOf } from '@fizz/agent-kit/features/file-browser/paths'
 import { createSftpPreviewSource } from './sftp-preview'
 import type { SftpEntry } from '@fizz/workspace'
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 import type {
   BrowserEntry,
   BrowserSource

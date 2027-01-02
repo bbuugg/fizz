@@ -1,4 +1,4 @@
-import type { FileLinkInfo, FileLinkKind, LocalLinkMetadata } from '@fizz/contracts/types'
+import type { FileLinkInfo, FileLinkKind, LocalLinkMetadata } from '@fizz/workspace/message-types'
 
 export type InspectLink = (path: string, kind: FileLinkKind) => Promise<FileLinkInfo>
 export interface LinkEntry extends LocalLinkMetadata {

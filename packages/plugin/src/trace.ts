@@ -1,5 +1,5 @@
 /** 有界、异步、只读诊断总线。没有订阅者不复制内容；单个消费者挂起不会阻塞生产者。 */
-import type { AgentTraceBatch, AgentTraceCapture, AgentTraceEvent, AgentTraceTarget } from '@fizz/contracts'
+import type { AgentTraceBatch, AgentTraceCapture, AgentTraceEvent, AgentTraceTarget } from './agent-trace'
 import { currentPluginCallContext } from './call-context'
 
 const secretKey = /api.?key|authorization|password|passwd|secret|cookie|credential|^(?:(?:access|refresh|id)[_-]?)?token$/i

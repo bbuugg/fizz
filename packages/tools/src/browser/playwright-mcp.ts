@@ -18,11 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineTool as dynamicTool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
-import {
-  agentBrowserSessionId,
-  type ToolContentOutput,
-  type ToolContentPart
-} from '@fizz/contracts'
+import { agentBrowserSessionId, type ToolContentOutput, type ToolContentPart } from '@fizz/workspace/browser-types'
 import {
   connectMcpClient,
   type McpClientHandle,

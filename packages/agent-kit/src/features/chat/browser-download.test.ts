@@ -1,6 +1,6 @@
 /** 防回归：分片下载必须按 offset 递增拼接、末片校验总长、任何错误片立即停止。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { BrowserCommand } from '@fizz/contracts'
+import type { BrowserCommand } from '@fizz/workspace/browser-types'
 import type { RequestBrowser } from './use-browser-session'
 import { downloadBrowserFile } from './browser-download'
 

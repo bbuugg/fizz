@@ -27,20 +27,10 @@
  * `groupId` 指向本次没导入的分组时**摘掉悬挂引用**（界面按「未分组」显示），
  * 而不是留一个指不到东西的 id。
  */
-import type {
-  AiApiStyle,
-  AiModelConfig,
-  AiModelEntry,
-  AiProviderKind,
-  HostConfig,
-  HostGroup,
-  ScriptEntry,
-  ScriptGroup,
-  SshAuthType,
-  SshCharset,
-  TransferKind,
-  TransferPayload
-} from '@fizz/contracts/types'
+import type { AiApiStyle, AiModelConfig, AiModelEntry, AiProviderKind } from './model-settings'
+import type { HostConfig, HostGroup, SshAuthType, SshCharset } from './host-types'
+import type { ScriptEntry, ScriptGroup } from './script-types'
+import type { TransferKind, TransferPayload } from './transfer-types'
 import type { CoreData, StoredHost, StoredLocalHost, StoredSshHost } from './store'
 import { normalizeModelEntries } from './model-entries'
 

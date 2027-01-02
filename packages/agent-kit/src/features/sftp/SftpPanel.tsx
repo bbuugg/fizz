@@ -24,7 +24,7 @@ import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser
 import { createSftpBrowserSource } from '@fizz/agent-kit/features/sftp/sftp-browser-source'
 import type { PluginFileOpenerView } from '@fizz/plugin'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 
 export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element {
   const { app } = useAppContext()

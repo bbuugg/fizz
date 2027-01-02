@@ -26,7 +26,6 @@
     "@capacitor/core": "^8.5.3",
     "@capacitor/local-notifications": "^8.3.1",
     "@fizz/agent-client": "*",
-    "@fizz/contracts": "*",
     "@fizz/i18n": "*",
     "@fizz/ui": "*",
     "@modelcontextprotocol/sdk": "^1.30.0",

@@ -1,6 +1,6 @@
 /** 防回归：命令回执不会污染旧对话索引，一次性任务必须在执行前落盘禁用。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from './trigger-types'
 import type { JsonStore } from './store'
 import { TriggerDomain } from './trigger-domain'
 

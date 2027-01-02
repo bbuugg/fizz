@@ -17,7 +17,7 @@
  * 安全边界：apiKey 经 env 明文进容器，与 `FORWARDED_ENV_KEYS` 转发密钥是同一信任级别
  * （`docker inspect` 可见）；密钥只解密进内存与 env，不落盘、不出网。
  */
-import type { AiModelConfig, AiProviderKind } from '@fizz/contracts/types'
+import type { AiModelConfig, AiProviderKind } from '@fizz/workspace/model-settings'
 import { store } from '../state'
 
 /** 注入容器用的环境变量名（entrypoint 按它 merge 进 opencode.json） */

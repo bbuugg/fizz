@@ -3,7 +3,7 @@
  * 宿主统一渲染入口与弹窗；插件只通过 `ctx.dataTransfer.provide(...)` 交出数据。
  */
 import { useState } from 'react'
-import type { PluginDataTransferDeclaration } from '@fizz/contracts'
+import type { PluginDataTransferDeclaration } from '@fizz/plugin/plugin-data'
 import { SettingsActionRow, SettingsGroup } from '@fizz/ui/settings-navigation'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { useLanguage, useT } from '@fizz/agent-kit/shared/lib/language'

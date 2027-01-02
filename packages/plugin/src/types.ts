@@ -2,9 +2,9 @@
  * 插件框架的公共类型（纯类型，无运行时）。
  */
 import type { Context } from './context'
-import type { PluginDataTransferDeclaration } from '@fizz/contracts'
+import type { PluginDataTransferDeclaration } from './plugin-data'
 import type { UiSettingItem } from './services/ui'
-export type { PaletteAction, PaletteItem, PaletteQuery, PaletteResult, PaletteResultItem, PluginPaletteDeclaration } from '@fizz/contracts'
+export type { PaletteAction, PaletteItem, PaletteQuery, PaletteResult, PaletteResultItem, PluginPaletteDeclaration } from './plugin-palette'
 
 /** 清理函数：`ctx.effect()` / `ctx.plugin()` 的返回值都长这样；可异步 */
 export type Dispose = () => void | Promise<void>
@@ -96,7 +96,7 @@ export interface PluginStaticSurface {
   /** 仅 statusBar 可用；省略时保留右侧操作区位置。 */
   statusBarSide?: 'left' | 'right'
   /** 独立桌面挂件的初始窗口偏好；是否启用由用户决定。 */
-  widget?: import('@fizz/contracts/types').DesktopWidgetOptions
+  widget?: import('./widget-types').DesktopWidgetOptions
   /**
    * 仅 `placement: 'settings'` 可用：自定义设置面取代自动生成的设置表单。
    * - `true`：整页接管，详情页不再显示自动生成的设置分组列表；
@@ -185,7 +185,7 @@ export interface PluginCommandDeclaration {
 
 export interface PluginClientManifest {
   /** 命令面板数据源（与聊天 /命令独立）；不需要前端 bundle 也可声明。 */
-  palette?: import('@fizz/contracts').PluginPaletteDeclaration[]
+  palette?: import('./plugin-palette').PluginPaletteDeclaration[]
   /** bundle 相对路径（目录内，如 `client.js`；必须以 `.js` 结尾）。只有 `commands` / `palette` 时可省 */
   entry?: string
   /** 这个插件要占的界面 */

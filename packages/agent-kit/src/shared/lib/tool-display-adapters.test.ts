@@ -6,7 +6,7 @@
  * Pi 不发 name/rawInput 的终端调用也必须从 title 取完整命令，不能只剩一个空卡片。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import {
   registerToolDisplayAdapter,
   isAcpToolDisplaySource,

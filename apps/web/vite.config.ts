@@ -32,7 +32,7 @@ function moduleAliases(dir: string, prefix: string): Record<string, string> {
  *   桌面端不受影响：desktop 有独立的 vite 配置，`file://` 下必须用相对路径
  *   （绝对路径会被解析成文件系统根）；
  * - dev 时 `/api` 代理到本地 server：**这样开发期不需要 CORS**，生产同源托管也不需要；
- * - alias 前缀匹配，`@fizz/contracts` 的子路径必须写在前面（见根 vite.main.mts 的说明）。
+ * - alias 前缀匹配，子路径必须写在包名本体之前（见根 vite.main.mts 的说明）。
  */
 export default defineConfig({
   // 固定 root：否则从仓库根执行构建时，vite 会把仓库根当成站点根、找不到这个 index.html
@@ -69,20 +69,6 @@ export default defineConfig({
       ...moduleAliases('../../packages/agent-client/src', '@fizz/agent-client'),
       '@fizz/agent-client': resolve(import.meta.dirname, '../../packages/agent-client/src/index.ts'),
       '@fizz/i18n': resolve(import.meta.dirname, '../../packages/i18n/src/index.ts'),
-      '@fizz/contracts/types': resolve(import.meta.dirname, '../../packages/contracts/src/types.ts'),
-      '@fizz/contracts/workspace-config': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/workspace-config.ts'
-      ),
-      '@fizz/contracts/api': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/api.ts'
-      ),
-      '@fizz/contracts/quote-pointer': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/quote-pointer.ts'
-      ),
-      '@fizz/contracts': resolve(import.meta.dirname, '../../packages/contracts/src/index.ts')
     }
   },
   server: {

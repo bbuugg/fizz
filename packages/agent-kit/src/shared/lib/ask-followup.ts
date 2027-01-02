@@ -3,7 +3,8 @@
  *
  * 模型给的是任意 JSON，这里规整成能渲染出一张可用卡片的结构；缺字段就兜底。
  */
-import type { AgentMessagePart, AskFollowupAnswer, FollowupAnswerItem } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
+import type { AskFollowupAnswer, FollowupAnswerItem } from '@fizz/agent/types'
 
 export interface NormalizedOption {
   label: string

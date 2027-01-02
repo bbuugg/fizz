@@ -5,26 +5,16 @@
  * 队列缓存不是「老实现遗留」：打开会话时要先拿它渲染（否则列表先闪一下空），服务端 / 网络
  * 不可用时也照旧能用，只是不跨端。
  */
-import type { CommandSandboxMode, QueuedMessage } from "@fizz/contracts/types";
-import {
-  DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
-  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
-  DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
-  DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
-  MAX_BACKGROUND_HARD_TIMEOUT_MIN,
-  MAX_COMPACTION_MAX_OUTPUT_TOKENS,
-  MAX_PLUGIN_RPC_TIMEOUT_SEC,
-  MAX_SUBAGENT_IDLE_TIMEOUT_SEC,
-  MIN_BACKGROUND_HARD_TIMEOUT_MIN,
-  MIN_COMPACTION_MAX_OUTPUT_TOKENS,
-} from "@fizz/contracts";
+import type { CommandSandboxMode } from "@fizz/workspace/model-settings";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
+import { DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, DEFAULT_PLUGIN_RPC_TIMEOUT_SEC, DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC, MAX_BACKGROUND_HARD_TIMEOUT_MIN, MAX_COMPACTION_MAX_OUTPUT_TOKENS, MAX_PLUGIN_RPC_TIMEOUT_SEC, MAX_SUBAGENT_IDLE_TIMEOUT_SEC, MIN_BACKGROUND_HARD_TIMEOUT_MIN, MIN_COMPACTION_MAX_OUTPUT_TOKENS } from "@fizz/workspace/prefs";
 import {
   readPref,
   removePref,
   subscribePrefs,
   writePref,
 } from "@fizz/agent-kit/shared/lib/prefs-sync";
-import { DEFAULT_MAX_RETRIES, DEFAULT_MAX_STEPS, DEFAULT_TOOL_CALL_CONCURRENCY, resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/api";
+import { DEFAULT_MAX_RETRIES, DEFAULT_MAX_STEPS, DEFAULT_TOOL_CALL_CONCURRENCY, resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/workspace/turn-limits";
 
 // ---------------------------------------------------------------------------
 // 客户端偏好：直接落 localStorage（key 沿用旧 web-host 的，已存的设置不丢）

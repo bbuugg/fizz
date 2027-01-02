@@ -15,7 +15,7 @@
  * 2. **连续两轮确认不存在才置位**：远端 stat 偶尔会因瞬断返回 ENOENT，一次就把项目
  *    标红会让用户以为目录被删了。
  */
-import { isRemoteWorkspace } from '@fizz/contracts/types'
+import { isRemoteWorkspace } from '@fizz/workspace/workspace-types'
 import { domain } from './state'
 import { sftpService } from './ssh/sftp'
 

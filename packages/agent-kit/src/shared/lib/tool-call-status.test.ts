@@ -1,6 +1,6 @@
 /** 防止「工具调用成功判定」把拒绝 / 报错算成成功，或漏认旧历史里的中文成功回执。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { toolCallSucceeded } from './tool-call-status'
 
 const call = (output: unknown, extra: Record<string, unknown> = {}): AgentMessagePart =>

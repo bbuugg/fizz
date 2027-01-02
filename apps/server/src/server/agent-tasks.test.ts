@@ -4,7 +4,7 @@
  * 任务表是进程内单例：每个用例用独立 id，结束后清空已结束任务。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkspaceExecResult } from '@fizz/contracts/workspace'
+import type { WorkspaceExecResult } from '@fizz/workspace/workspace'
 import type { AdoptCommandRequest } from '@fizz/tools'
 import {
   adoptAgentCommand,

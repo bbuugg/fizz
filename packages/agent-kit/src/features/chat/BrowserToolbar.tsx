@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { CircleAlert, Eye, Hand, Monitor, Smartphone, SquareTerminal, TriangleAlert, Users } from 'lucide-react'
-import type { BrowserControl, BrowserDisplay } from '@fizz/contracts'
+import type { BrowserControl, BrowserDisplay } from '@fizz/workspace/browser-types'
 import { Button } from '@fizz/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@fizz/ui/select'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'

@@ -1,7 +1,7 @@
 /** 防回归：分片上传必须严格串行、末片带 last、单片失败立即停止并通知服务端清理。 */
 import { describe, expect, it, vi } from 'vitest'
-import { BROWSER_UPLOAD_CHUNK_BYTES } from '@fizz/contracts'
-import type { BrowserCommand } from '@fizz/contracts'
+import { BROWSER_UPLOAD_CHUNK_BYTES } from '@fizz/workspace/browser-types'
+import type { BrowserCommand } from '@fizz/workspace/browser-types'
 import type { RequestBrowser } from './use-browser-session'
 import { uploadBrowserFile } from './browser-upload'
 

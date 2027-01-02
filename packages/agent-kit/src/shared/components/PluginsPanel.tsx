@@ -118,14 +118,15 @@ import {
 import { ttsPlayback } from '@fizz/agent-client/tts'
 import { stopAutoReadAloud } from '@fizz/agent-kit/features/chat/auto-read-aloud'
 import { ttsPreviewPluginOptions } from '@fizz/agent-kit/shared/lib/tts-preview'
-import type { SpeechProviderInfo, TtsProviderInfo } from '@fizz/contracts'
+import type { SpeechProviderInfo } from '@fizz/plugin/speech'
+import type { TtsProviderInfo } from '@fizz/plugin/tts'
 import { PluginClearDataDialog } from '@fizz/agent-kit/features/plugins/PluginClearDataDialog'
 import { PluginDiagnosticsPanel } from '@fizz/agent-kit/features/plugins/PluginDiagnosticsPanel'
 import { PluginDataTransferSection } from '@fizz/agent-kit/features/plugins/PluginDataTransferSection'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { fileToBase64, type PluginRuntimeStatus, type PluginsResponse } from '@fizz/agent-client/api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
-import type { PluginDataCategory } from '@fizz/contracts'
+import type { PluginDataCategory } from '@fizz/plugin/plugin-data'
 import type { BackgroundTaskLogLine, BackgroundTaskStatus } from '@fizz/agent'
 import {
   PLUGIN_INSTALL_STEPS,

@@ -1,6 +1,6 @@
 /** 防回归：不同主题的两端不能反复把共享状态写回；显示设置只提交用户编辑的字段，不能覆盖别人的尺寸。 */
 import { describe, expect, it } from 'vitest'
-import type { BrowserDisplay } from '@fizz/contracts'
+import type { BrowserDisplay } from '@fizz/workspace/browser-types'
 import { browserDisplayPatch, nextBrowserThemeIntent, type BrowserThemeIntent } from './browser-display'
 
 const display: BrowserDisplay = { width: 1280, height: 800, mode: 'desktop', dpr: 1, touch: false,

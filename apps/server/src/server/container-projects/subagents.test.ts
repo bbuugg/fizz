@@ -1,6 +1,7 @@
 /** 防回归：容器子智能体设置必须保留启用项，并把可选模型引用解析为可运行配置。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { AiModelConfig, SubagentSettings } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import type { SubagentSettings } from '@fizz/workspace/subagent-settings'
 import { resolveContainerSubagents } from './subagents'
 
 const model = (id: string): AiModelConfig => ({

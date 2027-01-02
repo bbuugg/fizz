@@ -9,7 +9,7 @@
  * 子进程在 `receive` 里用同一套 ALS 包住远端句柄的执行。
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { AgentTraceTarget } from '@fizz/contracts'
+import type { AgentTraceTarget } from './agent-trace'
 import type { WorkspaceInfo } from './services/workspace'
 import type { PluginLanguage } from './services/locale'
 

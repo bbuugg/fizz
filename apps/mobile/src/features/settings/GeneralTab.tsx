@@ -10,7 +10,7 @@ import { Cpu, Languages, Sun } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { APP_LANGUAGES } from '@fizz/contracts'
+import { APP_LANGUAGES } from '@fizz/i18n'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   retryWakeLock,

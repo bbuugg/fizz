@@ -1,6 +1,6 @@
 // 每条消息独立导航，复用缩略图已鉴权加载的 object URL，不重复下载、也不延长其生命周期。
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { ImageViewer } from '@fizz/ui/image-viewer'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'

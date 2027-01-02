@@ -8,7 +8,7 @@
  * 跑到上一条 AI 回复上方」）。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import type { ChatRunSummary } from '@fizz/agent'
 
 vi.mock('./state', () => ({ acpTranscripts: new Map(), domain: {

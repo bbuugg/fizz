@@ -4,10 +4,12 @@
  * 刻意不依赖流式运行时（`run-loop`）—— 这条分层由依赖分析保证，改动时别打破，
  * 否则两者就成环、又只能合回一个文件。
  */
-import type { AgentBackend, AgentChatMessage } from "@fizz/contracts/types"
+import type { AgentBackend } from "@fizz/workspace/model-settings"
+import type { AgentChatMessage } from "@fizz/workspace/message-types"
 import type { ConversationQueueOperation } from "@fizz/workspace";
-import type { AiModelEntry, QueuedMessage } from "@fizz/contracts/types";
-import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/contracts/types";
+import type { AiModelEntry } from "@fizz/workspace/model-settings";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
+import { isContainerWorkspace, isRemoteWorkspace } from "@fizz/workspace/workspace-types";
 import { loadLastTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import { draftAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import { pruneAcpOptionValues } from "@fizz/agent-kit/shared/lib/acp-options";

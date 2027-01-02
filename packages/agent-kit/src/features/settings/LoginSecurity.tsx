@@ -3,15 +3,7 @@ import { KeyRound, RotateCcw, ShieldCheck, ShieldOff } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
 import type { TotpAction, TotpDraft, TotpStatus } from '@fizz/workspace'
-import {
-  DEFAULT_LOGIN_RATE_MAX,
-  DEFAULT_LOGIN_RATE_WINDOW_SEC,
-  DEFAULT_TOKEN_TTL_MIN,
-  MAX_LOGIN_RATE_MAX,
-  MAX_LOGIN_RATE_WINDOW_SEC,
-  MAX_TOKEN_TTL_MIN,
-  normalizePref
-} from '@fizz/contracts'
+import { DEFAULT_LOGIN_RATE_MAX, DEFAULT_LOGIN_RATE_WINDOW_SEC, DEFAULT_TOKEN_TTL_MIN, MAX_LOGIN_RATE_MAX, MAX_LOGIN_RATE_WINDOW_SEC, MAX_TOKEN_TTL_MIN, normalizePref } from '@fizz/workspace/prefs'
 import { getAgentHost } from '@fizz/agent-client/host'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { FactorInput, useFactorFeedback } from '@fizz/agent-kit/shared/components/TotpLogin'

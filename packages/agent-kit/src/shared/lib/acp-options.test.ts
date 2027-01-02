@@ -3,7 +3,7 @@
  * 升级后旧值还在的话，建会话时会逐项下发失败，界面还会显示一个 agent 不认识的档。
  */
 import { describe, expect, it } from 'vitest'
-import type { AcpConfigOptionState } from '@fizz/contracts/types'
+import type { AcpConfigOptionState } from '@fizz/acp/session-types'
 import { pruneAcpOptionValues, resolveAcpOptionCurrent } from './acp-options'
 
 const sandbox: AcpConfigOptionState = {

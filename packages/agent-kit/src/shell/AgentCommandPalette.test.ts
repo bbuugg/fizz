@@ -17,7 +17,7 @@ import { pluginPaletteModule } from '@fizz/agent-kit/features/plugins/plugin-pal
 import { PaletteProviderResults } from './PaletteProviderResults'
 import { setPluginPaletteProviders } from '@fizz/agent-kit/shared/lib/plugin-palette'
 import { openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import type { PluginPaletteProviderView, PaletteResultItem } from '@fizz/contracts'
+import type { PluginPaletteProviderView, PaletteResultItem } from '@fizz/plugin/plugin-palette'
 import type { PluginSurfaceView } from '@fizz/plugin'
 
 const actions = vi.hoisted(() => ({ confirm: vi.fn(async () => false), surfaces: [] as PluginSurfaceView[] }))

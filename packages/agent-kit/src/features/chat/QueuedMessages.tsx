@@ -7,7 +7,7 @@ import { supportsTouch } from "@fizz/agent-kit/shared/lib/supports-touch";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import { type AgentChatMessage, type QueuedMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage, QueuedMessage } from "@fizz/workspace/message-types";
 import { PendingSteerRows } from "@fizz/agent-kit/features/chat/PendingSteers";
 import { QueuedRow } from "@fizz/agent-kit/features/chat/QueuedRow";
 import { LIST_HEIGHT_CLASS } from "@fizz/agent-kit/features/chat/queue-list";

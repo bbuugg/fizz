@@ -1,6 +1,6 @@
 /** 防回归：根级搜索直达深层项、下级不越界、稳定身份 / 分页以及慢源隔离。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { PluginPaletteDeclaration } from '@fizz/contracts'
+import type { PluginPaletteDeclaration } from '@fizz/plugin/plugin-palette'
 import { PaletteSearchQueue, paletteItemKey, searchPaletteTree } from './palette-data'
 import { localizePaletteProvider, pluginPaletteProvider } from './palette-plugin-provider'
 import type { AgentApi } from '@fizz/agent-client/api'

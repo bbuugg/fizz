@@ -7,15 +7,7 @@
  */
 
 import type { TtsProviderRegistration, UiSettingItem } from '@fizz/plugin'
-import {
-  TTS_AUTO_PROVIDER_ID,
-  TTS_MAX_TEXT_CHARS,
-  pluginTtsProviderId,
-  type TtsProviderCapabilities,
-  type TtsProviderInfo,
-  type TtsProviderSetting,
-  type TtsProvidersResult
-} from '@fizz/contracts'
+import { TTS_AUTO_PROVIDER_ID, TTS_MAX_TEXT_CHARS, pluginTtsProviderId, type TtsProviderCapabilities, type TtsProviderInfo, type TtsProviderSetting, type TtsProvidersResult } from '@fizz/plugin/tts'
 import { appLog } from '@fizz/workspace'
 import { activates, discoverServerPlugins, pluginFingerprint } from '../plugin-roots'
 import { domain } from '../state'

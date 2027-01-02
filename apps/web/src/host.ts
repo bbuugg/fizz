@@ -4,7 +4,7 @@
  * 与 desktop 宿主（`apps/desktop/src/renderer/host.ts`）的差别只有这四处 ——
  * 上层零件（`@fizz/agent-kit`）与能力层（`@fizz/agent-client`）两个宿主完全共用。
  */
-import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 import { normalizeServerBase, type Connection } from '@fizz/agent-client/api'
 import type { AgentHost } from '@fizz/agent-client/host'
 

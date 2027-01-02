@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Copy, RotateCw } from 'lucide-react'
-import type {
-  BrowserLog,
-  BrowserNetworkBody,
-  BrowserNetworkDetail,
-  BrowserNetworkEntry
-} from '@fizz/contracts'
+import type { BrowserLog, BrowserNetworkBody, BrowserNetworkDetail, BrowserNetworkEntry } from '@fizz/workspace/browser-types'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@fizz/ui/tabs'

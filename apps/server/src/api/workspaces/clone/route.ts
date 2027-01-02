@@ -18,7 +18,7 @@
  * 它现在的身份就是后台任务,回来还能在状态栏里看见。要停就显式取消。
  */
 import type { WorkspaceCloneInput, WorkspaceCloneResult } from '@fizz/workspace'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { maskRepoUrl } from '@fizz/git'
 import { createProject, prepareGitClone, projectError } from '@/lib/server/projects'
 import { startBackgroundTask } from '@/lib/server/background-tasks'

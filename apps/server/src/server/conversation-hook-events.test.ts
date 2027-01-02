@@ -7,13 +7,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { HOOKS } from '@fizz/plugin'
-import type {
-  AgentConfirmRequest,
-  AskFollowupRequest,
-  ConversationFinishedEvent,
-  ConversationStartedEvent,
-  ServerEvent
-} from '@fizz/contracts/types'
+import type { AgentConfirmRequest, AskFollowupRequest } from '@fizz/agent/types'
+import type { ConversationFinishedEvent, ConversationStartedEvent, ServerEvent } from '@fizz/agent/event-types'
 import { conversationHookDispatch } from './conversation-hook-events'
 
 const workspace = { id: 'ws-1', name: '演示项目', path: '/tmp/demo' }

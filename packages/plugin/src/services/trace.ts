@@ -8,7 +8,7 @@
  * - 隔离进程插件：bridge 由 `process-host` 经 `ProcessWire` 注入（回调与退订句柄都走远端句柄）。
  * 订阅 disposer 一律绑定到插件 fiber 与服务 Context，插件卸载 / 重建时自动退订。
  */
-import type { AgentTraceBatch, AgentTraceCapture } from '@fizz/contracts'
+import type { AgentTraceBatch, AgentTraceCapture } from '../agent-trace'
 import { Service } from '../service'
 import { sanitizeTraceData, subscribeTrace } from '../trace'
 import type { Context } from '../context'

@@ -9,7 +9,7 @@
  * 不挡的：对话本身（Phase 3 起走远端 backend）、文件面板 / 媒体（走 WorkspaceBackend
  * 与 SFTP）、源码管理（git 命令经 SSH 执行）、工作区重命名 / 删除、会话读写。
  */
-import { isRemoteWorkspace, type AgentWorkspace } from '@fizz/contracts/types'
+import { isRemoteWorkspace, type AgentWorkspace } from '@fizz/workspace/workspace-types'
 
 /** 是远端工作区就返回 400（带 `remote_unsupported`），本地返回 null（调用方继续） */
 export function remoteUnsupported(

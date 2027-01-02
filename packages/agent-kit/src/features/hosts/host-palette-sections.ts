@@ -15,7 +15,7 @@
  * 命令面板的小标题没有缩进，层级只能写进文字 —— 用 `父 / 子` 路径，父分组本身没有
  * 直属主机时也不会丢掉这层信息。
  */
-import type { HostConfig, HostGroup } from '@fizz/contracts/types'
+import type { HostConfig, HostGroup } from '@fizz/workspace/host-types'
 import { buildGroupTree, collectUngrouped, type GroupNode } from '@fizz/agent-kit/shared/lib/group-tree'
 
 /** 未分组段的固定 id（不与真实分组 id 冲突，只做 React key） */

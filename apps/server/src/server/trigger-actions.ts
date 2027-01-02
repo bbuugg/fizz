@@ -1,5 +1,5 @@
 /** 自动化动作的输入边界；HTTP、工具入口和触发时都使用这一份校验。 */
-import type { TaskTriggerAction } from '@fizz/contracts/types'
+import type { TaskTriggerAction } from '@fizz/workspace/trigger-types'
 
 export function validateTriggerAction(value: unknown): TaskTriggerAction | undefined {
   if (value === undefined) return undefined

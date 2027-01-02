@@ -9,6 +9,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
     }
   },
   "files": [
@@ -18,8 +22,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^1.4.0",
-    "@fizz/contracts": "*"
+    "@agentclientprotocol/sdk": "^1.4.0"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",

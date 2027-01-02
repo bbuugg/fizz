@@ -44,7 +44,7 @@ import {
   type AgentPromptMode,
   type ResolveAttachment
 } from './prompt'
-import { nativeSessionOf } from '@fizz/contracts'
+import { nativeSessionOf } from '@fizz/workspace/native-history'
 import { applyStepContext } from './step-context'
 import type { StepContextInput, StepTiming } from '@fizz/plugin'
 import {
@@ -68,15 +68,12 @@ import { assertEngineSucceeded } from './engine'
 import { LoopGuard } from './loop-guard'
 import { normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
-import type { LoopGuardSettings } from '@fizz/contracts'
+import type { LoopGuardSettings } from '@fizz/workspace/prefs'
 import { agentLog } from './log'
-import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/api'
-import {
-  resolveModelSettings,
-  withModelApiStyle,
-  type AgentStopInfo
-} from '@fizz/contracts/types'
-import type { SandboxMode, WorkspaceBackend } from '@fizz/contracts/workspace'
+import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/workspace/turn-limits'
+import { resolveModelSettings, withModelApiStyle } from '@fizz/workspace/model-settings'
+import type { AgentStopInfo } from '@fizz/workspace/conversation-types'
+import type { SandboxMode, WorkspaceBackend } from '@fizz/workspace/workspace'
 import { getLanguage } from '@fizz/i18n'
 import { I18nService, LocaleService } from '@fizz/plugin'
 import type {
@@ -87,31 +84,23 @@ import type {
   TurnFinishPayload,
   TurnStartPayload
 } from '@fizz/plugin'
-import type {
-  AgentChatMessage,
-  HistoryReceipt,
-  AgentConfirmInput,
-  AgentStreamEvent,
-  AgentWorkspace,
-  AiModelConfig,
-  AiPermissionMode,
-  AiReasoningEffort,
-  CommandSandboxMode,
-  RunAgentResult,
-  SubagentDefinition,
-  SubagentTurnUsage,
-  TurnUsage
-} from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { HistoryReceipt } from '@fizz/mcp/history-types'
+import type { AgentConfirmInput, AgentStreamEvent, RunAgentResult } from './types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { AiModelConfig, AiPermissionMode, AiReasoningEffort, CommandSandboxMode } from '@fizz/workspace/model-settings'
+import type { SubagentDefinition } from '@fizz/workspace/subagent-settings'
+import type { SubagentTurnUsage, TurnUsage } from '@fizz/workspace/conversation-types'
 import type { SkillInfo } from '@fizz/skills'
 import { historyEvidence, type AdoptCommandRequest, type HistoryEvidence } from '@fizz/tools'
 import { historyTools } from '@fizz/mcp/history'
 
 // 这两个形状下沉到了 contracts（@fizz/acp 的 acp.ts 也要用），这里转出保持原公开 API 不变
-export type { AgentConfirmInput, RunAgentResult } from '@fizz/contracts/types'
+export type { AgentConfirmInput, RunAgentResult } from './types'
 
 export interface RunAgentOptions {
   /** 仅供宿主与助手消息一起持久化，不通过 SSE 传输。 */
-  onNativeHistory?: (state: import('@fizz/contracts').NativeTurnHistory) => void
+  onNativeHistory?: (state: import('@fizz/workspace/native-history').NativeTurnHistory) => void
   assistantMessageId?: string
   /** 服务端固定的用户级安装目录，不接受 HTTP 或会话覆盖。 */
   piExtensionDir?: string
@@ -257,7 +246,7 @@ export interface RunAgentOptions {
    */
   toolCallConcurrency?: number
   /** 只读诊断坐标，不进入模型消息。 */
-  traceTarget?: import('@fizz/contracts').AgentTraceTarget
+  traceTarget?: import('@fizz/plugin/agent-trace').AgentTraceTarget
   /** 每条流事件（已经转成桌面端同款的 AgentStreamEvent） */
   onEvent?: (event: AgentStreamEvent) => void
   /**

@@ -7,11 +7,7 @@
  * 快照推给所有端。
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import type {
-  AgentHookEventInput,
-  TerminalAgentState,
-  TerminalAgentStatus
-} from '@fizz/contracts'
+import type { AgentHookEventInput, TerminalAgentState, TerminalAgentStatus } from '@fizz/workspace/terminal-agent'
 import {
   markDirty,
   terminalAgentStatuses,
@@ -36,7 +32,7 @@ export interface TerminalIdentityInput {
   /** 终端直接由 CLI agent 启动（不是用户手动敲进去）→ 初始状态就是 working */
   launchedAgent?: boolean
   initializing?: boolean
-  completionMode?: import('@fizz/contracts').CliAgentConfig['completionMode']
+  completionMode?: import('@fizz/workspace/terminal-agent').CliAgentConfig['completionMode']
 }
 
 export type AgentEvidenceSource = 'launch' | 'hook' | 'process' | 'osc' | 'title'

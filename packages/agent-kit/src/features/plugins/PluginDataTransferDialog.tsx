@@ -4,10 +4,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Download, Loader2, Upload } from 'lucide-react'
-import type {
-  PluginDataImportResultItem,
-  PluginDataTransferDeclaration
-} from '@fizz/contracts'
+import type { PluginDataImportResultItem, PluginDataTransferDeclaration } from '@fizz/plugin/plugin-data'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,

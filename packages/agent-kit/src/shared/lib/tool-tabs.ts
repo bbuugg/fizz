@@ -22,7 +22,7 @@
  * 不落盘。独立 SSH 只在 sessionStorage 记 ID，刷新后按服务端清单重建。条目在标签关闭后被
  * `pruneToolTabs()` 回收（由 `PanelView` 的一个 effect 统一驱动）。
  */
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 import { ensureTab, openTab } from '@fizz/agent-kit/shared/lib/panel-store'
 import { newTerminalId } from './panel-session'
 import {

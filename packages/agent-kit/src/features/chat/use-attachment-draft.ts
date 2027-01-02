@@ -21,8 +21,8 @@ import {
 } from "@fizz/agent-kit/shared/lib/attachments";
 import { attachmentsSupported } from "@fizz/agent-kit/features/chat/session-backend";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import { normalizeUploadMediaType } from "@fizz/contracts/api"
-import type { UploadFileRef } from "@fizz/contracts/types";
+import { normalizeUploadMediaType } from "@fizz/workspace/upload"
+import type { UploadFileRef } from "@fizz/workspace/message-types";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 
 export interface AttachmentDraft {

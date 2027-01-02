@@ -17,7 +17,7 @@
  * 校验通过 / 失败 / 网络异常这些**状态**由上层（`use-captcha.tsx`）持有，这里只管画和拖。
  */
 import { type PointerEvent as ReactPointerEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react'
-import type { CaptchaAnswer, CaptchaChallenge } from '@fizz/contracts'
+import type { CaptchaAnswer, CaptchaChallenge } from '@fizz/workspace/captcha-types'
 import { Check, ChevronRight, RefreshCw } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

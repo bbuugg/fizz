@@ -10,7 +10,7 @@
  * 这条不能省：面板的树是懒加载的，右键的那个目录很可能还没展开、面板根本不知道里面
  * 有什么，所以「同名冲突」只能由服务端（权威）来判。
  */
-import { FS_UPLOAD_MAX_BYTES } from '@fizz/contracts/api'
+import { FS_UPLOAD_MAX_BYTES } from '@fizz/workspace/upload'
 import type { FsUploadInput } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'
 import { workspaceFilesBackend } from '@/lib/workspace-files'

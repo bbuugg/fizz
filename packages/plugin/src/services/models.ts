@@ -37,7 +37,7 @@
 import { Service } from '../service'
 import type { Context } from '../context'
 import type { Dispose } from '../types'
-import type { AiApiStyle, AiModelEntry, AiProviderKind } from '@fizz/contracts/types'
+import type { AiApiStyle, AiModelEntry, AiProviderKind } from '@fizz/workspace/model-settings'
 
 /** 插件声明的**一份**模型配置（字段语义与 `AiModelConfig` 相同，但不需要时间戳 / 脱敏字段） */
 export interface PluginModelConfig {

@@ -1,7 +1,7 @@
 /** 选择性清理插件数据：先独占并停止运行时，再清理；插件目录 / 启停状态不变。 */
 import { dirname, resolve } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { parsePluginDataCategories } from '@fizz/contracts'
+import { parsePluginDataCategories } from '@fizz/plugin/plugin-data'
 import { beginPluginEdit } from './plugin-lifecycle'
 import { discoverServerPlugins, pluginDataDir, pluginDataRoot } from './plugin-roots'
 import { invalidatePluginRuntime } from './plugin-runtime'

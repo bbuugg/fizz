@@ -23,7 +23,7 @@
  * 对话这类「需要立刻反应」的事（开跑 / 等确认 / 等回答 / 跑完 → 发系统通知）不适合走
  * 快照：它不是某个域的新样子，而是**刚刚发生的一件事**。服务端在 `state.ts` 的 `eventBus`
  * 上 `emitServerEvent(...)`，这里原样转成 `{ type:'event', event }` 广播给所有连接。
- * 契约见 `@fizz/contracts/types` 的 `ServerEvent`。
+ * 契约见 `@fizz/agent/event-types` 的 `ServerEvent`。
  *
  * 两者是互补的：事件丢一次（断线）不影响正确性 —— 持续状态另有 `activeRuns` 快照兜底。
  *
@@ -43,8 +43,8 @@ import type { IncomingMessage } from 'node:http'
 import { spawn } from 'node:child_process'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { GitStatus } from '@fizz/git'
-import type { ServerEvent } from '@fizz/contracts/types'
-import { diffList } from '@fizz/contracts'
+import type { ServerEvent } from '@fizz/agent/event-types'
+import { diffList } from '@fizz/agent/list-patch'
 import type { ConversationSummary } from '@fizz/workspace'
 import { listServerSkills } from './skill-roots'
 import { acpAgentViews } from './acp-agent-views'

@@ -13,19 +13,9 @@
  */
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { CoreData } from '@fizz/workspace'
-import type { AgentConfirmInput, AiPermissionMode } from '@fizz/contracts/types'
-import type {
-  AdoptWorkerInput,
-  CreateOrchestrationRunInput,
-  CreateOrchestrationTaskInput,
-  DispatchWorkerInput,
-  OrchestrationDispatch,
-  OrchestrationMessage,
-  OrchestrationMessageKind,
-  OrchestrationRun,
-  OrchestrationSnapshot,
-  OrchestrationTask
-} from '@fizz/contracts'
+import type { AgentConfirmInput } from '@fizz/agent/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
+import type { AdoptWorkerInput, CreateOrchestrationRunInput, CreateOrchestrationTaskInput, DispatchWorkerInput, OrchestrationDispatch, OrchestrationMessage, OrchestrationMessageKind, OrchestrationRun, OrchestrationSnapshot, OrchestrationTask } from '@fizz/workspace/orchestration'
 import { domain, markDirty, orchestrationWorkers, store } from './state'
 import {
   consumeConversationNotice,

@@ -1,5 +1,5 @@
 /** 会话正文检索的显式任务协议：登记确认解决「取消先于任务到达」竞态，兼容不转发 signal 的 IPC。 */
-import { API_ROUTES } from '@fizz/contracts/api'
+import { API_ROUTES } from './api-contract'
 import type { ConversationSearchHit, ConversationSearchInput } from '@fizz/workspace'
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>

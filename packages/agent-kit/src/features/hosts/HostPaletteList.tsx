@@ -18,7 +18,7 @@ import {
   UNGROUPED_HOST_SECTION_ID,
   type HostPaletteSection
 } from '@fizz/agent-kit/features/hosts/host-palette-sections'
-import type { HostConfig, HostGroup } from '@fizz/contracts/types'
+import type { HostConfig, HostGroup } from '@fizz/workspace/host-types'
 
 interface HostPaletteListProps {
   hosts: HostConfig[]

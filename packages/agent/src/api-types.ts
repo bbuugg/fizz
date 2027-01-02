@@ -2,20 +2,10 @@
  * 对话请求 / 流式帧 / 助手 / 后台任务 / 子智能体的 API DTO。
  * 类型真源在本包，前端一律 `import type` 引用（编译期擦除，不拖入 Agent 运行时）。
  */
-import type {
-  AgentBackend,
-  AgentChatMessage,
-  AgentConfirmRequest,
-  AgentStreamEvent,
-  AiPermissionMode,
-  AiReasoningEffort,
-  AskFollowupRequest,
-  BuiltinSubagentView,
-  FollowupAnswerItem,
-  QueuedMessage,
-  SubagentSettings,
-  UploadFileRef
-} from '@fizz/contracts'
+import type { AgentBackend, AiPermissionMode, AiReasoningEffort } from '@fizz/workspace/model-settings'
+import type { AgentChatMessage, QueuedMessage, UploadFileRef } from '@fizz/workspace/message-types'
+import type { AgentConfirmRequest, AgentStreamEvent, AskFollowupRequest, FollowupAnswerItem } from './types'
+import type { BuiltinSubagentView, SubagentSettings } from '@fizz/workspace/subagent-settings'
 
 /** 追加一条用户消息并跑一轮（服务端负责落盘助手回复） */
 export interface ChatRequest {

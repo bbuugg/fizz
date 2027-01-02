@@ -2,7 +2,7 @@
  * ACP agent 配置 / 探测 / 进程诊断与 transcript 的 API DTO。
  * 类型真源在本包，前端一律 `import type` 引用（编译期擦除，不拖入协议实现）。
  */
-import type { AgentChatMessage } from '@fizz/contracts'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import type { ChatRunSummary } from '@fizz/agent'
 import type { AcpModelOption, AcpAgentConfig } from './types'
 import type { AcpProtocolVersion } from './protocol/types'

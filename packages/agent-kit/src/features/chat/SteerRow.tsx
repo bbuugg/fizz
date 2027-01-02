@@ -8,7 +8,7 @@ import { SortableRow } from "@fizz/agent-kit/shared/components/SortableRow";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { plainTextOfComposer } from "@fizz/agent-kit/shared/lib/composer-doc";
-import { type AgentChatMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage } from "@fizz/workspace/message-types";
 import { ExpandableRowText } from "@fizz/agent-kit/features/chat/ExpandableRowText";
 import { RowIconButton } from "@fizz/agent-kit/features/chat/RowIconButton";
 import { PENDING_ROW_CLASS, PENDING_TEXT_CLASS } from './queue-list';

@@ -1,5 +1,5 @@
 /** 查找基于消息数据；只在当前命中挂载后用 DOM Range 高亮，不扫描整棵历史 DOM。 */
-import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts'
+import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
 import { coalescePartFragments } from './parts'
 
 export interface MessageSearchHit { messageId: string; partIndex: number; occurrence: number }

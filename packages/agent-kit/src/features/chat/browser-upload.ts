@@ -4,7 +4,7 @@
  * 单独成文件（与 `file-transfer/engine.ts` 同一条思路）：不依赖组件生命周期，node 环境里
  * 用假 `request` / `readChunk` 就能测「严格串行」「最后一片 last」「失败发 cancel」。
  */
-import { BROWSER_UPLOAD_CHUNK_BYTES } from '@fizz/contracts'
+import { BROWSER_UPLOAD_CHUNK_BYTES } from '@fizz/workspace/browser-types'
 import { planUploadChunks } from '@fizz/agent-kit/shared/lib/file-transfer/plan'
 import type { RequestBrowser } from './use-browser-session'
 

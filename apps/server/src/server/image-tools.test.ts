@@ -1,8 +1,8 @@
 // 防回归：图片经工作区真路径校验后独立落盘；只发 Markdown，不请求共享用户屏幕。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceTool } from '@fizz/plugin'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import { UPLOAD_MAX_BYTES } from '@fizz/contracts/api'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
+import { UPLOAD_MAX_BYTES } from '@fizz/workspace/upload'
 import { imageExtension, imageTools, readWorkspaceImage } from './image-tools'
 
 const mocks = vi.hoisted(() => ({ write: vi.fn(), session: vi.fn() }))

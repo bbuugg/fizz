@@ -1,7 +1,7 @@
 /** 防回归：共享状态更新不卸载设备设置草稿，预设/拖动可编辑；只在应用时提交 patch，失败保留草稿。无 DOM 渲染。 */
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BrowserDisplay, BrowserResult } from '@fizz/contracts'
+import type { BrowserDisplay, BrowserResult } from '@fizz/workspace/browser-types'
 import { Slider } from '@fizz/ui/slider'
 import { NumberField } from '@fizz/ui/number-field'
 import { DisplayMenu, DisplayTools } from './BrowserTools'

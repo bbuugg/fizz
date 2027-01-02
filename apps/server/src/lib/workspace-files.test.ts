@@ -1,6 +1,6 @@
 /** 防回归：远端复制走 cp，不得绕过 backend 的真实路径边界检查。 */
 import { expect, it, vi } from 'vitest'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 vi.mock('@/lib/server/ssh/workspace-backend', () => ({ createRemoteBackend: vi.fn() }))
 vi.mock('@/lib/server/ssh/remote-command', () => import('../server/ssh/remote-command'))
 import { copyWithinWorkspace } from './workspace-files'

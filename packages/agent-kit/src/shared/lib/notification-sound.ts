@@ -1,5 +1,5 @@
 /** 会话音效。自动播放和试听共用同一个 AudioContext 和音量曲线。 */
-import { normalizePref, type NOTIFY_STYLES, type NOTIFY_TIMINGS } from '@fizz/contracts'
+import { normalizePref, type NOTIFY_STYLES, type NOTIFY_TIMINGS } from '@fizz/workspace/prefs'
 import { readPref } from './prefs-sync'
 
 export const SOUND_KEYS = {

@@ -4,7 +4,7 @@
  */
 import { useMemo } from 'react'
 import { Folder, ListFilter, MessageSquarePlus, Plus } from 'lucide-react'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'

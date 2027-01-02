@@ -15,11 +15,8 @@
  * ⚠️ 它只回答「他是不是正看着这一屏」，**不管窗口在不在前台** —— 窗口在后台时
  * `notify()` 会忽略这一位、照发系统通知（人都看不到那一屏了，不叫回来才是丢事件）。
  */
-import type {
-  AgentConfirmRequest,
-  AskFollowupRequest,
-  ServerEvent
-} from '@fizz/contracts/types'
+import type { AgentConfirmRequest, AskFollowupRequest } from '@fizz/agent/types'
+import type { ServerEvent } from '@fizz/agent/event-types'
 import { truncateText } from '@fizz/agent-kit/shared/lib/notify'
 import type { SoundEvent } from './notification-sound'
 import { t } from '@fizz/i18n'

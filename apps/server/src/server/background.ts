@@ -12,7 +12,7 @@
  */
 
 import { join } from 'node:path'
-import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
+import { DEFAULT_BROWSER_SETTINGS } from '@fizz/workspace/browser-types'
 import { resolveDataDir } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 

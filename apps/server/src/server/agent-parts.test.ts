@@ -6,7 +6,7 @@
  * 另外钉住「图片是位置性的，文本不能跨过它合并」这条（与 `appendPartDelta` 同一口径）。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { foldEventIntoParts } from './agent-parts'
 
 it('快照只回填同 id 调用，孤儿结果不生成残卡或重试断点', () => {
@@ -125,7 +125,7 @@ describe('foldEventIntoParts：子智能体转后台', () => {
 it('原生重试回滚到本次请求前，保留此前文本、工具和插话现场', () => {
   let parts: AgentMessagePart[] = [{ type: 'text', text: '已完成的分析' },
     { type: 'tool-call', toolCallId: 'done', toolName: 'read', input: {}, output: 'ok' }]
-  const emit = (event: import('@fizz/contracts/types').AgentStreamEvent) => {
+  const emit = (event: import('@fizz/agent/types').AgentStreamEvent) => {
     foldEventIntoParts(parts, event)
   }
   emit({ type: 'request-start' })

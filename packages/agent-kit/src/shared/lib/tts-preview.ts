@@ -1,5 +1,5 @@
 /** 插件 TTS 试听：把 provider 的设置项转换成 `synthesize` 覆盖参数（优先当前值，缺省回落默认）。 */
-import type { TtsProviderSetting, TtsSynthesizeInput } from '@fizz/contracts'
+import type { TtsProviderSetting, TtsSynthesizeInput } from '@fizz/plugin/tts'
 
 type PreviewOptions = Omit<TtsSynthesizeInput, 'text' | 'providerId'>
 

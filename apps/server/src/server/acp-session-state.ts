@@ -9,12 +9,7 @@
  * - 清单 / 候选项用 agent 报的覆盖；
  * - `current` 仍是用户意图：它还在新清单里就保留，否则回落成 agent 报的当前值。
  */
-import type {
-  AcpConfigOptionState,
-  AcpConfigOptionsState,
-  AcpModesState,
-  AcpThoughtLevelState,
-} from '@fizz/contracts/types'
+import type { AcpConfigOptionState, AcpConfigOptionsState, AcpModesState, AcpThoughtLevelState } from '@fizz/acp/session-types'
 import { getAcpSessionSnapshot, setAcpSessionConfigListener } from '@fizz/acp'
 import { domain } from '@/lib/server/state'
 

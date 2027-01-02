@@ -2,7 +2,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentHandoff } from '@fizz/contracts/types'
+import type { AgentHandoff } from '@fizz/agent/types'
 import { MessageCheckpoint } from './MessageCheckpoint'
 
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({ useT: () => (key: string, vars?: Record<string, string>) =>

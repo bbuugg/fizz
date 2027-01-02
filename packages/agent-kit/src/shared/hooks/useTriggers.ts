@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import type { TaskTrigger, TaskTriggerInput } from '@fizz/contracts/types'
+import type { TaskTrigger, TaskTriggerInput } from '@fizz/workspace/trigger-types'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { initStateClient, subscribe, getSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'
 

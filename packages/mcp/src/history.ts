@@ -1,6 +1,7 @@
 /** 一个模型工具，六种只读动作。宿主绑定证据源，参数中没有工作区、会话或路径选择器。 */
 import { z } from 'zod'
-import type { HistoryEvidence as HistoryEntry, HistoryLookupUsage, TodoItem } from '@fizz/contracts/types'
+import type { HistoryEvidence as HistoryEntry, HistoryLookupUsage } from './history-types'
+import type { TodoItem } from '@fizz/workspace/conversation-types'
 export type { HistoryEntry }
 
 // MCP 以及部分模型只接受顶层 object。动作的必选参数由同一份 schema 再校验。

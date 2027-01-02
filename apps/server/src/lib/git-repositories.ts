@@ -1,6 +1,6 @@
 import { posix, win32 } from 'node:path'
-import type { AgentWorkspace } from '@fizz/contracts/types'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { gitExecFor, repoBackendFor, workspaceRepoRoot } from './workspace-repo'
 
 type Workspace = Pick<AgentWorkspace, 'path' | 'remote'>

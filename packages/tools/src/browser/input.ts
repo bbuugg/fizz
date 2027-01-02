@@ -3,7 +3,7 @@
  *
  * 坐标由渲染端换算成页面视口坐标后再送进来，这里不做任何缩放计算。
  */
-import type { BrowserInputEvent, BrowserMouseButton } from '@fizz/contracts'
+import type { BrowserInputEvent, BrowserMouseButton } from '@fizz/workspace/browser-types'
 
 export interface CdpCommand {
   method: string

@@ -6,7 +6,7 @@
  * 这些零件原来长在 `ChatPanel` 里，容器工作台（`flow/node-workbench`）为了跟主会话
  * 同一套观感，直接 import 那一整个面板文件 —— 面板文件把 `useAgentApp`（工作区列表、
  * 会话列表、模型配置…）一起拖了进来，容器侧其实一个都不用。这里把它们单独成文件：
- * **只依赖 `@fizz/contracts` 的消息类型**，任何有消息流的宿主都能直接用。
+ * **只依赖 `@fizz/workspace` 的消息类型**，任何有消息流的宿主都能直接用。
  */
 import { Fragment, memo, useMemo, useState, type ReactNode } from 'react'
 import { ArrowUp, Check, Copy, GitBranch, Pencil, RotateCw, Trash2 } from 'lucide-react'
@@ -63,8 +63,9 @@ import {
   useEnsurePluginToolClients,
   usePluginToolViewsVersion
 } from '@fizz/agent-kit/features/plugins/plugin-tool-ui'
-import type { AgentMessagePart, AskFollowupAnswer, AgentConfirmRequest } from '@fizz/contracts/types'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
+import type { AskFollowupAnswer, AgentConfirmRequest } from '@fizz/agent/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 
 /**
  * 消息底部的「正在思考…」行：还没有任何 part 时、以及「在等模型下一步」时共用同一个观感。

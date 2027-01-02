@@ -12,7 +12,7 @@
  * agent 的直显路径（`renderAcpDirect` 或通用适配器）。
  */
 import { diffLines, type DiffHunk } from './diff'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { toolDisplayAdapterIdOf } from './tool-display-adapters'
 
 /** 内置 edit 入参里的一条替换（`edits[]` 或旧版 `old_string` / `new_string`） */

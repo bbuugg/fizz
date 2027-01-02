@@ -18,7 +18,7 @@
  * - 消息级 `usage` / `contextUsage` **丢掉**：那是外部 agent 上报的用量 / 上下文快照，
  *   搬进新会话只会显示一个与这轮无关的数字（`usage` 是内置侧才有的字段，ACP 拿不到）。
  */
-import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
 
 export function toBuiltinHistory(messages: AgentChatMessage[]): AgentChatMessage[] {
   return messages.map((message) => ({

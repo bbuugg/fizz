@@ -49,7 +49,6 @@ COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 COPY apps/desktop/package.json apps/desktop/
 COPY apps/mobile/package.json apps/mobile/
-COPY packages/contracts/package.json packages/contracts/
 COPY packages/agent/package.json packages/agent/
 COPY packages/agent-client/package.json packages/agent-client/
 COPY packages/agent-host/package.json packages/agent-host/

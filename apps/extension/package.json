@@ -14,7 +14,6 @@
     "@capacitor/core": "^8.5.3",
     "@fizz/agent-client": "*",
     "@fizz/agent-kit": "*",
-    "@fizz/contracts": "*",
     "@fizz/shells": "*",
     "@fizz/ui-tokens": "*",
     "@shadcn/react": "^0.3.1",

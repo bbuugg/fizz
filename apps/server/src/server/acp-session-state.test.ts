@@ -1,6 +1,6 @@
 /** 防回归：模型换档清除已失效的思考档，未知配置不误清，空闲通知也要持久化且不串会话。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AcpConfigOptionState, AcpModesState, AcpThoughtLevelState } from '@fizz/contracts/types'
+import type { AcpConfigOptionState, AcpModesState, AcpThoughtLevelState } from '@fizz/acp/session-types'
 
 const mock = vi.hoisted(() => ({
   snapshot: vi.fn(), listen: vi.fn(), getConversation: vi.fn(), save: vi.fn()

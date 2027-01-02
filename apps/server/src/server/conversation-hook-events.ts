@@ -8,17 +8,8 @@
  *
  * 映射只做「挑字段」，不查工作区、不加载插件（那些由 `conversation-hooks.ts` 做）。
  */
-import type {
-  AskFollowupRequest,
-  AgentConfirmRequest,
-  ConversationConfirmEvent,
-  ConversationConfirmResolvedEvent,
-  ConversationFinishedEvent,
-  ConversationFollowupEvent,
-  ConversationFollowupResolvedEvent,
-  ConversationStartedEvent,
-  ServerEvent
-} from '@fizz/contracts/types'
+import type { AskFollowupRequest, AgentConfirmRequest } from '@fizz/agent/types'
+import type { ConversationConfirmEvent, ConversationConfirmResolvedEvent, ConversationFinishedEvent, ConversationFollowupEvent, ConversationFollowupResolvedEvent, ConversationStartedEvent, ServerEvent } from '@fizz/agent/event-types'
 import {
   HOOKS,
   type ConversationConfirmPayload,

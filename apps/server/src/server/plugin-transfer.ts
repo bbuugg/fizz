@@ -8,17 +8,7 @@
  * 大小限制按 UTF-8 JSON 字节算；HTTP 层用 base64 传文件（desktop IPC 桥只支持字符串）。
  */
 import { Buffer } from 'node:buffer'
-import {
-  PLUGIN_DATA_PACKAGE_KIND,
-  PLUGIN_DATA_PACKAGE_VERSION,
-  parsePluginDataPackage,
-  type PluginDataExportResult,
-  type PluginDataImportResult,
-  type PluginDataImportResultItem,
-  type PluginDataInspectResult,
-  type PluginDataPackage,
-  type PluginDataTransferDeclaration
-} from '@fizz/contracts'
+import { PLUGIN_DATA_PACKAGE_KIND, PLUGIN_DATA_PACKAGE_VERSION, parsePluginDataPackage, type PluginDataExportResult, type PluginDataImportResult, type PluginDataImportResultItem, type PluginDataInspectResult, type PluginDataPackage, type PluginDataTransferDeclaration } from '@fizz/plugin/plugin-data'
 import type { PluginDataTransferExportResult, PluginDataTransferImportResult } from '@fizz/plugin'
 import { discoverServerPlugins } from './plugin-roots'
 import { getPluginRuntime } from './plugin-runtime'

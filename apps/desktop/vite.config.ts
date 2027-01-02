@@ -63,20 +63,6 @@ export default defineConfig({
       '@fizz/agent-kit/shell': resolve(import.meta.dirname, '../../packages/agent-kit/src/shell'),
       '@fizz/agent-kit': resolve(import.meta.dirname, '../../packages/agent-kit/src/index.ts'),
       '@fizz/i18n': resolve(import.meta.dirname, '../../packages/i18n/src/index.ts'),
-      '@fizz/contracts/types': resolve(import.meta.dirname, '../../packages/contracts/src/types.ts'),
-      '@fizz/contracts/api': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/api.ts'
-      ),
-      '@fizz/contracts/quote-pointer': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/quote-pointer.ts'
-      ),
-      '@fizz/contracts/workspace-config': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/workspace-config.ts'
-      ),
-      '@fizz/contracts': resolve(import.meta.dirname, '../../packages/contracts/src/index.ts'),
       // 只用到类型（桥的形状），但 alias 让类型与运行时的解析口径一致
       '@fizz/agent-host/channels': resolve(
         import.meta.dirname,

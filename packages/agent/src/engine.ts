@@ -4,7 +4,8 @@
  */
 import { type ToolSet } from '@fizz/plugin'
 import type { Message } from '@earendil-works/pi-ai'
-import type { AgentStreamEvent, AiReasoningEffort } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from './types'
+import type { AiReasoningEffort } from '@fizz/workspace/model-settings'
 import type { LoopGuard } from './loop-guard'
 import type { StepTiming } from '@fizz/plugin'
 import { streamFailure } from './stream-lifecycle'

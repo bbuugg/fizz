@@ -59,30 +59,6 @@ export default defineConfig({
   resolve: {
     alias: {
       '@fizz/i18n': resolve(import.meta.dirname, '../../packages/i18n/src/index.ts'),
-      '@fizz/contracts/types': resolve(import.meta.dirname, '../../packages/contracts/src/types.ts'),
-      '@fizz/contracts/workspace-config': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/workspace-config.ts'
-      ),
-      '@fizz/contracts/api': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/api.ts'
-      ),
-      '@fizz/contracts/quote-pointer': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/quote-pointer.ts'
-      ),
-      '@fizz/contracts/agent-flow': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/agent-flow.ts'
-      ),
-      // ⚠️ `./workspace`（路径安全，Node 专用）必须列在根入口**之前**：
-      // 否则 alias 前缀匹配会把它拼成 `…/src/index.ts/workspace`（UNLOADABLE_DEPENDENCY）
-      '@fizz/contracts/workspace': resolve(
-        import.meta.dirname,
-        '../../packages/contracts/src/workspace.ts'
-      ),
-      '@fizz/contracts': resolve(import.meta.dirname, '../../packages/contracts/src/index.ts'),
       /*
        * 进程内后端直接打包 `apps/server/src/app.ts`（不依赖它的 dist 产物）。
        * 而 server 的业务代码（`api/**`、`server/**`）是从 Next 版整棵搬过来的，

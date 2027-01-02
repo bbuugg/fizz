@@ -182,7 +182,7 @@ import {
 import { DropLine, useRowDrop, type DragItem } from '@fizz/agent-kit/shared/lib/group-dnd'
 import { useDndRef } from '@fizz/agent-kit/shared/lib/dnd-context'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { HostConfig, HostGroup, LocalHostConfig, SshHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, HostGroup, LocalHostConfig, SshHostConfig } from '@fizz/workspace/host-types'
 
 /** react-dnd 拖拽类型：主机 / 终端与分组各一种，落点按类型分别处理 */
 const DND_HOST = 'host-item'

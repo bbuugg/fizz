@@ -80,10 +80,11 @@ import { diffLines } from '@fizz/agent-kit/shared/lib/diff'
 import { collapsedBody, shouldRefreshSnapshot } from '@fizz/agent-kit/shared/lib/collapse-swap'
 import { fetchImageBlob, loadMediaObjectUrl, resolveServerMediaUrl } from '@fizz/agent-kit/shared/lib/media-url'
 import { copyImageToClipboard } from '@fizz/agent-kit/shared/lib/image-clipboard'
-import type { AgentMessagePart, SubagentDelegation } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
+import type { SubagentDelegation } from '@fizz/agent/types'
 // 值导入：派活句柄的前缀是契约常量（引擎造这句话，界面认这句话）
-import { DELEGATION_HANDLE_PREFIX } from '@fizz/contracts/types'
-import type { AskFollowupAnswer } from '@fizz/contracts/types'
+import { DELEGATION_HANDLE_PREFIX } from '@fizz/agent/types'
+import type { AskFollowupAnswer } from '@fizz/agent/types'
 
 /**
  * 思考段：**默认收起、随时可展开**（流式中也一样，一轮结束后同样可开合）。

@@ -10,7 +10,7 @@
  * 界面清单完全来自静态 manifest，不加载插件模块、不执行 apply。
  */
 import { createHash } from 'node:crypto'
-import { parsePaletteQuery, parsePaletteResult, type PluginPaletteProviderView } from '@fizz/contracts'
+import { parsePaletteQuery, parsePaletteResult, type PluginPaletteProviderView } from '@fizz/plugin/plugin-palette'
 import type { PluginClientEntryView, PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/plugin'
 import {
   clientBundleRev,

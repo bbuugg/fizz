@@ -3,7 +3,7 @@
  * 当成语速音调发去合成导致 400，或者把密钥/无关配置项带进合成请求。
  */
 import { describe, expect, it } from 'vitest'
-import type { TtsProviderSetting } from '@fizz/contracts'
+import type { TtsProviderSetting } from '@fizz/plugin/tts'
 import { ttsPreviewPluginOptions } from './tts-preview'
 
 const base = { title: 't', type: 'number' } as const

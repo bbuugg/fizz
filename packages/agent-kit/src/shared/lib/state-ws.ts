@@ -3,8 +3,8 @@
  * 后续 snapshot / list-patch 更新内存基线，event 只转发给当前订阅者。
  */
 import { useEffect, useState } from 'react'
-import type { ServerEvent } from '@fizz/contracts/types'
-import { applyListPatch } from '@fizz/contracts'
+import type { ServerEvent } from '@fizz/agent/event-types'
+import { applyListPatch } from '@fizz/agent/list-patch'
 import type { ConversationSummary } from '@fizz/workspace'
 import { openStateSocket } from '@fizz/agent-client/web-host'
 import { createManagedSocket } from '@fizz/agent-client/managed-socket'

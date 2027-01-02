@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 import { createSftpBrowserSource } from './sftp-browser-source'
 
 const { runUpload, runDownload } = vi.hoisted(() => ({

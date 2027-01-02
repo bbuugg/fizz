@@ -2,7 +2,8 @@ import { ArrowRight, ChevronDown } from 'lucide-react'
 import { Checkpoint, CheckpointIcon, CheckpointTrigger } from '@fizz/ui/checkpoint'
 import { Button } from '@fizz/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@fizz/ui/collapsible'
-import { HISTORY_CHARACTER_LIMIT, HISTORY_QUERY_LIMIT, type AgentHandoff, type HistoryReceipt } from '@fizz/contracts/types'
+import { HISTORY_CHARACTER_LIMIT, HISTORY_QUERY_LIMIT, type HistoryReceipt } from '@fizz/mcp/history-types'
+import type { AgentHandoff } from '@fizz/agent/types'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 const historyStatus = {

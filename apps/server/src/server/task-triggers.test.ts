@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('./state', () => ({ domain: {}, triggerDomain: {} }))
 vi.mock('./scheduler', () => ({ syncTriggers: vi.fn() }))
 import { buildTriggerRecord, isValidCron } from './task-triggers'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from '@fizz/workspace/trigger-types'
 
 // 防止 cron-parser 升级后解析入口失效，所有合法计划被静默拒绝。
 it('accepts valid cron schedules and rejects invalid expressions', () => {

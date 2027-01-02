@@ -31,7 +31,7 @@ import { LoopGuard } from './loop-guard'
 import { interruptibleStream } from './stream-lifecycle'
 import { assertEngineSucceeded } from './engine'
 import { normalizeUsage } from './usage'
-import type { LoopGuardSettings } from '@fizz/contracts'
+import type { LoopGuardSettings } from '@fizz/workspace/prefs'
 import { z } from 'zod'
 import {
   buildAgentTools,
@@ -41,23 +41,14 @@ import {
 } from '@fizz/tools'
 import type { BackgroundTaskView } from './api-types'
 import type { AgentTaskBridge } from './task-bridge'
-import {
-  DELEGATION_HANDLE_PREFIX,
-  resolveContextWindow,
-  resolveModelSettings,
-  SUBAGENT_MAX_STEPS,
-  SUBAGENT_META,
-  SUBAGENT_MIN_STEPS,
-  type SubagentDefinition
-} from '@fizz/contracts/types'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import type {
-  AgentStreamEvent,
-  AiModelConfig,
-  SubagentId,
-  SubagentRunStatus,
-  SubagentTurnUsage
-} from '@fizz/contracts/types'
+import { DELEGATION_HANDLE_PREFIX } from './types'
+import { resolveContextWindow, resolveModelSettings } from '@fizz/workspace/model-settings'
+import { SUBAGENT_MAX_STEPS, SUBAGENT_META, SUBAGENT_MIN_STEPS, type SubagentDefinition } from '@fizz/workspace/subagent-settings'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
+import type { AgentStreamEvent, SubagentRunStatus } from './types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import type { SubagentId } from '@fizz/workspace/subagent-settings'
+import type { SubagentTurnUsage } from '@fizz/workspace/conversation-types'
 import { agentLog } from './log'
 import { runPiEngine } from './pi-engine'
 import { defaultContextWindowFromEnv } from './context'

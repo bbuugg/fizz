@@ -1,5 +1,5 @@
 /**
- * 把 `CoreData.prefs`（字符串表，见 `@fizz/contracts` 的 `PREF_KEYS`）解析成服务端要用的
+ * 把 `CoreData.prefs`（字符串表，见 `@fizz/workspace/prefs` 的 `PREF_KEYS`）解析成服务端要用的
  * 类型化一份，**给不经过渲染端的链路用**：定时任务（`scheduler.ts`）、终端助手
  * （`assistant-turn.ts`）、主会话（`chat-turn.ts`）的缺省值。
  *
@@ -14,8 +14,8 @@
  *
  * ⚠️ 这里只读、不写：写入只有 `POST /api/prefs` 一条路（`domain.savePrefs`）。
  */
-import type { AiPermissionMode, CommandSandboxMode } from '@fizz/contracts/types'
-import { readLoopGuard, type LoopGuardSettings } from '@fizz/contracts'
+import type { AiPermissionMode, CommandSandboxMode } from '@fizz/workspace/model-settings'
+import { readLoopGuard, type LoopGuardSettings } from '@fizz/workspace/prefs'
 import { domain } from './state'
 
 /** 服务端执行语义相关的偏好（已归一化：数字一定在合法区间、枚举一定在集合内） */

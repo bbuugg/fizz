@@ -16,7 +16,7 @@
 import { ChevronDown, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import type { AcpConfigOptionState } from '@fizz/contracts/types'
+import type { AcpConfigOptionState } from '@fizz/acp/session-types'
 import type { AcpAgentView } from '@fizz/acp'
 import { Switch } from '@fizz/ui/switch'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@fizz/ui/empty'

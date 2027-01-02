@@ -1,5 +1,5 @@
 /** 清理只能由显式后台任务触发；断连不视为取消，破坏性阶段提交后不可中断。 */
-import { parsePluginDataCategories } from '@fizz/contracts'
+import { parsePluginDataCategories } from '@fizz/plugin/plugin-data'
 import { parseJsonBody, jsonError } from '@/app/api/_lib/auth'
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { editingPlugin } from '@/lib/server/plugin-lifecycle'

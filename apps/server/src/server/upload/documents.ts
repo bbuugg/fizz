@@ -1,5 +1,5 @@
 /** 上传时校验、投递时提取文字；不改原文件、不落解析副本，也不执行文档里的任何内容。 */
-import { isTextDocumentMime, UPLOAD_MAX_BYTES } from '@fizz/contracts/api'
+import { isTextDocumentMime, UPLOAD_MAX_BYTES } from '@fizz/workspace/upload'
 import { readZip } from '../lib/zip'
 
 export const MAX_DOCUMENT_TEXT_CHARS = 32_000

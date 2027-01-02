@@ -18,12 +18,8 @@
  * 真在跑时「只停这一条、整轮继续」的语义对齐。
  */
 import { randomUUID } from 'node:crypto'
-import type {
-  AgentConfirmInput,
-  AgentConfirmOption,
-  AgentConfirmRequest,
-  ServerEvent
-} from '@fizz/contracts/types'
+import type { AgentConfirmInput, AgentConfirmOption, AgentConfirmRequest } from '@fizz/agent/types'
+import type { ServerEvent } from '@fizz/agent/event-types'
 import { t } from '@fizz/i18n'
 import { appLog } from '@fizz/workspace'
 import { emit, type ChatRun } from './chat-run'

@@ -1,6 +1,6 @@
 /** 防止并行批次误停、一次性提醒污染压缩边界，以及跨 chunk 检测丢掉有效正文。 */
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_LOOP_GUARD } from '@fizz/contracts'
+import { DEFAULT_LOOP_GUARD } from '@fizz/workspace/prefs'
 import { guardStream, LoopGuard } from './loop-guard'
 import { isConversationUserMessage } from './model-messages'
 

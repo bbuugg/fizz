@@ -15,7 +15,7 @@ import {
 } from '@fizz/agent-kit/features/chat/conversation-tabs'
 import { getToolTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 import type { PanelContentProps } from '@fizz/agent-kit/shell/layout/panel-view/registry'
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 
 /** 对话功能提供的主区域内容。 */
 export function ConversationPanelContent({ tabKey, active }: PanelContentProps): ReactNode {

@@ -8,7 +8,7 @@
  *    不要求宿主实现任何新能力（desktop 生产构建跑在 `file://` 下，三个窗口共享同一份
  *    localStorage，主题 / 快捷键 / 面板宽度早就依赖这点）。
  * 2. **服务端同步**（`configurePrefsSync` / `applyServerPrefs`）：`PREF_KEYS` 里那些要
- *    「不管哪里打开都是同一份」的偏好（见 `@fizz/contracts` 的 `prefs.ts`）。写入走
+ *    「不管哪里打开都是同一份」的偏好（见 `@fizz/workspace/prefs`）。写入走
  *    `POST /api/prefs`（**提交几个 key 就改几个**），下行靠 `state-ws` 的 `prefs` 快照域。
  *
  * ## 谁走哪条
@@ -27,14 +27,7 @@
  * ⚠️ 约定：新增偏好**一律用 `writePref` 写盘 + `subscribePrefs` 订阅**，不要再自己
  * `window.addEventListener('storage', ...)`；要不要跨端一致，只看它进不进 `PREF_KEYS`。
  */
-import {
-  DEFAULT_PREFS,
-  PREF_KEYS,
-  isPrefKey,
-  normalizePref,
-  normalizePrefs,
-  type PrefsPatch
-} from '@fizz/contracts'
+import { DEFAULT_PREFS, PREF_KEYS, isPrefKey, normalizePref, normalizePrefs, type PrefsPatch } from '@fizz/workspace/prefs'
 
 /** 订阅回调：偏好变了，自己去 `loadXxx()` 重读（总线不缓存值，避免两份真源） */
 type Listener = () => void

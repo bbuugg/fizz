@@ -9,46 +9,22 @@ import { initStateClient, subscribe, getSnapshot } from '@fizz/agent-kit/shared/
 import { ApiError } from '@fizz/agent-client/api'
 import type { AgentApi } from '@fizz/agent-client/api'
 import type { AcpAgentInput, AcpAgentView } from '@fizz/acp'
-import type { AgentFsEntry, AgentFsFile, AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentFsEntry, AgentFsFile } from '@fizz/workspace/message-types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { ConversationSummary, FsContentSearchResult, FsListResult, FsScaffoldInput, FsScaffoldResult, FsSearchResult, ModelInput, ModelView, SftpListResult, UpstreamModelsInput, WorkspaceCloneInput } from '@fizz/workspace'
-import type { HealthInfo } from '@fizz/contracts/api'
+import type { HealthInfo } from '@fizz/agent-client/api-contract'
 import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from '@fizz/mcp'
 import type { AcpProbeResult } from '@fizz/acp'
 import { setCachedAcpCapabilities } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
 import type { McpServerInput, McpServerView } from '@fizz/mcp'
 import type { SkillDocResult, SkillListResult } from '@fizz/skills'
-import type {
-  BuiltinSubagentView,
-  SubagentDefinition,
-  SubagentId,
-  SubagentSettings,
-  HostConfig,
-  HostArrangeInput,
-  HostGroup,
-  HostGroupInput,
-  HostGroupsAndHosts,
-  HostInput,
-  SshTunnel,
-  SshTunnelInput,
-  SshTunnelRuntime,
-  SshTunnelsSnapshot,
-  ScriptArrangeInput,
-  ScriptEntry,
-  ScriptGroup,
-  ScriptGroupInput,
-  ScriptInput,
-  TransferExportResult,
-  TransferFormat,
-  TransferImportResult,
-  TransferInspectResult,
-  TransferKind
-} from '@fizz/contracts/types'
-import type {
-  AppLanguage,
-  ContainerProjectCreateInput,
-  ContainerProjectUpdateInput,
-  ConversationTitleModelSetting
-} from '@fizz/contracts'
+import type { BuiltinSubagentView, SubagentDefinition, SubagentId, SubagentSettings } from '@fizz/workspace/subagent-settings'
+import type { HostConfig, HostArrangeInput, HostGroup, HostGroupInput, HostGroupsAndHosts, HostInput, SshTunnel, SshTunnelInput, SshTunnelRuntime, SshTunnelsSnapshot } from '@fizz/workspace/host-types'
+import type { ScriptArrangeInput, ScriptEntry, ScriptGroup, ScriptGroupInput, ScriptInput } from '@fizz/workspace/script-types'
+import type { TransferExportResult, TransferFormat, TransferImportResult, TransferInspectResult, TransferKind } from '@fizz/workspace/transfer-types'
+import type { AppLanguage } from '@fizz/i18n'
+import type { ContainerProjectCreateInput, ContainerProjectUpdateInput } from '@fizz/workspace/container-types'
+import type { ConversationTitleModelSetting } from '@fizz/workspace/subagent-settings'
 import { getLanguage, setLanguage, t } from '@fizz/i18n'
 import { persistLanguage } from '@fizz/agent-kit/shared/lib/language'
 import { notifyWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'

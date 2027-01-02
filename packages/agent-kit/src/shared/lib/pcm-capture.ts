@@ -3,7 +3,7 @@
  *
  * 为什么不复用 Web Speech API：那条路在 Electron 里没有可用的识别服务，`start()` 不报错
  * 但永远收不到音频。服务端适配器必须自己采音频，再把 PCM 发给服务端交给插件 provider
- * （见 `@fizz/contracts` 的 `speech.ts`）。
+ * （见 `@fizz/plugin/speech`）。
  *
  * ## 三件必须做对的事
  *
@@ -15,7 +15,7 @@
  * 3. **兜底**：`audioWorklet` 不可用（老内核 / 某些 WebView）时退回 `ScriptProcessorNode`。
  *    它已废弃但对语音够用，而且比「麦克风按钮点了没反应」好得多。
  */
-import { SPEECH_SAMPLE_RATE } from '@fizz/contracts'
+import { SPEECH_SAMPLE_RATE } from '@fizz/plugin/speech'
 
 /**
  * AudioWorklet 处理器源码（以 Blob URL 注册）。

@@ -1,7 +1,7 @@
 /** 防回归：命令不走模型；触发前落一次性回执；停用停止新调度，重叠触发跳过。全 mock，不启动进程。 */
 import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from '@fizz/workspace/trigger-types'
 
 const mocks = vi.hoisted(() => ({
   trigger: undefined as TaskTrigger | undefined,

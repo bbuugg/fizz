@@ -11,3 +11,5 @@ export * from './oauth'
 export * from './history-server'
 export * from './hosted-server'
 export * from './api-types'
+
+export * from './history-types'

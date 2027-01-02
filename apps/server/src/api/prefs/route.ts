@@ -3,11 +3,11 @@
  *
  * ## 为什么是一个「通用 patch」而不是按 key 开接口
  *
- * 这批偏好有近 20 项（`@fizz/contracts` 的 `PREF_KEYS`），一项一个接口会长出 20 条
+ * 这批偏好有近 20 项（`@fizz/workspace/prefs` 的 `PREF_KEYS`），一项一个接口会长出 20 条
  * 形状雷同的路由，加一项就得再动一遍 `API_ROUTES` + 前端 api + 路由文件。这里收成一个：
  *
  * - POST body `{ prefs: { [key]: value } }` —— **提交几个 key 就改几个**，缺的保留；
- * - 白名单与归一化都在 `@fizz/contracts` 的 `normalizePrefsPatch` 里，认不出的 key /
+ * - 白名单与归一化都在 `@fizz/workspace/prefs` 的 `normalizePrefsPatch` 里，认不出的 key /
  *   非法值**直接丢弃**（不会把用户原来的值冲成默认）；
  * - 应答永远是归一化后的**全量**一份，前端拿它对账。
  *
@@ -23,7 +23,7 @@
  * `STORE_KEYS` 里加了 `'prefs'`，于是 `state-ws` 把新快照推给**所有**连接 ——
  * 桌面主窗口、设置窗口、手机、另一个浏览器标签，看到的都是同一份。
  */
-import type { PrefsPatch } from '@fizz/contracts'
+import type { PrefsPatch } from '@fizz/workspace/prefs'
 import { domain, store } from '@/lib/server/state'
 import { configureAuthSecurity } from '@/lib/auth-security'
 import {

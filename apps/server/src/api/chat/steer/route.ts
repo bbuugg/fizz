@@ -11,9 +11,10 @@
  *   maxSteps 预算 / 极窄竞态），abort 时清箱丢弃（用户意图是终止）。
  */
 import { randomUUID } from 'node:crypto'
-import { buildUserParts } from '@fizz/contracts/api'
+import { buildUserParts } from '@fizz/workspace/upload'
 import type { SteerInput, SteerRemoveResult, SteerReorderInput } from '@fizz/agent'
-import { resolveModelSettings, type AgentChatMessage, type QueuedMessage } from '@fizz/contracts/types'
+import { resolveModelSettings } from '@fizz/workspace/model-settings'
+import type { AgentChatMessage, QueuedMessage } from '@fizz/workspace/message-types'
 import { domain, emitServerEvent } from '@/lib/server/state'
 import { findActiveByConversation } from '@/lib/server/chat-run'
 import { validateUploadFiles } from '@/lib/server/upload/index'

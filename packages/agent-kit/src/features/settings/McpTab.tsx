@@ -15,7 +15,7 @@
  */
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
-import type { HistoryMcpSettings } from '@fizz/contracts/types'
+import type { HistoryMcpSettings } from '@fizz/mcp/history-types'
 import { Loader2, Pencil, Plus, RefreshCw, Trash2, Wrench } from 'lucide-react'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'

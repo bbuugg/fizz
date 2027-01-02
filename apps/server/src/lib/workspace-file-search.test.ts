@@ -14,7 +14,7 @@
  * 让测试稳定走「并发遍历」这条兜底路径 —— 绝不在单测里 spawn 真实进程。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend, WorkspaceDirEntry } from '@fizz/workspace/workspace'
 import { rankWorkspaceFiles, searchWorkspaceFiles } from './workspace-file-search'
 
 // ripgrep 那一侧整个 mock 掉（`null` = 没装 rg）：绝不在单测里 spawn 真实进程

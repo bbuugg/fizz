@@ -10,7 +10,7 @@
  */
 import { scanProjectWorktrees } from '@/lib/server/projects'
 import type { WorktreeLoadInput } from '@fizz/git'
-import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/api'
+import { WORKTREE_IDENTIFIER_RE } from '@fizz/git/worktree-id'
 import { domain } from '@/lib/server/state'
 import { remoteUnsupported } from '@/lib/server/remote-guard'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'

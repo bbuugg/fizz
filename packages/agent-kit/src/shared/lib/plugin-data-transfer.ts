@@ -1,10 +1,7 @@
 /**
  * 插件数据导入导出的纯逻辑：数据集筛选与结果摘要（不依赖 React / DOM，便于单测）。
  */
-import type {
-  PluginDataImportResultItem,
-  PluginDataTransferDeclaration
-} from '@fizz/contracts'
+import type { PluginDataImportResultItem, PluginDataTransferDeclaration } from '@fizz/plugin/plugin-data'
 
 export interface ImportResultLabels {
   added: string

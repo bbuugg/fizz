@@ -1,6 +1,6 @@
 /** 防回归：部分暂存的两组行数独立，NUL 协议不误拆重命名 / 特殊路径，未跟踪文件有界读取且失败不伪造零行。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import type { GitChange } from './types'
 import type { GitExec } from './git-panel'
 import { addChangeStats, parseNumstatZ } from './change-stats'

@@ -23,7 +23,7 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { Quote } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
-import { quoteMarkOfLink, type QuoteMark } from '@fizz/contracts/quote-pointer'
+import { quoteMarkOfLink, type QuoteMark } from '@fizz/agent/quote-pointer'
 import { useQuotePreview } from './quote-preview'
 
 /** hast 节点的最小形状（只声明这里用到的字段） */

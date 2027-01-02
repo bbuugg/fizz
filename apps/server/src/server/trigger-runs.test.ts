@@ -1,6 +1,6 @@
 /** 防回归：历史接口只认已登记本机工作区，已删规则可回看，列表不带正文，下载分页且运行中禁止清理。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TriggerRunLogPage } from '@fizz/contracts/types'
+import type { TriggerRunLogPage } from '@fizz/workspace/trigger-types'
 const mocks = vi.hoisted(() => ({ workspace: vi.fn(), list: vi.fn(), logs: vi.fn(), remove: vi.fn() }))
 vi.mock('@/lib/server/trigger-runs', async () => await import('./trigger-runs'))
 vi.mock('./state', () => ({ domain: { getWorkspace: mocks.workspace } }))

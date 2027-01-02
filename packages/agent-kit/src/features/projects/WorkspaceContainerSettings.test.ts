@@ -3,7 +3,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from '@fizz/ui/button'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { WorkspaceContainerSettings } from './WorkspaceContainerSettings'
 import { ContainerSettingsForm } from './ContainerSettingsForm'
 

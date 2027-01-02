@@ -6,8 +6,8 @@
  * 超时转后台、手动转后台都走这条同一个进程句柄，避免另起一份 spawn 造成进程泄漏。
  */
 import { spawn } from 'node:child_process'
-import type { WorkspaceExecResult, WorkspaceExecReason } from '@fizz/contracts/workspace'
-import type { SandboxPolicy } from '@fizz/contracts/workspace'
+import type { WorkspaceExecResult, WorkspaceExecReason } from '@fizz/workspace/workspace'
+import type { SandboxPolicy } from '@fizz/workspace/workspace'
 import { createAnsiStripper } from './ansi'
 import { createOutputDecoder } from './output-decoder'
 import { killChild, MAX_CMD_CAPTURE, resolveShellSpawn } from './backend'

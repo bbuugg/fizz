@@ -41,7 +41,7 @@ import { filterCommands, parseSlashInput } from '@fizz/agent-kit/shared/lib/slas
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useVoiceSilenceTimeout } from '@fizz/agent-kit/shared/lib/voice-prefs'
 import { parseComposerDoc, serializeComposerDoc } from '@fizz/agent-kit/shared/lib/composer-doc'
-import type { QuoteMark } from '@fizz/contracts/quote-pointer'
+import type { QuoteMark } from '@fizz/agent/quote-pointer'
 import {
   COMPOSER_EDITOR_CLASS,
   COMPOSER_EXTENSIONS,
@@ -74,7 +74,7 @@ import {
   useLiquidGlassLens
 } from '@fizz/ui/liquid-glass'
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@fizz/ui/select'
-import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 import {
   ChevronDown,
   Clock,

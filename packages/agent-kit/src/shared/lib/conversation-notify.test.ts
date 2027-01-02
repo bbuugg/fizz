@@ -7,12 +7,7 @@
  * 2. 只有「审批 / 提问 / 跑完」发通知：`*-resolved`、预览文件变化、后台任务清单都不发。
  */
 import { describe, expect, it } from 'vitest'
-import type {
-  ConversationConfirmEvent,
-  ConversationFinishedEvent,
-  ConversationFollowupEvent,
-  ServerEvent
-} from '@fizz/contracts/types'
+import type { ConversationConfirmEvent, ConversationFinishedEvent, ConversationFollowupEvent, ServerEvent } from '@fizz/agent/event-types'
 import {
   conversationNotify,
   isConversationNotifyEvent

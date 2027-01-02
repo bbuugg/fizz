@@ -6,7 +6,7 @@
  */
 import { t } from '@fizz/i18n'
 import { toast } from 'sonner'
-import { TTS_BROWSER_PROVIDER_ID } from '@fizz/contracts'
+import { TTS_BROWSER_PROVIDER_ID } from '@fizz/plugin/tts'
 import {
   browserTtsSupported, resolveTtsProvider, synthesizeTtsAudio, ttsPlayback,
   type TtsPlaybackCheckpoint, type TtsPrepareOptions, type TtsPreparedSpeech

@@ -32,18 +32,9 @@ import {
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
-import {
-  DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC,
-  MAX_SUBAGENT_IDLE_TIMEOUT_SEC
-} from '@fizz/contracts'
+import { DEFAULT_SUBAGENT_IDLE_TIMEOUT_SEC, MAX_SUBAGENT_IDLE_TIMEOUT_SEC } from '@fizz/workspace/prefs'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import {
-  BUILTIN_SUBAGENT_IDS,
-  SUBAGENT_META,
-  type BuiltinSubagentView,
-  type SubagentDefinition,
-  type SubagentId
-} from '@fizz/contracts/types'
+import { BUILTIN_SUBAGENT_IDS, SUBAGENT_META, type BuiltinSubagentView, type SubagentDefinition, type SubagentId } from '@fizz/workspace/subagent-settings'
 import {
   SubagentDialog,
   definitionOf,

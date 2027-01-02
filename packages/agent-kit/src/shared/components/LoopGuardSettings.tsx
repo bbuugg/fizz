@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Layers, OctagonX, Repeat, TriangleAlert, Type } from 'lucide-react'
-import { DEFAULT_LOOP_GUARD, MAX_LOOP_STOP, MIN_LOOP_WARN, readLoopGuard, type LoopGuardSettings } from '@fizz/contracts'
+import { DEFAULT_LOOP_GUARD, MAX_LOOP_STOP, MIN_LOOP_WARN, readLoopGuard, type LoopGuardSettings } from '@fizz/workspace/prefs'
 import { NumberField } from '@fizz/ui/number-field'
 import { SettingsGroup, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
 import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'

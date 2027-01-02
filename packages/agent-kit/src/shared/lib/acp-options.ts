@@ -8,7 +8,7 @@
  * 单独抽出来是因为它们被 store（草稿合并）与界面（选项列）同时使用，且都需要单测；
  * 不涉及 React，也不发请求。
  */
-import type { AcpConfigOptionState } from '@fizz/contracts/types'
+import type { AcpConfigOptionState } from '@fizz/acp/session-types'
 
 /** 草稿里记下的用户选择（`configId → 值`） */
 export type AcpOptionValues = Readonly<Record<string, string | boolean>>

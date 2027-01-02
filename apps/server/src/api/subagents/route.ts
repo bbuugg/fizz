@@ -15,13 +15,7 @@
 import { domain } from '@/lib/server/state'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import { builtinSubagentViews } from '@/lib/server/subagent-settings'
-import {
-  normalizeSubagentSettings,
-  type SubagentDefinition,
-  type SubagentId,
-  type SubagentModelRef,
-  type SubagentSettings
-} from '@fizz/contracts/types'
+import { normalizeSubagentSettings, type SubagentDefinition, type SubagentId, type SubagentModelRef, type SubagentSettings } from '@fizz/workspace/subagent-settings'
 
 export async function GET() {
   const subagents = domain.getSubagentSettings()

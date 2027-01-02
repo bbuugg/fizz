@@ -9,9 +9,9 @@ import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { runPiEngine } from './pi-engine'
 import { runAgent } from './agent'
 import { currentPluginCallContext, withPluginCallContext } from '@fizz/plugin'
-import { assistantSliceId } from '@fizz/contracts/api'
+import { assistantSliceId } from '@fizz/workspace/message-parts'
 import type { PiSessionState } from './pi-history'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
 vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock }))

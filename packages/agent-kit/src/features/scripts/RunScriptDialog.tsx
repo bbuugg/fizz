@@ -47,7 +47,7 @@ import { closeRunScriptDialog, useRunScriptRequest } from '@fizz/agent-kit/share
 import { hostSummary } from '@fizz/agent-kit/features/hosts/host-format'
 import { scriptToTerminalInput } from '@fizz/agent-kit/features/scripts/script'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { HostConfig, LocalHostConfig, SshHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, LocalHostConfig, SshHostConfig } from '@fizz/workspace/host-types'
 
 /** 保留当前选择；失效时用偏好值，再不行回退首项 */
 function pickId(current: string, ids: string[], preferred?: string): string {

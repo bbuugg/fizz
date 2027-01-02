@@ -8,7 +8,7 @@
  * 形状照抄 `chat/permission`：SSE 只有下行，轮中改设置必须另开一条上行请求。
  * 幂等：run 不存在 / 已结束 / 不是内置 Agent = `{ updated: false }`，不报错。
  */
-import { MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
+import { MIN_CONTEXT_WINDOW } from '@fizz/workspace/model-settings'
 import { defaultContextWindowFromEnv } from '@fizz/agent'
 import type { ContextWindowSetInput, ContextWindowSetResult } from '@fizz/agent'
 import { getRun } from '@/lib/server/chat-run'

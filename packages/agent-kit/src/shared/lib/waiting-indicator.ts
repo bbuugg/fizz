@@ -1,7 +1,7 @@
 /**
  * 流式末条消息底部的状态判据与正文停更计时，调用处见 `chat-surface` 的 `StreamingStatusNotice`。
  */
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { isBlankPart, toolState } from '@fizz/agent-kit/shared/lib/parts'
 
 /**

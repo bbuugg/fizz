@@ -1,4 +1,4 @@
-import type { AcpContextUsage } from "@fizz/contracts/types";
+import type { AcpContextUsage } from "@fizz/acp/session-types";
 
 /** `used` / `size` 必须是正数：瞬时 0 或非法窗口不能拿来画圆环。 */
 export function isUsableAcpContextUsage(

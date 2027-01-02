@@ -1,7 +1,7 @@
 /** 防回归：OpenCode 上游连续失败时，不能把每次重新生成的长回答拼进同一条历史。 */
 import { describe, expect, it } from 'vitest'
 import { toAcpStreamEvent } from '@fizz/acp'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { foldEventIntoParts } from './agent-parts'
 
 const notice = (retry: unknown, extra = {}) => ({

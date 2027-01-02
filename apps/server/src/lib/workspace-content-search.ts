@@ -6,7 +6,7 @@
  * backend 自己施加（与 Agent 的 grep 工具同一个底层）。
  */
 import type { FsContentSearchResult } from '@fizz/workspace'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 
 /** 一次搜索最多返回的命中**行数**（不是文件数） */
 export const CONTENT_SEARCH_LIMIT = 200

@@ -1,5 +1,5 @@
 ﻿import type { WorkspaceInput } from '@fizz/workspace'
-import { validateRemoteWorkspacePath } from '@fizz/contracts/workspace'
+import { validateRemoteWorkspacePath } from '@fizz/workspace/workspace'
 import { domain } from '@/lib/server/state'
 import { normalizeSftpPath, sftpService } from '@/lib/server/ssh/sftp'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'

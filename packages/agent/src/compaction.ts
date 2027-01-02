@@ -16,9 +16,7 @@
  *    （摘要覆盖到哪条工具调用），落盘后 `toModelMessageGroups` 据此丢掉已被摘要覆盖的过程。
  */
 import type { Message } from '@earendil-works/pi-ai'
-import {
-  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS
-} from '@fizz/contracts'
+import { DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS } from '@fizz/workspace/prefs'
 import { compactionSummaryMessage, isConversationUserMessage } from './model-messages'
 
 /** 摘要上限：它每轮都要发，不能让它自己把窗口吃掉 */
@@ -54,7 +52,7 @@ export interface CompactResult {
 
 export interface CompactOptions {
   /** 模型配置；所有摘要请求都由 Pi 引擎发起。 */
-  piModel: import('@fizz/contracts/types').AiModelConfig
+  piModel: import('@fizz/workspace/model-settings').AiModelConfig
   piWindow?: number
   /** 活跃 SDK 会话在当前步骤边界测得的用量；手动压缩从原生历史重算。 */
   piTokens?: number

@@ -7,11 +7,7 @@
  * （跟进去可能成环，远端尤其容易踩）。
  */
 import { describe, expect, it } from 'vitest'
-import type {
-  WorkspaceBackend,
-  WorkspaceDirEntry,
-  WorkspaceStat
-} from '@fizz/contracts/workspace'
+import type { WorkspaceBackend, WorkspaceDirEntry, WorkspaceStat } from '@fizz/workspace/workspace'
 import { createZip, readZip, zipRemoteDirectory } from './zip'
 
 type FakeNode = { type: 'dir' | 'file' | 'symlink'; data?: Buffer }

@@ -43,12 +43,7 @@ import {
 import { triggerBlobDownload } from '@fizz/agent-client/download-file'
 import { base64ToBytes, pickFileBase64 } from '@fizz/agent-kit/shared/lib/pick-file'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type {
-  TransferEntry,
-  TransferFormat,
-  TransferImportResult,
-  TransferKind
-} from '@fizz/contracts/types'
+import type { TransferEntry, TransferFormat, TransferImportResult, TransferKind } from '@fizz/workspace/transfer-types'
 
 /** 对话框模式：null = 关闭 */
 export type TransferMode = 'export' | 'import' | null

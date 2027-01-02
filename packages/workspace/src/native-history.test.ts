@@ -1,7 +1,7 @@
 /** 防回归：原生正文只存一份，业务卡片保留，私有记录不进入浏览器 JSON，旧格式不再读取。 */
 import { describe, expect, it } from 'vitest'
 import { decodeConversationHistory, encodeConversationHistory, NATIVE_HISTORY, NATIVE_SESSION, nativeSessionOf, withNativeSession, type NativeHistory } from './native-history'
-import type { AgentChatMessage } from './types'
+import type { AgentChatMessage } from './message-types'
 
 function history(): NativeHistory {
   return { session: 'session', messages: [

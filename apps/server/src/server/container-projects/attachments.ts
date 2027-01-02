@@ -1,6 +1,6 @@
 /** 宿主读回附件并内联到容器请求副本，不改变落盘历史，也不要求容器回连宿主。 */
 import { createInlineBudget, planAttachments } from '@fizz/agent'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { createAttachmentResolver } from '../upload/attachments'
 
 export async function inlineAttachments(history: AgentChatMessage[]): Promise<AgentChatMessage[]> {

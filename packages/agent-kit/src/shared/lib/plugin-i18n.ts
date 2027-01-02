@@ -9,7 +9,7 @@
  *
  * 纯模块、零重依赖（不 import `@fizz/i18n`）：测试与轻量入口可直接引用。
  */
-import type { PluginDataTransferDeclaration } from '@fizz/contracts'
+import type { PluginDataTransferDeclaration } from '@fizz/plugin/plugin-data'
 
 export type PluginClientLanguage = 'zh' | 'en'
 

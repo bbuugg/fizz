@@ -31,7 +31,7 @@ vi.mock('@fizz/agent-kit/shared/lib/palette-data', async original => ({
 import { Cloud, FileCode2, Folder, MessageSquare, SquareTerminal } from 'lucide-react'
 import { hostSearchProvider, scriptSearchProvider } from '@fizz/agent-kit/shared/lib/palette-builtin-providers'
 import { PaletteProviderResults } from './PaletteProviderResults'
-import type { PaletteResult } from '@fizz/contracts'
+import type { PaletteResult } from '@fizz/plugin/plugin-palette'
 import type { PaletteProvider } from '@fizz/agent-kit/shared/lib/palette-data'
 
 type Element = ReactElement<Record<string, unknown>>

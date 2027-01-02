@@ -7,9 +7,9 @@
  * 一轮并重新进入 running；只有进程真正退出（processEndedAt）后才拒绝写入。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { OrchestrationDispatch, OrchestrationMessage, OrchestrationRun, OrchestrationTask } from '@fizz/contracts'
-import type { CliAgentView } from '@fizz/contracts'
-import type { AgentConfirmInput } from '@fizz/contracts/types'
+import type { OrchestrationDispatch, OrchestrationMessage, OrchestrationRun, OrchestrationTask } from '@fizz/workspace/orchestration'
+import type { CliAgentView } from '@fizz/workspace/terminal-agent'
+import type { AgentConfirmInput } from '@fizz/agent/types'
 
 const mock = vi.hoisted(() => {
   const data = {

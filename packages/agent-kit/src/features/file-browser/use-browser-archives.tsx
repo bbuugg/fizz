@@ -1,6 +1,6 @@
 /** 归档动作保留点击时的选择与目录快照，不借用弹窗提交时可能已改变的选择。 */
 import { useState } from 'react'
-import { fmArchiveBaseName } from '@fizz/contracts'
+import { fmArchiveBaseName } from '@fizz/workspace/archive'
 import { CompressDialog, ExtractDialog } from './archive-dialogs'
 import type { BrowserEntry } from './browser-types'
 import type { FileBrowserController } from './use-file-browser'

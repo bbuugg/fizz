@@ -43,7 +43,7 @@
  * 两者都会发，都算会让写文件这类大入参的工具轮虚高一倍（这条约束的只是 `outputTokens`
  * 这个展示量，速度的分子见上一节，那种没流过的入参根本不参与算速度）。
  */
-import type { AgentStreamEvent } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
 
 /** 与服务端 `TPS_IDLE_GAP_MS` 一致：超过这个间隔就当模型没在吐字 */
 const IDLE_GAP_MS = 1000

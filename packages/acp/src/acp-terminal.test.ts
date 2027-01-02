@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentStreamEvent } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
 import type { AcpConnection, AcpTurnSource } from './protocol/types'
 import type { AcpInputMemory } from './acp'
 

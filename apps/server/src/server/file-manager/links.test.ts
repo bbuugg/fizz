@@ -1,7 +1,7 @@
 /** 防止快捷方式误读命令参数，以及工作区链接越界、循环和断链状态混淆。 */
 import { posix } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { inspectLink, localLinkMetadata, shortcutTarget } from './links'
 
 function backend(target: string | Error) {

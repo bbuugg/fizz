@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatRequest } from '@fizz/agent'
 import type { ConversationQueueState } from '@fizz/workspace'
-import type { QueuedMessage } from '@fizz/contracts/types'
+import type { QueuedMessage } from '@fizz/workspace/message-types'
 import { dispatchConversationQueue } from './conversation-queue-pump'
 
 const CONVERSATION_ID = 'conversation-queue'

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { PluginSurfacesResult } from '@fizz/plugin'
-import type { PluginPaletteProviderView } from '@fizz/contracts'
+import type { PluginPaletteProviderView } from '@fizz/plugin/plugin-palette'
 import { localizePaletteProvider, pluginPaletteProvider } from './palette-plugin-provider'
 import { searchPaletteTree } from './palette-data'
 

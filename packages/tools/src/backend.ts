@@ -12,21 +12,7 @@ import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { commandShellPath, gitBashPath } from '@fizz/shells'
-import {
-  createIgnoreChecker,
-  globToRegExp,
-  relPathOf,
-  resolveInside,
-  type WorkspaceBackend,
-  type WorkspaceDirEntry,
-  type WorkspaceExecOptions,
-  type WorkspaceExecResult,
-  type WorkspaceFindOptions,
-  type WorkspaceSearchFile,
-  type WorkspaceSearchOptions,
-  type WorkspaceStat,
-  type SandboxPolicy
-} from '@fizz/contracts/workspace'
+import { createIgnoreChecker, globToRegExp, relPathOf, resolveInside, type WorkspaceBackend, type WorkspaceDirEntry, type WorkspaceExecOptions, type WorkspaceExecResult, type WorkspaceFindOptions, type WorkspaceSearchFile, type WorkspaceSearchOptions, type WorkspaceStat, type SandboxPolicy } from '@fizz/workspace/workspace'
 import { createAnsiStripper } from './ansi'
 import { createOutputDecoder } from './output-decoder'
 import { ripgrepFind, ripgrepSearch } from './ripgrep'

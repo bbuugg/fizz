@@ -1,5 +1,5 @@
 /** 主机配置变更的连接失效边界：同一 SSH 身份的所有池及跳板下游一起回收。 */
-import type { HostConfig, HostInput, SshHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, HostInput, SshHostConfig } from '@fizz/workspace/host-types'
 import { terminalSessions } from '../terminal/persistent'
 import { remoteExecService } from './exec'
 import { dropHostMonitor } from './monitor'

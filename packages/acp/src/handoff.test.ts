@@ -1,6 +1,6 @@
 /** 防回归：首次全量、返回时增量、锚点失效全量；大工具输出不挤爆交接提示。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { canRecreateSession, historySince, renderHandoff } from './handoff'
 import { buildHandoff } from './handoff-context'
 

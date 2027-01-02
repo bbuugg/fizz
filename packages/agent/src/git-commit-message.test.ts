@@ -4,7 +4,7 @@ const { completePiText } = vi.hoisted(() => ({ completePiText: vi.fn() }))
 vi.mock('./pi-completion', () => ({ completePiText }))
 import { cleanCommitSubject, generateGitCommitMessage } from './git-commit-message'
 
-const input = { model: {} as import('@fizz/contracts/types').AiModelConfig, context: 'staged changes', language: 'zh' as const, abortSignal: new AbortController().signal }
+const input = { model: {} as import('@fizz/workspace/model-settings').AiModelConfig, context: 'staged changes', language: 'zh' as const, abortSignal: new AbortController().signal }
 
 describe('generateGitCommitMessage', () => {
   it('只取一行，按界面语言生成并传递取消信号', async () => {

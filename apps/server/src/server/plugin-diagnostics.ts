@@ -1,5 +1,5 @@
 /** 每个运行实例单独绑定日志出口；只保留脱敏后的短文本，不留请求、堆栈或配置对象。 */
-import type { PluginDiagnostics, PluginLogEntry } from '@fizz/contracts'
+import type { PluginDiagnostics, PluginLogEntry } from '@fizz/plugin/plugin-diagnostics'
 import type { PluginLogRecord, PluginDescriptor } from '@fizz/plugin'
 
 type Bucket = { entries: Set<PluginLogEntry>; lastError?: PluginLogEntry }

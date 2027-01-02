@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { Select } from '@fizz/ui/select'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { NewWorktreePage } from './NewWorktreePage'
 

@@ -159,7 +159,7 @@ import { formatPanelFindShortcut, isPanelFindKey } from '@fizz/agent-kit/shared/
 import { useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useShowIgnored, setShowIgnored } from '@fizz/agent-kit/shared/lib/fs-tree-prefs'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentFsEntry } from '@fizz/contracts/types'
+import type { AgentFsEntry } from '@fizz/workspace/message-types'
 import type { FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult, FsSearchHit, FsSearchResult } from '@fizz/workspace'
 import type { GitChange } from '@fizz/git'
 import {

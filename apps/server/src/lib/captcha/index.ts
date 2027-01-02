@@ -14,7 +14,7 @@
  * - `verifyCaptcha()`     校验答案，通过则发一次性 `passToken`
  * - `consumeCaptchaPass()` 登录时消费票据（一次性、fail-closed）
  */
-import type { CaptchaAnswer, CaptchaChallenge, CaptchaVerifyResponse } from '@fizz/contracts'
+import type { CaptchaAnswer, CaptchaChallenge, CaptchaVerifyResponse } from '@fizz/workspace/captcha-types'
 import { authEnabled } from '../auth-jwt'
 import { authSecurity } from '../auth-security'
 import { createRateLimiter, type RateLimitResult } from '../rate-limit'

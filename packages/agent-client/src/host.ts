@@ -16,7 +16,7 @@
  * 都是**可选**的：不实现时 `web-host.ts` 会回退到**浏览器实现**（同源 fetch / WS）。
  * 所以 web 宿主可以什么都不实现就用起来，desktop 只覆盖它真正不同的那几条。
  */
-import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 import type { SshConnectProgress } from '@fizz/workspace'
 import type { WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/plugin'
 import type { Connection } from './api'
@@ -201,7 +201,7 @@ export interface AgentCapabilities {
    * 这个宿主有没有**语音输入入口**（快捷键 / 设置项是否展示）。
    *
    * 有入口不等于「有可用的识别服务」：语音识别不再内置本地模型，而是
-   * 「客户端适配器（浏览器 Web Speech API）+ 服务端插件 provider（见 `@fizz/contracts`
+   * 「客户端适配器（浏览器 Web Speech API）+ 服务端插件 provider（见 `@fizz/plugin/speech`
    * 的 `speech.ts`）」。具体用哪个由 `useVoiceCapture` 按偏好与运行时 provider 清单决定，
    * **别拿这个位去判断平台**。
    */
@@ -421,7 +421,7 @@ export interface AgentHost {
     opts?: { autostart?: boolean }
   ): WorkbenchSocket
   /**
-   * 打开一条**语音转写** WS（`/api/speech/stream`，协议见 `@fizz/contracts` 的 speech.ts）。
+   * 打开一条**语音转写** WS（`/api/speech/stream`，协议见 `@fizz/plugin/speech` 的 speech.ts）。
    *
    * 上行有两个方向：文本帧（`start` / `stop` / `ping`）与**二进制 PCM 帧**；
    * 下行只有文本帧。desktop 必须实现它 —— 渲染端不碰网络，`file://` 下也拼不出地址；

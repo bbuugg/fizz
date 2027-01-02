@@ -14,7 +14,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, FolderOpen, Loader2, RefreshCw } from 'lucide-react'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { WorkspaceDeleteInput } from '@fizz/workspace'
 import type { WorktreeScanEntry } from '@fizz/git'
 import { Button } from '@fizz/ui/button'

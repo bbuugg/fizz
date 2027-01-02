@@ -80,14 +80,7 @@ import {
 } from '@fizz/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@fizz/ui/dialog'
 import { openExternal } from '@fizz/agent-client/web-host'
-import type {
-  BrowserDisplay,
-  BrowserElement,
-  BrowserFrame,
-  BrowserInputEvent,
-  BrowserLog,
-  BrowserSessionState
-} from '@fizz/contracts'
+import type { BrowserDisplay, BrowserElement, BrowserFrame, BrowserInputEvent, BrowserLog, BrowserSessionState } from '@fizz/workspace/browser-types'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'

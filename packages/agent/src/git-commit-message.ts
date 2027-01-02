@@ -1,7 +1,7 @@
 /** Git 面板的单次文本生成。无工具、无会话历史，仓库内容只作为待总结的数据。 */
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { completePiText } from './pi-completion'
-import type { AppLanguage } from '@fizz/contracts'
+import type { AppLanguage } from '@fizz/i18n'
 
 /** 单次补全与 ACP 一次性会话共用的约束提示词。 */
 export function commitSubjectInstructions(language: AppLanguage): string {

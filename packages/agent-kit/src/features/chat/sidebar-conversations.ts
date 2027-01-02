@@ -10,7 +10,7 @@
  * 用登记的 `parentWorkspaceId`（创建时写入，父项目改名 / 路径变化都不受影响）；
  * 认不出返回 `null` —— 调用方把它当顶层项目（别让它从列表里消失）。
  */
-import type { AgentWorkspace } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import type { ConversationSummary } from "@fizz/workspace";
 
 /** 位置重排只看成员与顺序；数组换新、会话元信息刷新和容器高度变化都不应触发。 */

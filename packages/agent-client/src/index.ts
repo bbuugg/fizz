@@ -17,3 +17,5 @@ export * from './download-file'
 export * from './socket-liveness'
 export * from './managed-socket'
 export * from './tts'
+
+export * from './api-contract'

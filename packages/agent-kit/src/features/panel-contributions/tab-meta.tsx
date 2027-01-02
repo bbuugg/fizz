@@ -55,7 +55,7 @@ import {
   getToolTabsVersion,
   subscribeToolTabs,
 } from '@fizz/agent-kit/shared/lib/tool-tabs'
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 import {
   conversationOfTab,
   useConversationTabsVersion

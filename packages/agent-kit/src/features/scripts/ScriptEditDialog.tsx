@@ -37,7 +37,7 @@ import {
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { ScriptEntry } from '@fizz/contracts/types'
+import type { ScriptEntry } from '@fizz/workspace/script-types'
 
 export function ScriptEditDialog({
   app,

@@ -1,5 +1,5 @@
 /** 无工具的单次 Pi 补全：标题与 Git 不再为一条文本创建第二种模型 / 消息协议。 */
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { piTransport } from './pi-transport'
 import { sharedPiRuntime } from './pi-runtime'
 import { debugHttpFetch } from './resolve-model'

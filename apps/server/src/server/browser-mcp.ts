@@ -16,7 +16,7 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { getRequestListener } from '@hono/node-server'
 import { acpBrowserAccess, setAcpBrowserEndpoint } from '@fizz/acp'
-import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
+import { DEFAULT_BROWSER_SETTINGS } from '@fizz/workspace/browser-types'
 import { hostedMcpResponse, type HostedMcpResult, type HostedMcpTool } from '@fizz/mcp'
 import {
   browserRuntimeInfo,

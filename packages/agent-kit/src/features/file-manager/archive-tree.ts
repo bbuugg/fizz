@@ -1,6 +1,6 @@
 /** 包内虚拟目录，不把归档内路径当作宿主机文件路径。 */
 import type { FmArchiveEntry } from '@fizz/workspace'
-import type { FmExtractOptions } from '@fizz/contracts'
+import type { FmExtractOptions } from '@fizz/workspace/archive'
 
 export interface ArchiveNode extends FmArchiveEntry { path: string }
 

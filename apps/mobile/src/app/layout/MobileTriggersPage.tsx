@@ -28,7 +28,7 @@ import {
   Trash2,
   TriangleAlert
 } from 'lucide-react'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from '@fizz/workspace/trigger-types'
 import { Switch } from '@fizz/ui/switch'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

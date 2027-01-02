@@ -1,7 +1,7 @@
 /** 归档表单独立于通用文件弹窗，避免压缩格式和解压选项继续挤进 browser-dialogs。 */
 import { useEffect, useId, useState } from 'react'
 import { FileArchive, FolderInput, FolderOpen } from 'lucide-react'
-import { FM_COMPRESS_FORMATS, fmArchiveBaseName, fmArchiveFileName, fmArchiveFormat } from '@fizz/contracts'
+import { FM_COMPRESS_FORMATS, fmArchiveBaseName, fmArchiveFileName, fmArchiveFormat } from '@fizz/workspace/archive'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'

@@ -9,7 +9,7 @@ import { historyAssistant } from './model-messages'
  * 4. 一轮长任务占满窗口却压不动 —— 切点只会前移到 user 边界，head 里只剩上一份摘要。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
 vi.mock('./resolve-model', () => ({ debugHttpFetch: fetchMock }))

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { Message } from '@earendil-works/pi-ai'
 import { mergeRawUsage, normalizeUsage, type RawUsage } from './usage'
-import { DEFAULT_LOOP_GUARD, type LoopGuardSettings, type LoopStopInfo } from '@fizz/contracts'
+import { DEFAULT_LOOP_GUARD, type LoopGuardSettings } from '@fizz/workspace/prefs'
+import type { LoopStopInfo } from '@fizz/workspace/conversation-types'
 import { agentLog } from './log'
 import { LOOP_GUARD_MARKER, withoutLoopHint } from './step-context'
 

@@ -20,7 +20,7 @@
  * 没有 Provider 时 hook 返回 `null`：片段渲染里不提供这个交互，按钮干脆不画。
  */
 import { createContext, useContext } from 'react'
-import type { SubagentDelegation } from '@fizz/contracts/types'
+import type { SubagentDelegation } from '@fizz/agent/types'
 
 /**
  * 打开某个派活的完整过程。

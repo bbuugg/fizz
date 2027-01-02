@@ -16,8 +16,7 @@
       "@fizz/ui": ["../../packages/ui/src/index.ts"],
       "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"],
       "@fizz/agent-kit": ["../../packages/agent-kit/src/index.ts"],
-      "@fizz/agent-client/*": ["../../packages/agent-client/src/*"],
-      "@fizz/contracts/*": ["../../packages/contracts/src/*"]
+      "@fizz/agent-client/*": ["../../packages/agent-client/src/*"]
     }
   },
   "include": ["*.ts", "*.tsx", "src/**/*.ts", "src/**/*.tsx"]

@@ -29,14 +29,9 @@ import { createHash } from 'node:crypto'
 import { connect as netConnect } from 'node:net'
 import { request as httpRequest } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import type {
-  AgentWorkspace,
-  ContainerProjectState,
-  ContainerProjectUpdateInput,
-  ContainerProjectsSnapshot,
-  ContainerProjectConfig
-} from '@fizz/contracts'
-import { CONTAINER_ENV_IMAGES } from '@fizz/contracts'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { ContainerProjectState, ContainerProjectUpdateInput, ContainerProjectsSnapshot, ContainerProjectConfig } from '@fizz/workspace/container-types'
+import { CONTAINER_ENV_IMAGES } from '@fizz/workspace/container-types'
 import {
   containerLogs,
   createContainer,

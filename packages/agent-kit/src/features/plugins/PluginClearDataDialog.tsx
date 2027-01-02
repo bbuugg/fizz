@@ -1,6 +1,6 @@
 /** 插件详情的数据清理选择框：默认不选，必须显式选择；执行阶段不允许误关闭 / 重复提交。 */
 import { useId, useRef, useState } from 'react'
-import type { PluginDataCategory } from '@fizz/contracts'
+import type { PluginDataCategory } from '@fizz/plugin/plugin-data'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'

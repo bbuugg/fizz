@@ -15,7 +15,7 @@
  * 所以走另开的一条 HTTP 请求（POST /api/chat/confirm / /api/chat/followup）。
  *
  * 本轮同时往**全局状态 WS** 广播「瞬时事件」（`emitServerEvent`，见
- * `@fizz/contracts/types` 的 `ServerEvent`）：SSE 只发给发起这一轮的连接，
+ * `@fizz/agent/event-types` 的 `ServerEvent`）：SSE 只发给发起这一轮的连接，
  * 别的标签页 / 别的会话靠这些事件知道「有会话在等你点头」「有会话跑完了」，
  * 好实时更新侧栏状态并发系统通知。事件是广播的，不带正文 —— 正文仍然只走 SSE。
  */

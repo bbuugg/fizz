@@ -17,7 +17,7 @@ vi.mock('@/app/api/_lib/auth', () => ({ parseJsonBody: (request: Request) => req
 }))
 import { PATCH } from './route'
 import { recoveryVersion } from '../../../../server/conversation-create-fields'
-import type { AgentConversation } from '@fizz/contracts/types'
+import type { AgentConversation } from '@fizz/workspace/conversation-types'
 
 const before: AgentConversation = {
   id: 'conv', workspaceId: 'ws', title: '', createdAt: 1, updatedAt: 1,

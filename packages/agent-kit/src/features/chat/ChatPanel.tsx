@@ -54,13 +54,13 @@ import { FileChangeSummary } from "@fizz/agent-kit/shared/ai-elements/file-chang
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
 import { textOf } from "@fizz/agent-kit/shared/lib/parts";
 import type { ComposerHandle } from "@fizz/agent-kit/features/chat/composer-editor";
-import type { QuoteDraft } from "@fizz/contracts/quote-pointer";
+import type { QuoteDraft } from "@fizz/agent/quote-pointer";
 import { useAppContext } from "@fizz/agent-kit/shared/hooks/use-app-context";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { useConversationViewEntryHeld } from "@fizz/agent-kit/shared/lib/conversation-entry-hold";
 import { onConversationSpeechVisibility } from "@fizz/agent-kit/features/chat/conversation-speech";
-import { type AgentChatMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage } from "@fizz/workspace/message-types";
 import { MessagesLoadError } from "@fizz/agent-kit/features/chat/MessagesLoadError";
 import { NewTaskView } from "@fizz/agent-kit/features/chat/NewTaskView";
 import { UsageRow } from "@fizz/agent-kit/features/chat/UsageRow";

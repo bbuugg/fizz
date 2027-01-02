@@ -3,7 +3,7 @@
  * 这是「滑块松手后立即生效」的上行通道；run 不存在 / 已结束 / ACP 幂等空成功。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
+import { MIN_CONTEXT_WINDOW } from '@fizz/workspace/model-settings'
 
 const mock = vi.hoisted(() => ({
   run: null as null | {

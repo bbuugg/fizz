@@ -9,6 +9,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
     }
   },
   "files": [
@@ -20,7 +24,6 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",
-    "@fizz/contracts": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",
     "@fizz/plugin": "*",

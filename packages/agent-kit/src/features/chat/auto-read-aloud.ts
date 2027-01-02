@@ -1,5 +1,6 @@
 /** 自动朗读队列：每个会话各一份，段完成后按顺序播放，播放当前段时按设置预合成后续若干段。 */
-import { TTS_BROWSER_PROVIDER_ID, ttsPrefetchCountFromPref } from '@fizz/contracts'
+import { TTS_BROWSER_PROVIDER_ID } from '@fizz/plugin/tts'
+import { ttsPrefetchCountFromPref } from '@fizz/workspace/prefs'
 import {
   browserTtsSupported, resolveTtsProvider, synthesizeTtsAudio, ttsPlayback,
   type TtsPreparedSpeech

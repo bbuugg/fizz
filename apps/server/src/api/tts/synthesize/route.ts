@@ -1,5 +1,5 @@
 /** `POST /api/tts/synthesize`（body: `TtsSynthesizeInput`）→ `TtsSynthesizeResult` */
-import type { TtsSynthesizeInput } from '@fizz/contracts'
+import type { TtsSynthesizeInput } from '@fizz/plugin/tts'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import { synthesizeSpeech, TtsInvalidInputError } from '@/lib/server/tts/service'
 import { ttsErrorResponse } from '@/app/api/tts/_lib/errors'

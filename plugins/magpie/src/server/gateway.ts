@@ -1,6 +1,6 @@
 /** 从 magpie 网关的 /v1/models 拉取模型清单并映射成 Fizz 的模型条目。 */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AiModelEntry } from '@fizz/contracts'
+import type { AiModelEntry } from '@fizz/workspace/model-settings'
 
 interface GatewayModel {
   id?: unknown

@@ -23,15 +23,7 @@
  */
 
 import type { SpeechProviderRegistration, UiSettingItem } from '@fizz/plugin'
-import {
-  SPEECH_AUTO_PROVIDER_ID,
-  SPEECH_MAX_DURATION_SECONDS,
-  pluginSpeechProviderId,
-  type SpeechProviderCapabilities,
-  type SpeechProviderInfo,
-  type SpeechProviderSetting,
-  type SpeechProvidersResult
-} from '@fizz/contracts'
+import { SPEECH_AUTO_PROVIDER_ID, SPEECH_MAX_DURATION_SECONDS, pluginSpeechProviderId, type SpeechProviderCapabilities, type SpeechProviderInfo, type SpeechProviderSetting, type SpeechProvidersResult } from '@fizz/plugin/speech'
 import { appLog } from '@fizz/workspace'
 import { activates, discoverServerPlugins, pluginFingerprint } from '../plugin-roots'
 import { domain } from '../state'

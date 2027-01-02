@@ -5,7 +5,7 @@ import {
   reservedSegment,
   workspaceFilesBackend
 } from '@/lib/workspace-files'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

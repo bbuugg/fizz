@@ -24,7 +24,7 @@ import {
   purgeAllBrowserProfiles,
   uninstallChromium
 } from '@fizz/tools'
-import type { BrowserProfileUsage } from '@fizz/contracts'
+import type { BrowserProfileUsage } from '@fizz/workspace/browser-types'
 import type { BrowserRuntimeResult } from '@fizz/tools'
 import { listBackgroundTasks, startBackgroundTask } from './background-tasks'
 

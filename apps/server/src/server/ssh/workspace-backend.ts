@@ -19,22 +19,7 @@
  * - SFTP 没有 openat/O_NOFOLLOW：这里防静态链接越界，不作为恶意远端并发改链的强沙箱。
  */
 import { posix } from 'node:path'
-import {
-  createIgnoreMatcher,
-  globToRegExp,
-  parseGitignore,
-  remoteRelPathOf,
-  resolveInsidePosix,
-  type IgnoreRule,
-  type WorkspaceBackend,
-  type WorkspaceDirEntry,
-  type WorkspaceExecOptions,
-  type WorkspaceExecResult,
-  type WorkspaceFindOptions,
-  type WorkspaceSearchFile,
-  type WorkspaceSearchOptions,
-  type WorkspaceStat
-} from '@fizz/contracts/workspace'
+import { createIgnoreMatcher, globToRegExp, parseGitignore, remoteRelPathOf, resolveInsidePosix, type IgnoreRule, type WorkspaceBackend, type WorkspaceDirEntry, type WorkspaceExecOptions, type WorkspaceExecResult, type WorkspaceFindOptions, type WorkspaceSearchFile, type WorkspaceSearchOptions, type WorkspaceStat } from '@fizz/workspace/workspace'
 import {
   BWRAP_DENIAL_SIGNATURES,
   BWRAP_RUNNER_FAILURE_RULES,

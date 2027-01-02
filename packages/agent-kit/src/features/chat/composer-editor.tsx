@@ -59,7 +59,7 @@ import {
   pastePreviewOf,
   pasteStatsOf
 } from '@fizz/agent-kit/shared/lib/paste-block'
-import type { QuoteDraft, QuoteMark } from '@fizz/contracts/quote-pointer'
+import type { QuoteDraft, QuoteMark } from '@fizz/agent/quote-pointer'
 import { useQuotePreview } from './quote-preview'
 
 /**

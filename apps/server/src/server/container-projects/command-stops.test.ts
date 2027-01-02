@@ -1,6 +1,6 @@
 /** 防回归：容器派活的 taskId 先返回，停止入口必须保留到 subagent-end 才清理。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentStreamEvent } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
 import { trackContainerCommandStop } from './command-stops'
 
 describe('trackContainerCommandStop', () => {

@@ -1,7 +1,7 @@
 /** 防回归：定时任务标签只描述绑定工作区内的会话，不宣传自动创建工作区。 */
 import { describe, expect, it, vi } from 'vitest'
 import { getToolTab, openFilesTab, openHostTab, openLocalTerminalTab, openTriggersTab, pruneToolTabs, restoreToolTabs } from './tool-tabs'
-import type { SshHostConfig } from '@fizz/contracts/types'
+import type { SshHostConfig } from '@fizz/workspace/host-types'
 
 vi.mock('@fizz/agent-kit/shared/lib/panel-store', () => ({ openTab: vi.fn(), ensureTab: vi.fn() }))
 

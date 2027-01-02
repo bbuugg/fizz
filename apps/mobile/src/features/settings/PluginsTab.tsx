@@ -8,10 +8,7 @@
 import { Timer } from 'lucide-react'
 import { NumberField } from '@fizz/ui/number-field'
 import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
-import {
-  DEFAULT_PLUGIN_RPC_TIMEOUT_SEC,
-  MAX_PLUGIN_RPC_TIMEOUT_SEC
-} from '@fizz/contracts'
+import { DEFAULT_PLUGIN_RPC_TIMEOUT_SEC, MAX_PLUGIN_RPC_TIMEOUT_SEC } from '@fizz/workspace/prefs'
 import { PluginSettingsPanels } from '@fizz/agent-kit/features/plugins/PluginSettingsPanels'
 import { PluginsPanel } from '@fizz/agent-kit/shared/components/PluginsPanel'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'

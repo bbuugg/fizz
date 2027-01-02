@@ -7,7 +7,7 @@ import {
   saveBrowserTtsSettings, subscribeBrowserTtsVoices, ttsPlayback,
   type TtsSpeakOptions
 } from '@fizz/agent-client/tts'
-import { TTS_AUTO_PROVIDER_ID, TTS_BROWSER_PROVIDER_ID, TTS_NONE_PROVIDER_ID, type TtsProviderInfo } from '@fizz/contracts'
+import { TTS_AUTO_PROVIDER_ID, TTS_BROWSER_PROVIDER_ID, TTS_NONE_PROVIDER_ID, type TtsProviderInfo } from '@fizz/plugin/tts'
 import { Input } from '@fizz/ui/input'
 import { Button } from '@fizz/ui/button'
 import { SettingsRow } from '@fizz/ui/settings-navigation'

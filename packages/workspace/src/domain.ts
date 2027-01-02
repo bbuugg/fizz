@@ -6,7 +6,7 @@
  * 2. 工作区路径必须**显式登记且真实存在**——服务端是给外部连的，
  *    工作区列表就是权限边界（桌面端由本机用户自己选目录，无所谓）。
  */
-import { NATIVE_HISTORY, buildNativeSession, projectNativeConversationMessage, withNativeSession, type NativeTurnHistory } from '@fizz/contracts'
+import { NATIVE_HISTORY, buildNativeSession, projectNativeConversationMessage, withNativeSession, type NativeTurnHistory } from './native-history'
 import { promises as fs } from 'node:fs'
 import {
   conversationSummary,
@@ -15,56 +15,18 @@ import {
   messagesForScanAsync
 } from './conversation-store'
 import { isAbsolute, resolve } from 'node:path'
-import type {
-  AcpConfigOptionsState,
-  AcpContextUsage,
-  AcpModesState,
-  AcpPermissionMode,
-  AcpThoughtLevelState,
-  AgentConversation,
-  AgentChatMessage,
-  AgentMessagePart,
-  AgentTarget,
-  AgentWorkspace,
-  ScriptEntry,
-  ScriptGroup,
-  ScriptInput,
-  ScriptGroupInput,
-  ScriptArrangeInput,
-  ScriptsAndGroups,
-  ConversationUsage,
-  AiModelConfig,
-  QueuedMessage,
-  SshAuthType,
-  SshCharset,
-  SshHostConfig,
-  SshHostInput,
-  SshTunnel,
-  SshTunnelInput,
-  HostConfig,
-  HostArrangeInput,
-  HostGroup,
-  HostGroupInput,
-  HostGroupsAndHosts,
-  HostInput,
-  LocalHostConfig,
-  LocalHostInput,
-  RemoteWorkspaceRef,
-  DelegationStreamEvent,
-  SubagentRunStatus,
-  SubagentTurnUsage,
-  TransferImportResult,
-  TransferKind,
-  TransferPayload,
-  TurnUsage
-} from '@fizz/contracts/types'
+import type { AcpConfigOptionsState, AcpContextUsage, AcpModesState, AcpPermissionMode, AcpThoughtLevelState } from '@fizz/acp/session-types'
+import type { AgentConversation, ConversationUsage, SubagentTurnUsage, TurnUsage } from './conversation-types'
+import type { AgentChatMessage, AgentMessagePart, QueuedMessage } from './message-types'
+import type { AgentTarget, AiModelConfig } from './model-settings'
+import type { AgentWorkspace, RemoteWorkspaceRef } from './workspace-types'
+import type { ScriptEntry, ScriptGroup, ScriptInput, ScriptGroupInput, ScriptArrangeInput, ScriptsAndGroups } from './script-types'
+import type { SshAuthType, SshCharset, SshHostConfig, SshHostInput, SshTunnel, SshTunnelInput, HostConfig, HostArrangeInput, HostGroup, HostGroupInput, HostGroupsAndHosts, HostInput, LocalHostConfig, LocalHostInput } from './host-types'
+import type { DelegationStreamEvent, SubagentRunStatus } from '@fizz/agent/types'
+import type { TransferImportResult, TransferKind, TransferPayload } from './transfer-types'
 import type { ConversationQueueOperation, TrustedHostKeyView, TrustedHostKeyInput } from './api-types'
-import {
-  appendPartDelta,
-  foldToolResult,
-  normalizeHistoryMessages,
-  normalizeReasoningEffort
-} from '@fizz/contracts/types'
+import { appendPartDelta, foldToolResult, normalizeHistoryMessages } from './message-parts'
+import { normalizeReasoningEffort } from './model-settings'
 import type { AcpAgentConfig, AcpAgentHealth, AcpModelOption } from '@fizz/acp'
 import {
   normalizeMcpAuthMode,
@@ -77,28 +39,14 @@ import {
   type McpServerView
 } from '@fizz/mcp'
 import type { SkillSettings } from '@fizz/skills'
-import {
-  normalizeSubagentSettings,
-  normalizeConversationTitleModel,
-  type SubagentSettings,
-  type HistoryMcpSettings,
-  type ConversationTitleModelSetting
-} from '@fizz/contracts/types'
+import { normalizeSubagentSettings, normalizeConversationTitleModel, type SubagentSettings, type ConversationTitleModelSetting } from './subagent-settings'
+import type { HistoryMcpSettings } from '@fizz/mcp/history-types'
 // 走根入口：子路径 alias 只在各端列出来的那几个里有效（见 store.ts 同处注释）
-import {
-  normalizeBrowserSettings,
-  type BrowserSettings,
-  normalizeLanguage,
-  type AppLanguage,
-  normalizeContainerPublicSettings,
-  type ContainerPublicSettings,
-  normalizeDockerConnectionSettings,
-  type DockerConnectionSettings,
-  normalizePrefs,
-  normalizePrefsPatch,
-  type PrefsSnapshot,
-  type PrefsPatch
-} from '@fizz/contracts'
+import { normalizeBrowserSettings, type BrowserSettings } from './browser-types'
+import { normalizeLanguage, type AppLanguage } from '@fizz/i18n'
+import { normalizeContainerPublicSettings, type ContainerPublicSettings } from './container-public'
+import { normalizeDockerConnectionSettings, type DockerConnectionSettings } from './docker-connection'
+import { normalizePrefs, normalizePrefsPatch, type PrefsSnapshot, type PrefsPatch } from './prefs'
 import type { PluginSettingValue, PluginSettings } from '@fizz/plugin'
 import type { AcpAgentInput, AcpAgentView } from '@fizz/acp'
 import type { ConversationInput, ConversationSearchHit, ConversationSummary, ModelInput, ModelView, UsageBucket, UsageByConversation, UsageByDay, UsageSummary, WorkspaceInput } from './api-types'
@@ -111,9 +59,9 @@ import {
   type StoredSshHost,
   type TrustedHostKey
 } from './store'
-import { validateRemoteWorkspacePath } from '@fizz/contracts/workspace'
+import { validateRemoteWorkspacePath } from './workspace'
 import { pickContainer } from './container-carry'
-import { acpAgentKey } from '@fizz/contracts/api'
+import { acpAgentKey } from '@fizz/acp/identity'
 import { applyTransferPayload, buildTransferPayload, type TransferSnapshot } from './transfer'
 import { normalizeModelEntries } from './model-entries'
 export { normalizeModelEntries }

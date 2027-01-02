@@ -2,7 +2,7 @@
 import type { AssistantMessage, Context, Message, SimpleStreamOptions } from '@earendil-works/pi-ai'
 import { ModelRuntime, type AgentSession, type ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { lazyApi, normalizeContext } from '@earendil-works/pi-ai'
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import type { AgentEngineOptions } from './engine'
 import type { piHistory } from './pi-history'
 import { debugHttpFetch } from './resolve-model'

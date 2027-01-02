@@ -12,7 +12,7 @@
  * - 处理器在长驻 runtime 里执行；process 插件由 process-host / process-runner 经
  *   ProcessWire 代理，调用方（服务端路由）直接使用这里的方法。
  */
-import type { PluginDataTransferDeclaration } from '@fizz/contracts'
+import type { PluginDataTransferDeclaration } from '../plugin-data'
 import { Service } from '../service'
 import type { Context } from '../context'
 import type { Dispose } from '../types'

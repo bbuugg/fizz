@@ -1,6 +1,6 @@
 /** 附件只读本地字节：图片内联，受支持文档提取文字，不透传公网 URL。 */
 import type { ResolvedAttachment } from '@fizz/agent'
-import type { UploadFileRef } from '@fizz/contracts/types'
+import type { UploadFileRef } from '@fizz/workspace/message-types'
 import { adapterFor } from './adapters'
 import { extractDocumentText, formatDocumentText } from './documents'
 

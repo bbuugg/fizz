@@ -24,12 +24,9 @@
  * 构建镜像时它已经在仓库里了。
  */
 import { spawn } from 'node:child_process'
-import type {
-  ContainerEnvId,
-  ContainerImageInfo,
-  ContainerImagesSnapshot
-} from '@fizz/contracts'
-import { CONTAINER_ENV_IMAGES, containerImageOverrides } from '@fizz/contracts'
+import type { ContainerEnvId, ContainerImageInfo, ContainerImagesSnapshot } from '@fizz/workspace/container-types'
+import { CONTAINER_ENV_IMAGES } from '@fizz/workspace/container-types'
+import { containerImageOverrides } from '@fizz/workspace/prefs'
 import { domain } from '../state'
 import {
   dockerUnavailableReason,

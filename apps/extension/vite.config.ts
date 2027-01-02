@@ -156,11 +156,6 @@ export default defineConfig({
       '@fizz/agent-client': resolve(REPO_ROOT, 'packages/agent-client/src/index.ts'),
 
       '@fizz/i18n': resolve(REPO_ROOT, 'packages/i18n/src/index.ts'),
-      '@fizz/contracts/types': resolve(REPO_ROOT, 'packages/contracts/src/types.ts'),
-      '@fizz/contracts/workspace-config': resolve(REPO_ROOT, 'packages/contracts/src/workspace-config.ts'),
-      '@fizz/contracts/api': resolve(REPO_ROOT, 'packages/contracts/src/api.ts'),
-      '@fizz/contracts/quote-pointer': resolve(REPO_ROOT, 'packages/contracts/src/quote-pointer.ts'),
-      '@fizz/contracts': resolve(REPO_ROOT, 'packages/contracts/src/index.ts')
     }
   },
   server: {

@@ -24,8 +24,6 @@
       "@/lib/server/*": ["../../apps/server/src/server/*"],
       "@/lib/*": ["../../apps/server/src/lib/*"],
       "@/app/api/*": ["../../apps/server/src/api/*"],
-      "@fizz/contracts": ["../contracts/src/index.ts"],
-      "@fizz/contracts/*": ["../contracts/src/*"],
       "@fizz/acp": ["../acp/src/index.ts"],
       "@fizz/acp/*": ["../acp/src/*"],
       "@fizz/shells": ["../shells/src/index.ts"],

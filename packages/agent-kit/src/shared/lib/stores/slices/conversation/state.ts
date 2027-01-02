@@ -2,8 +2,9 @@
  * slice 的基础状态：稳定空值（渲染层共享的空数组/空对象，避免每次渲染换身份）、切片淘汰上限，
  * 以及「这一轮里哪条才是 live 助手消息」这个纯判定。不碰 store，也不碰网络。
  */
-import type { AgentChatMessage, AgentConfirmRequest, AskFollowupRequest } from "@fizz/contracts/types";
-import type { QueuedMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage } from "@fizz/workspace/message-types";
+import type { AgentConfirmRequest, AskFollowupRequest } from "@fizz/agent/types";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
 import type { ConvSlice, ScopedSettings } from "./types";
 
 /**

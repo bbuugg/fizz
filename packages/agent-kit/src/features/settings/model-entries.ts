@@ -1,5 +1,5 @@
 /** 上游勾选只改清单与名称，不丢已有模型的窗口、能力，也不触碰筛选外的条目。 */
-import type { AiModelEntry } from '@fizz/contracts/types'
+import type { AiModelEntry } from '@fizz/workspace/model-settings'
 
 export function mergePickedModels(
   models: readonly AiModelEntry[],

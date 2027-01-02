@@ -3,7 +3,7 @@
  * GET /api/workspaces/:id/git/diff?path=&staged=1
  */
 import { isAbsolute } from 'node:path'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { domain } from '@/lib/server/state'
 import {
   gitExecFor,

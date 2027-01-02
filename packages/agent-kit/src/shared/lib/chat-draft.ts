@@ -16,7 +16,7 @@
  * 不受影响 —— 与 `assistant-history.ts` / 其他客户端偏好的口径一致。
  */
 
-import { isLocalConversationId } from '@fizz/contracts/types'
+import { isLocalConversationId } from '@fizz/workspace/conversation-types'
 
 const PREFIX = 'fizz.agent.chat.draft.v1:'
 const WORKSPACE_PREFIX = 'fizz.agent.chat.draftWorkspace.v1:'

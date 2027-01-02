@@ -7,7 +7,7 @@
  *
  * 这一项就是开关：传 null / 空 = 关掉自动命名，不选则内置 / ACP 会话都不生成标题。
  */
-import { normalizeConversationTitleModel } from '@fizz/contracts'
+import { normalizeConversationTitleModel } from '@fizz/workspace/subagent-settings'
 import { domain } from '@/lib/server/state'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 

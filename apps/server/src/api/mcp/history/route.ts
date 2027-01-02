@@ -1,6 +1,6 @@
 import { domain } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
-import type { HistoryMcpSettings } from '@fizz/contracts'
+import type { HistoryMcpSettings } from '@fizz/mcp/history-types'
 
 export function GET(): Response {
   return Response.json(domain.getHistoryMcp())

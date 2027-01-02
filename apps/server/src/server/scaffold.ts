@@ -24,9 +24,9 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isRemoteWorkspace } from '@fizz/contracts/types'
-import { resolveInside } from '@fizz/contracts/workspace'
-import { WORKSPACE_CONFIG_DIR } from '@fizz/contracts/workspace-config'
+import { isRemoteWorkspace } from '@fizz/workspace/workspace-types'
+import { resolveInside } from '@fizz/workspace/workspace'
+import { WORKSPACE_CONFIG_DIR } from '@fizz/workspace/workspace-config'
 import type { FsScaffoldInput, FsScaffoldResult } from '@fizz/workspace'
 import { domain } from './state'
 

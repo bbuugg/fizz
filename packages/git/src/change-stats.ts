@@ -2,7 +2,7 @@
  * 源代码管理列表的行数：暂存 / 更改各跑一条 numstat，不为每个已跟踪文件拉整份 diff。
  * 命令仍经 GitExec，未跟踪原文经 WorkspaceBackend，本地与 SSH 使用同一条数据链路。
  */
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { git, type GitExec } from './git-panel'
 import type { GitChange, GitLineStat } from './types'
 

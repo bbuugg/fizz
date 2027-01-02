@@ -1,7 +1,7 @@
 /**
  * 给工作区 Agent 用的浏览器工具（注册进 runAgent 的 extraTools）。
  *
- * 用**自己的会话 id**（`agent-browser:<conversationId>`，见 @fizz/contracts/browser）：
+ * 用**自己的会话 id**（`agent-browser:<conversationId>`，见 @fizz/workspace/browser-types）：
  * 一个 Agent 会话一份浏览器，互不串台；会话池与渲染端面板共用，事件按 sessionId 各回各家。
  * 会话 id 在**构建时**由调用方（chat-turn，已绑定某条会话）捕获进闭包 —— 工具定义是
  * 静态注册的，不捕获任何一次对话的绑定。
@@ -15,9 +15,9 @@ import { promises as fs } from 'node:fs'
 import { dirname } from 'node:path'
 import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
-import type { BrowserChannel } from '@fizz/contracts'
-import { agentBrowserSessionId } from '@fizz/contracts'
-import { resolveInside } from '@fizz/contracts/workspace'
+import type { BrowserChannel } from '@fizz/workspace/browser-types'
+import { agentBrowserSessionId } from '@fizz/workspace/browser-types'
+import { resolveInside } from '@fizz/workspace/workspace'
 import {
   browserSessions,
   ensureBrowserSession,

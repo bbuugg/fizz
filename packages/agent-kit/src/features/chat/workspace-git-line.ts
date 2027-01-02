@@ -20,7 +20,7 @@
  * 写一句「非 git 仓库」只是在每一条会话行上重复一句否定（用户要的是「不是仓库就别显示」）。
  * 那一行的第三格高度仍然钉死（见 `AgentSidebar`），所以少一句话不会让整列错位。
  */
-import type { AgentWorkspace } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 
 /** 侧栏探测到的、**项目级**的 git 事实 */
 export type WorkspaceGitInfo =

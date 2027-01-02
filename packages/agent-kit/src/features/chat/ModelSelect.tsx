@@ -10,13 +10,8 @@
  * 控件本身（分组 / 齿轮 / 手机拍平 / 勾选）全在 `ModelPicker` 里，定时任务表单复用的
  * 就是同一份 —— 那边没有 `AgentApp`，只多了一层局部状态。
  */
-import {
-  DEFAULT_CONTEXT_WINDOW,
-  isContainerWorkspace,
-  isRemoteWorkspace,
-  resolveContextWindow,
-  resolveEffectiveContextWindow,
-} from '@fizz/contracts/types'
+import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow, resolveEffectiveContextWindow } from '@fizz/workspace/model-settings'
+import { isContainerWorkspace, isRemoteWorkspace } from '@fizz/workspace/workspace-types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { ReasoningEffortPanel } from '@fizz/agent-kit/features/chat/ReasoningEffortPanel'

@@ -1,7 +1,7 @@
 /** Magpie 网关插件：进程操作串行，下载登记宿主后台任务，配置密钥只留在服务端。 */
 import type { Context, PluginObject } from '@fizz/plugin-sdk/server'
 import type { RpcHandlers } from '@fizz/plugin-sdk/rpc'
-import type { AiModelEntry } from '@fizz/contracts'
+import type { AiModelEntry } from '@fizz/workspace/model-settings'
 import { messages } from '../locales'
 import type { InstallProgress, MagpieSettings, Methods, StatusInfo, UpdateInfo } from '../shared/types'
 import { binaryVersion, compareVersions, dataBinaryDir, latestRelease, resolveBinary } from './binary'

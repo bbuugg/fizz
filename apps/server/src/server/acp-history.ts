@@ -8,8 +8,8 @@
  * 不能放进 `packages/acp`：ACP 层不能反向依赖 contracts（见 `scripts/check-boundaries.mjs`），
  * 所以由调用方在构造 `runAcpAgent` 的历史时归一化。
  */
-import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import { quotesToPlainText } from '@fizz/agent/quote-pointer'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 
 export function acpHistory(messages: AgentChatMessage[]): AgentChatMessage[] {
   return messages.map((message) => {

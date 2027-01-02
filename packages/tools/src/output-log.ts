@@ -33,7 +33,7 @@
  * - 保留 30 份 / 24 小时，落盘时顺手清旧的（尽力而为，失败不影响使用）。
  */
 import { randomBytes } from 'node:crypto'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 
 /**
  * 单个工具结果回给模型的字符预算（也是命令输出落盘的触发阈值）。

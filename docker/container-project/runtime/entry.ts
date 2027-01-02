@@ -31,19 +31,19 @@ export { buildAskFollowupTool, ASK_FOLLOWUP_TOOL } from '@fizz/tools'
 export { filterToolSet } from '@fizz/tools'
 
 /** 工具白名单（宿主与容器**共用一份**，避免两边名单漂移） */
-export { CONTAINER_AGENT_TOOL_KEYS } from '@fizz/contracts/types'
+export { CONTAINER_AGENT_TOOL_KEYS } from '@fizz/workspace/container-types'
 
 /** 窗口下限与解析工具；主轮窗口由宿主解析，通过控制端点更新容器活值。 */
-export { resolveContextWindow, MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
+export { resolveContextWindow, MIN_CONTEXT_WINDOW } from '@fizz/workspace/model-settings'
 
 /** 上下文窗口没配时的兜底值（与 `runAgent` 同源） */
 export { defaultContextWindowFromEnv } from '@fizz/agent'
 
 /** 容器内协议版本（宿主握手时比对） */
-export { CONTAINER_PROTOCOL_VERSION } from '@fizz/contracts/types'
+export { CONTAINER_PROTOCOL_VERSION } from '@fizz/workspace/container-types'
 
 /** 只内联容器支持的增强模块；上下文由宿主读取后注入，不能在容器重复装配。 */
 export { default as agentEnhancementsPlugin } from '../../../plugins/agent-enhancements/src/container'
 
 /** 受信任宿主通道携带原生历史，不能经过浏览器 JSON 投影。 */
-export { decodeConversationHistory } from '@fizz/contracts'
+export { decodeConversationHistory } from '@fizz/workspace/native-history'

@@ -7,7 +7,7 @@ import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, opendir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { TriggerRunLog, TriggerRunLogPage, TriggerRunPage, TriggerRunRecord, TriggerRunSummary } from '@fizz/contracts/types'
+import type { TriggerRunLog, TriggerRunLogPage, TriggerRunPage, TriggerRunRecord, TriggerRunSummary } from './trigger-types'
 
 export const TRIGGER_RUN_MAX_BYTES = 10 * 1024 * 1024
 const MAX_PENDING_BYTES = 256 * 1024

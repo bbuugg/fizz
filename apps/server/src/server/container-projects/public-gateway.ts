@@ -39,7 +39,7 @@ import { createServer, request, type IncomingMessage, type Server, type ServerRe
 import { connect as netConnect, isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import type { Duplex } from 'node:stream'
-import { PREVIEW_KEY_QUERY } from '@fizz/contracts/types'
+import { PREVIEW_KEY_QUERY } from '@fizz/workspace/container-types'
 import { appLog } from '@fizz/workspace'
 import { matchPublicDomain } from './public-host'
 import {

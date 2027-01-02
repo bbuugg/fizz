@@ -62,7 +62,7 @@ import {
   ShieldAlert
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { PREVIEW_KEY_QUERY, type ContainerProjectsSnapshot } from '@fizz/contracts/types'
+import { PREVIEW_KEY_QUERY, type ContainerProjectsSnapshot } from '@fizz/workspace/container-types'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { Button } from '@fizz/ui/button'
 import { Label } from '@fizz/ui/label'

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { splitSpeechChunks, splitSpeechSentences, TtsPlaybackController, synthesizeTtsAudio, type TtsSpeakOptions } from './tts'
 
-import type { TtsProviderInfo, TtsSynthesizeInput, TtsSynthesizeResult } from '@fizz/contracts'
+import type { TtsProviderInfo, TtsSynthesizeInput, TtsSynthesizeResult } from '@fizz/plugin/tts'
 
 const provider: TtsProviderInfo = {
   id: 'test', name: 'Test', configured: true, pluginId: 'test', pluginName: 'Test', settings: [],

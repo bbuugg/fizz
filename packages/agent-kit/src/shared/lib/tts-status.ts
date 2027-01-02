@@ -5,7 +5,7 @@
  * 语音输出入口共用一份清单，避免各自重复请求。
  */
 import { useEffect, useSyncExternalStore } from 'react'
-import type { TtsProvidersResult } from '@fizz/contracts'
+import type { TtsProvidersResult } from '@fizz/plugin/tts'
 import { createApi } from '@fizz/agent-client/api'
 import { loadConnection } from '@fizz/agent-client/web-host'
 

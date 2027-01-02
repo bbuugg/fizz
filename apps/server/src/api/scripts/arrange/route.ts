@@ -2,7 +2,7 @@
  * 拖拽重排（脚本分组顺序 + 脚本归属）。
  * POST /api/scripts/arrange  body `ScriptArrangeInput` → `{ groups, scripts }`
  */
-import type { ScriptArrangeInput } from '@fizz/contracts/types'
+import type { ScriptArrangeInput } from '@fizz/workspace/script-types'
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

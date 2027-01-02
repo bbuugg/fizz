@@ -1,5 +1,5 @@
 import type { Request, Response } from 'playwright'
-import type { BrowserNetworkBody, BrowserNetworkDetail } from '@fizz/contracts'
+import type { BrowserNetworkBody, BrowserNetworkDetail } from '@fizz/workspace/browser-types'
 
 const limit = 512 * 1024
 const sensitive =

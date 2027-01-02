@@ -13,7 +13,7 @@
 import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
-import type { BrowserClientMessage, BrowserEvent } from '@fizz/contracts'
+import type { BrowserClientMessage, BrowserEvent } from '@fizz/workspace/browser-types'
 import { attachSocketHeartbeat, rejectSocket } from './lib/ws'
 import { verifyWsToken } from './auth'
 import {

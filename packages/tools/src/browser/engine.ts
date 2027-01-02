@@ -12,24 +12,8 @@
  */
 import { createServer as createNetServer } from 'node:net'
 import type { Browser, BrowserContext, CDPSession, Page } from 'playwright'
-import type {
-  BrowserChannel,
-  BrowserFrame,
-  BrowserCommand,
-  BrowserControl,
-  BrowserDisplay,
-  BrowserResult,
-  BrowserBox,
-  BrowserSessionState,
-  BrowserViewportMode
-} from '@fizz/contracts'
-import {
-  DEFAULT_BROWSER_VIEWPORT,
-  MOBILE_PLATFORM,
-  browserUserAgent,
-  browserViewportPreset,
-  type BrowserViewportPreset
-} from '@fizz/contracts'
+import type { BrowserChannel, BrowserFrame, BrowserCommand, BrowserControl, BrowserDisplay, BrowserResult, BrowserBox, BrowserSessionState, BrowserViewportMode } from '@fizz/workspace/browser-types'
+import { DEFAULT_BROWSER_VIEWPORT, MOBILE_PLATFORM, browserUserAgent, browserViewportPreset, type BrowserViewportPreset } from '@fizz/workspace/browser-types'
 import { nextButtonsMask, toCdpCommand } from './input'
 import { launchAttempts, type LaunchAttempt } from './resolver'
 import {
@@ -61,7 +45,8 @@ import { CLIPBOARD_BINDING, CLIPBOARD_INIT_SCRIPT, clipboardPayloadOf } from './
 // ---------------------------------------------------------------------------
 
 /** 推给渲染端的事件（自带 sessionId，便于路由） */
-export type BrowserEvent = import('@fizz/contracts').BrowserEvent
+import type { BrowserEvent } from '@fizz/workspace/browser-types'
+export type { BrowserEvent } from '@fizz/workspace/browser-types'
 
 type BrowserSubscriber = (event: BrowserEvent) => void
 
@@ -1312,7 +1297,7 @@ export class BrowserSession {
   }
 
   async dispatchInput(
-    input: import('@fizz/contracts').BrowserInputEvent,
+    input: import('@fizz/workspace/browser-types').BrowserInputEvent,
     tab?: number
   ): Promise<void> {
     const page = this.resolvePage(tab)

@@ -3,8 +3,8 @@
  * 进程内快照仅用于兼容尚未迁入的旧会话，不能覆盖多 Agent 的应用时间线。
  * 跑动中的读取配合 chat-run 帧日志恢复当前轮，不为读历史 teardown Agent。
  */
-import type { AgentChatMessage } from '@fizz/contracts/types'
-import { ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import { ERROR_TEXT_PREFIX } from '@fizz/workspace/message-types'
 import type { AcpTranscriptResult } from '@fizz/acp'
 import type { ChatRunSummary } from '@fizz/agent'
 import { acpTranscripts, domain } from './state'

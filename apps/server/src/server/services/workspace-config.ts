@@ -10,17 +10,8 @@
  */
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import {
-  MAX_APPROVED_COMMANDS,
-  MAX_APPROVED_COMMAND_LENGTH,
-  WORKSPACE_CONFIG_DIR,
-  WORKSPACE_CONFIG_FILE,
-  createEmptyWorkspaceConfig,
-  normalizeWorkspaceConfig,
-  type WorkspaceConfig,
-  type WorkspaceConfigSnapshot
-} from '@fizz/contracts/workspace-config'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import { MAX_APPROVED_COMMANDS, MAX_APPROVED_COMMAND_LENGTH, WORKSPACE_CONFIG_DIR, WORKSPACE_CONFIG_FILE, createEmptyWorkspaceConfig, normalizeWorkspaceConfig, type WorkspaceConfig, type WorkspaceConfigSnapshot } from '@fizz/workspace/workspace-config'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 
 /** 隐藏目录自带一份 .gitignore，配置属于本地环境数据，不该被提交 */
 const GITIGNORE_CONTENT = '# Fizz 工作区配置（本地环境数据，不入版本库）\n*\n'

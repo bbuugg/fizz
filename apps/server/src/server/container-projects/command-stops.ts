@@ -1,4 +1,4 @@
-import type { AgentStreamEvent } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
 
 /**
  * 同步维护宿主的单任务停止表。

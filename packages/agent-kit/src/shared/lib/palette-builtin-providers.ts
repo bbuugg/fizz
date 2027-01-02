@@ -1,6 +1,7 @@
 /** 主机 / 脚本接入与插件相同的 Provider 搜索协议；仍复用宿主现有执行入口。 */
-import type { HostConfig, HostGroup, ScriptEntry, ScriptGroup } from '@fizz/contracts/types'
-import type { PaletteItem } from '@fizz/contracts'
+import type { HostConfig, HostGroup } from '@fizz/workspace/host-types'
+import type { ScriptEntry, ScriptGroup } from '@fizz/workspace/script-types'
+import type { PaletteItem } from '@fizz/plugin/plugin-palette'
 import { hostPaletteFields } from '@fizz/agent-kit/features/hosts/host-format'
 import { hostPaletteSections } from '@fizz/agent-kit/features/hosts/host-palette-sections'
 import { scriptSections } from '@fizz/agent-kit/features/scripts/script-sections'

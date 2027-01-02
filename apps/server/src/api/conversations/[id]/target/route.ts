@@ -7,12 +7,7 @@
  */
 import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/workspace'
 import { setAcpSessionModel } from '@fizz/acp'
-import {
-  agentBrowserSessionId,
-  DEFAULT_BROWSER_SETTINGS,
-  normalizeBrowserSettings,
-  type BrowserSettings
-} from '@fizz/contracts'
+import { agentBrowserSessionId, DEFAULT_BROWSER_SETTINGS, normalizeBrowserSettings, type BrowserSettings } from '@fizz/workspace/browser-types'
 import { browserSessions } from '@fizz/tools'
 import { recoveryVersion } from '@/lib/server/conversation-create-fields'
 import { domain } from '@/lib/server/state'

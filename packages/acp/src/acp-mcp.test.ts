@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { spawn } from 'node:child_process'
 import type { AcpConnection, AcpMcpServer, AcpTurnSource } from './protocol/types'
 import type { RunAcpAgentOptions } from './acp'
-import type { AgentStreamEvent } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
 import { ManualTurnSource } from './protocol/manual'
 
 const mock = vi.hoisted(() => ({ connection: null as unknown as AcpConnection }))

@@ -17,7 +17,7 @@
  * ⚠️ 这里不读 `app.activeConversationId`、也不发请求：卡片是纯展示，数据由行传进来。
  */
 import { ArrowRightLeft, Cpu, GitBranch } from "lucide-react";
-import type { AgentWorkspace } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";

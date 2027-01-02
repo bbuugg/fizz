@@ -1,6 +1,7 @@
 /** 防回归：单项配置保存不能重置其它用户选择，旧 Agent 与异步迟到请求不得污染当前绑定。全程 mock。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentConversation, AcpConfigOptionState } from '@fizz/contracts/types'
+import type { AgentConversation } from '@fizz/workspace/conversation-types'
+import type { AcpConfigOptionState } from '@fizz/acp/session-types'
 
 const mock = vi.hoisted(() => ({
   conversation: vi.fn(), save: vi.fn(), snapshot: vi.fn(), setOption: vi.fn(), refresh: vi.fn(),

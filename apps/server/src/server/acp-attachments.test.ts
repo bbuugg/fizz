@@ -10,7 +10,7 @@
  * `adapterFor` 一律 mock：不碰真实数据目录（本仓测试边界）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UploadFileRef } from '@fizz/contracts/types'
+import type { UploadFileRef } from '@fizz/workspace/message-types'
 import { acpPromptAttachments } from './acp-attachments'
 
 const get = vi.fn()

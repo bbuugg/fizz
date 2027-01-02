@@ -2,7 +2,7 @@
 // 而真正的改动在 acpContent 里。
 import { describe, expect, it } from 'vitest'
 import { builtinFileDiff } from './file-diff'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 
 const call = (extra: Partial<Extract<AgentMessagePart, { type: 'tool-call' }>>): AgentMessagePart =>
   ({ type: 'tool-call', toolCallId: 't1', toolName: 'edit', input: {}, ...extra }) as AgentMessagePart

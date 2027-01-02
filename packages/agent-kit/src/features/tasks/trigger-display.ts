@@ -5,9 +5,10 @@
  * 必须显示同一套话术，避免两边各写一份后漂开。
  */
 import { CalendarClock, Clock, Timer, type LucideIcon } from 'lucide-react'
-import type { AiModelEntry, TaskTrigger } from '@fizz/contracts/types'
+import type { AiModelEntry } from '@fizz/workspace/model-settings'
+import type { TaskTrigger } from '@fizz/workspace/trigger-types'
 import { t as translate } from '@fizz/i18n'
-import { findModelEntry } from '@fizz/contracts/types'
+import { findModelEntry } from '@fizz/workspace/model-settings'
 import { relativeTime } from '@fizz/agent-kit/shared/lib/relative-time'
 
 /** 「刚触发过」的判定窗口：窗口内的行亮绿点（与侧栏看板同一口径） */

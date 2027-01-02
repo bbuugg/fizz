@@ -31,7 +31,7 @@ var __esmMin = (fn, res, err) => () => {
 		throw err = [e], e;
 	}
 };
-// packages/contracts/src/types.ts
+// packages/workspace/src/model-settings.ts
 /** 按模型 id 找清单里的那一条（找不到返回 undefined，不回退到第一个） */
 function findModelEntry(models, modelId) {
 	if (!modelId) return void 0;
@@ -82,40 +82,10 @@ function modelContextWindow(raw, fallback = DEFAULT_CONTEXT_WINDOW) {
 	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
 	return typeof fallback === "number" && Number.isFinite(fallback) && fallback > 0 ? Math.floor(fallback) : DEFAULT_CONTEXT_WINDOW;
 }
-var DEFAULT_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, DELEGATION_HANDLE_PREFIX, SUBAGENT_META;
-var init_types$1 = __esmMin((() => {
+var DEFAULT_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW;
+var init_model_settings = __esmMin((() => {
 	DEFAULT_CONTEXT_WINDOW = 2e5;
 	MIN_CONTEXT_WINDOW = 2e4;
-	CONTAINER_AGENT_TOOL_KEYS = [
-		"read",
-		"write",
-		"edit",
-		"glob",
-		"grep",
-		"run_command",
-		"skill",
-		"web_fetch",
-		"ask"
-	];
-	CONTAINER_PROTOCOL_VERSION = 9;
-	DELEGATION_HANDLE_PREFIX = "[Delegated: ";
-	SUBAGENT_META = {
-		explorer: {
-			name: "侦察",
-			hint: "只读：定位符号、查找用法并汇总。",
-			defaultMaxSteps: 80
-		},
-		reviewer: {
-			name: "审查",
-			hint: "只读：检查改动并列出问题。",
-			defaultMaxSteps: 80
-		},
-		image_reader: {
-			name: "读图",
-			hint: "只读：把图片交给视觉模型，换回图中信息。需要能读图的模型。",
-			defaultMaxSteps: 4
-		}
-	};
 }));
 // packages/agent/src/context.ts
 /**
@@ -315,7 +285,7 @@ function defaultContextWindowFromEnv() {
 }
 var ESTIMATED_IMAGE_TOKENS;
 var init_context$1 = __esmMin((() => {
-	init_types$1();
+	init_model_settings();
 	ESTIMATED_IMAGE_TOKENS = 1200;
 }));
 // packages/plugin/src/logger.ts
@@ -1796,8 +1766,18 @@ function defineTool(definition) {
 	};
 }
 var init_tool_definition = __esmMin((() => {}));
+// packages/plugin/src/plugin-data.ts
+var init_plugin_data = __esmMin((() => {}));
+// packages/plugin/src/plugin-palette.ts
+var init_plugin_palette = __esmMin((() => {}));
+// packages/plugin/src/speech.ts
+var init_speech = __esmMin((() => {}));
+// packages/plugin/src/tts.ts
+var init_tts = __esmMin((() => {}));
+// packages/plugin/src/paths.ts
+var init_paths = __esmMin((() => {}));
 // packages/plugin/src/index.ts
-var init_src$2 = __esmMin((() => {
+var init_src$1 = __esmMin((() => {
 	init_logger();
 	init_call_context();
 	init_trace$1();
@@ -1817,8 +1797,13 @@ var init_src$2 = __esmMin((() => {
 	init_tts$1();
 	init_hooks();
 	init_tool_definition();
+	init_plugin_data();
+	init_plugin_palette();
+	init_speech();
+	init_tts();
+	init_paths();
 }));
-// packages/contracts/src/quote-pointer.ts
+// packages/agent/src/quote-pointer.ts
 function unescapeLabel(text) {
 	return text.replace(/\\(.)/g, "$1");
 }
@@ -1875,197 +1860,7 @@ var init_quote_pointer = __esmMin((() => {
 	QUOTE_LINK_PATHS = ["/fizz-quote?", "./fizz-quote?"];
 	QUOTE_LINK = /\[((?:\\[\s\S]|[^\\\]])*)\]\((\/fizz-quote\?[^()\s]*|\.\/fizz-quote\?[^()\s]*)\)/g;
 }));
-// packages/contracts/src/workspace-config.ts
-var init_workspace_config = __esmMin((() => {}));
-// packages/contracts/src/api.ts
-/**
-* 取生效的「模型请求重试次数上限」。
-*
-* `0 = 不限制`（返回 `Infinity`，一直重试）；其余按非负整数四舍五入。
-* 缺省 = `DEFAULT_MAX_RETRIES`。只对**可重试的请求错误**（网络中断 / 上游空响应）生效，见 @fizz/agent。
-*/
-function resolveMaxRetries(override) {
-	const rounded = Math.max(0, Math.round(override ?? 2));
-	return rounded === 0 ? Number.POSITIVE_INFINITY : rounded;
-}
-/**
-* 收敛「工具调用并发数」：非数字 / 越界一律夹到 [1, 10]，缺省 = 3。
-*
-* 这是**每步**的上限，不是一轮对话的总工具数：模型一步返回 20 个 tool-call 时，
-* 服务端也只会同时跑这么多个，其余排队。
-*/
-function resolveToolCallConcurrency(override) {
-	return Math.min(10, Math.max(1, typeof override === "number" && Number.isFinite(override) ? Math.round(override) : 3));
-}
-/**
-* 运行中插话把一轮助手回复切成多段时，**后继各段**的落盘 id。
-*
-* 以「那条插话 user 消息的 id」为键、而不是用序号，是刻意的：插话消息的 id 两端本来就
-* 共享 —— 服务端在 `POST /api/chat/steer` 里生成，客户端从响应体与随后的 `user-injected`
-* 事件里各拿到一次。用序号的话两端还得对「哪些边界产出了非空段」达成一致（服务端遇到
-* 空段会跳过不落盘），一次错位后面全错；用 id 作键则每段各算各的，天然对齐。
-*
-* ⚠️ **两端必须调同一个函数**（服务端落盘 = `chat-turn.ts` 的 persistAssistant，
-* 客户端建占位 = `conversation.ts` 的 `user-injected` 分支），否则插话轮次照样重挂载。
-*/
-function assistantSliceId(baseId, steerMessageId) {
-	return `${baseId}-s@${steerMessageId}`;
-}
-var UPLOAD_EXT_BY_MIME;
-var init_api = __esmMin((() => {
-	UPLOAD_EXT_BY_MIME = {
-		"image/png": "png",
-		"image/jpeg": "jpg",
-		"image/webp": "webp",
-		"image/gif": "gif",
-		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-		"text/plain": "txt",
-		"text/markdown": "md",
-		"text/csv": "csv",
-		"application/json": "json"
-	};
-	new Set(Object.keys(UPLOAD_EXT_BY_MIME));
-}));
-// packages/contracts/src/archive.ts
-var init_archive = __esmMin((() => {}));
-// packages/contracts/src/plugin-data.ts
-var init_plugin_data = __esmMin((() => {}));
-// packages/contracts/src/browser.ts
-function isToolContentOutput(value) {
-	if (!value || typeof value !== "object") return false;
-	const raw = value;
-	if (raw.type !== "tool-content" || !Array.isArray(raw.content)) return false;
-	return raw.content.every((part) => {
-		if (!part || typeof part !== "object") return false;
-		const p = part;
-		if (p.type === "text") return typeof p.text === "string";
-		if (p.type === "image" || p.type === "audio") return typeof p.data === "string" && typeof p.mimeType === "string";
-		return false;
-	});
-}
-/** 取预设；传入未知值时回退到默认，别让一个坏值把会话搞崩 */
-function browserViewportPreset(mode) {
-	return BROWSER_VIEWPORT_PRESETS[mode ?? "desktop"] ?? BROWSER_VIEWPORT_PRESETS.desktop;
-}
-/**
-* UA 必须跟视口预设一起切。
-*
-* 光切视口只能让**响应式**的那部分跟着变；站点按 UA 分流的那部分（`m.xxx` 跳转、
-* 服务端按 UA 出模板）在下次请求前一直是老样子 —— 「视口是 PC、页面却是手机」最常见
-* 的来源就是这里。所以两个预设各自带一份 UA。
-*
-* 桌面 UA 用宿主浏览器**自己报的那份**（版本号真实、与 Sec-CH-UA 自洽）；
-* 手机 UA 只把平台段换成 Android，**Chrome 版本号沿用桌面 UA 的** —— 写死版本号
-* 迟早会和浏览器真实版本对不上，而那些做指纹一致性校验的站点就吃这一套。
-*/
-function browserUserAgent(mode, actualDesktopUa) {
-	const desktop = (actualDesktopUa.trim() || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36").replace(/HeadlessChrome/g, "Chrome");
-	if (mode !== "mobile") return desktop;
-	return `Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${/Chrome\/([\d.]+)/.exec(desktop)?.[1] ?? "131.0.0.0"} Mobile Safari/537.36`;
-}
-var BROWSER_UPLOAD_CHUNK_BYTES, BROWSER_DOWNLOAD_CHUNK_BYTES, BROWSER_DOWNLOAD_MAX_BYTES, BROWSER_VIEWPORT_PRESETS, DEFAULT_BROWSER_VIEWPORT, MOBILE_PLATFORM, init_browser = __esmMin((() => {
-	BROWSER_UPLOAD_CHUNK_BYTES = 1048576;
-	BROWSER_DOWNLOAD_CHUNK_BYTES = 1048576;
-	BROWSER_DOWNLOAD_MAX_BYTES = 268435456;
-	BROWSER_VIEWPORT_PRESETS = {
-		desktop: {
-			mode: "desktop",
-			label: "PC",
-			width: 1280,
-			height: 800,
-			dpr: 1
-		},
-		mobile: {
-			mode: "mobile",
-			label: "手机",
-			width: 390,
-			height: 844,
-			dpr: 2
-		}
-	};
-	DEFAULT_BROWSER_VIEWPORT = "desktop";
-	MOBILE_PLATFORM = "Linux armv8l";
-})), PREF_KEYS, DEFAULT_LOOP_GUARD;
-var init_prefs = __esmMin((() => {
-	init_api();
-	PREF_KEYS = [
-		"fizz.web.permissionMode",
-		"fizz.web.sandboxMode",
-		"fizz.web.confirmTimeout",
-		"fizz.web.backgroundHardTimeout",
-		"fizz.web.maxRetries",
-		"fizz.web.maxSteps",
-		"fizz.web.loopGuard",
-		"fizz.web.toolCallConcurrency",
-		"fizz.web.compactionMaxOutputTokens",
-		"fizz.web.subagentIdleTimeout",
-		"fizz.web.pluginRpcTimeout",
-		"fizz.web.containerWakeTimeout",
-		"fizz.web.containerImages",
-		"fizz.web.tokenTtl",
-		"fizz.web.authCaptcha",
-		"fizz.web.loginRateLimit",
-		"fizz.web.loginRateMax",
-		"fizz.web.loginRateWindowSec",
-		"fizz.web.browserBookmarks",
-		"fizz.web.browserPanels",
-		"fizz.web.modelFavorites",
-		"fizz.agent.terminalShell",
-		"fizz.agent.worktreeRoot",
-		"fizz.agent.projectsRoot",
-		"fizz.web.terminalCopyOnSelect",
-		"fizz.web.terminalPasteOnRightClick",
-		"fizz.web.terminalCommandPrediction",
-		"fizz.web.terminalCommandHistory",
-		"fizz.web.terminalScrollback",
-		"fizz.web.gitTreeView",
-		"fizz.web.fsShowIgnored",
-		"fizz.web.editorWordWrap",
-		"fizz.web.fileOpenerDefaults",
-		"fizz.web.editorLineNumbers",
-		"fizz.file-manager.view",
-		"fizz.file-manager.show-hidden",
-		"fizz.web.notify",
-		"fizz.web.notifySound",
-		"fizz.web.notifyStyle",
-		"fizz.web.notifyTiming",
-		"fizz.web.notifyVolume",
-		"fizz.web.notifyDone",
-		"fizz.web.notifyWait",
-		"fizz.web.notifyError",
-		"fizz.web.voiceSilenceTimeout",
-		"fizz.web.voiceLanguage",
-		"fizz.agent.speechProvider",
-		"fizz.agent.ttsAutoPlay",
-		"fizz.agent.ttsProvider",
-		"fizz.agent.ttsPrefetchCount",
-		"fizz.agent.ttsTimeout"
-	];
-	DEFAULT_LOOP_GUARD = {
-		enabled: true,
-		warn: 5,
-		stop: 8,
-		cycles: true,
-		text: true
-	};
-	JSON.stringify(DEFAULT_LOOP_GUARD);
-	new Set(PREF_KEYS);
-}));
-// packages/contracts/src/speech.ts
-var init_speech = __esmMin((() => {}));
-// packages/contracts/src/tts.ts
-var init_tts = __esmMin((() => {}));
-// packages/contracts/src/container-public.ts
-var init_container_public = __esmMin((() => {}));
-// packages/contracts/src/docker-connection.ts
-var init_docker_connection = __esmMin((() => {}));
-// packages/contracts/src/language.ts
-var init_language = __esmMin((() => {}));
-// packages/contracts/src/paste-block.ts
-var init_paste_block = __esmMin((() => {}));
-// packages/contracts/src/plugin-palette.ts
-var init_plugin_palette = __esmMin((() => {}));
-// packages/contracts/src/native-history.ts
+// packages/workspace/src/native-history.ts
 function object(value) {
 	return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -2217,23 +2012,62 @@ var init_native_history = __esmMin((() => {
 	NATIVE_HISTORY = Symbol.for("fizz.native-history.v1");
 	NATIVE_SESSION = Symbol.for("fizz.native-session.v2");
 }));
-// packages/contracts/src/index.ts
-var init_src$1 = __esmMin((() => {
-	init_types$1();
-	init_workspace_config();
-	init_api();
-	init_archive();
-	init_plugin_data();
-	init_browser();
-	init_prefs();
-	init_speech();
-	init_tts();
-	init_container_public();
-	init_docker_connection();
-	init_language();
-	init_paste_block();
-	init_plugin_palette();
-	init_native_history();
+// packages/workspace/src/browser-types.ts
+function isToolContentOutput(value) {
+	if (!value || typeof value !== "object") return false;
+	const raw = value;
+	if (raw.type !== "tool-content" || !Array.isArray(raw.content)) return false;
+	return raw.content.every((part) => {
+		if (!part || typeof part !== "object") return false;
+		const p = part;
+		if (p.type === "text") return typeof p.text === "string";
+		if (p.type === "image" || p.type === "audio") return typeof p.data === "string" && typeof p.mimeType === "string";
+		return false;
+	});
+}
+/** 取预设；传入未知值时回退到默认，别让一个坏值把会话搞崩 */
+function browserViewportPreset(mode) {
+	return BROWSER_VIEWPORT_PRESETS[mode ?? "desktop"] ?? BROWSER_VIEWPORT_PRESETS.desktop;
+}
+/**
+* UA 必须跟视口预设一起切。
+*
+* 光切视口只能让**响应式**的那部分跟着变；站点按 UA 分流的那部分（`m.xxx` 跳转、
+* 服务端按 UA 出模板）在下次请求前一直是老样子 —— 「视口是 PC、页面却是手机」最常见
+* 的来源就是这里。所以两个预设各自带一份 UA。
+*
+* 桌面 UA 用宿主浏览器**自己报的那份**（版本号真实、与 Sec-CH-UA 自洽）；
+* 手机 UA 只把平台段换成 Android，**Chrome 版本号沿用桌面 UA 的** —— 写死版本号
+* 迟早会和浏览器真实版本对不上，而那些做指纹一致性校验的站点就吃这一套。
+*/
+function browserUserAgent(mode, actualDesktopUa) {
+	const desktop = (actualDesktopUa.trim() || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36").replace(/HeadlessChrome/g, "Chrome");
+	if (mode !== "mobile") return desktop;
+	return `Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${/Chrome\/([\d.]+)/.exec(desktop)?.[1] ?? "131.0.0.0"} Mobile Safari/537.36`;
+}
+var BROWSER_UPLOAD_CHUNK_BYTES, BROWSER_DOWNLOAD_CHUNK_BYTES, BROWSER_DOWNLOAD_MAX_BYTES, BROWSER_VIEWPORT_PRESETS, DEFAULT_BROWSER_VIEWPORT, MOBILE_PLATFORM;
+var init_browser_types = __esmMin((() => {
+	BROWSER_UPLOAD_CHUNK_BYTES = 1048576;
+	BROWSER_DOWNLOAD_CHUNK_BYTES = 1048576;
+	BROWSER_DOWNLOAD_MAX_BYTES = 268435456;
+	BROWSER_VIEWPORT_PRESETS = {
+		desktop: {
+			mode: "desktop",
+			label: "PC",
+			width: 1280,
+			height: 800,
+			dpr: 1
+		},
+		mobile: {
+			mode: "mobile",
+			label: "手机",
+			width: 390,
+			height: 844,
+			dpr: 2
+		}
+	};
+	DEFAULT_BROWSER_VIEWPORT = "desktop";
+	MOBILE_PLATFORM = "Linux armv8l";
 }));
 // packages/agent/src/step-context.ts
 /** SDK 会把 prepareStep 返回的消息带到下一步。压缩、断点和插话处理之前先撤掉临时提醒。 */
@@ -2753,7 +2587,8 @@ async function toModelMessageGroups(history, opts) {
 var COMPACTION_MARKER, sources, projectedNativeSource, summaries, projectedSummary, MAX_STRUCTURED_OUTPUT_CHARS, MAX_INLINE_TOTAL_BYTES, MAX_ATTACHMENT_TEXT_CHARS;
 var init_model_messages = __esmMin((() => {
 	init_quote_pointer();
-	init_src$1();
+	init_native_history();
+	init_browser_types();
 	init_step_context();
 	COMPACTION_MARKER = "[Compacted conversation history]";
 	sources = /* @__PURE__ */ new WeakMap();
@@ -2777,7 +2612,7 @@ var init_model_messages = __esmMin((() => {
 * 代价是 WSL 只列「默认发行版」一项，不逐个发行版展开。
 */
 init_context$1();
-init_src$2();
+init_src$1();
 init_model_messages();
 /**
 * 是不是一个真实存在的**文件**（目录同名的要排除掉，spawn 它只会报错）。
@@ -2911,7 +2746,7 @@ function commandShellPath(options = {}) {
 	}
 	return findPwsh() ?? "powershell.exe";
 }
-// packages/contracts/src/workspace.ts
+// packages/workspace/src/workspace.ts
 /**
 * 工作区路径安全与忽略规则。
 *
@@ -4906,7 +4741,7 @@ async function startManagedCommand(command, cwd, opts = {}) {
 	};
 }
 // packages/tools/src/tools.ts
-init_src$2();
+init_src$1();
 /** 转后台后 tool result 的尾巴输出上限（避免把长日志又塞回模型上下文） */
 var DETACHED_OUTPUT_TAIL = 4e3;
 function formatDetachedOutput(reason, taskId, timeoutMs, output) {
@@ -5578,7 +5413,7 @@ function historyEvidence(history, filter) {
 	return entries;
 }
 // packages/tools/src/ask-followup.ts
-init_src$2();
+init_src$1();
 /** 工具名：模型用它向用户提问（对应工具定义里的 `name`） */
 var ASK_FOLLOWUP_TOOL = "ask";
 [
@@ -6002,7 +5837,7 @@ function pageErrorMessage(err) {
 	return stripAnsi(err instanceof Error ? err.message : String(err)).trim();
 }
 // packages/tools/src/web-fetch.ts
-init_src$2();
+init_src$1();
 /**
 * 返回 Markdown 的正文默认上限（字符）。
 *
@@ -6520,7 +6355,7 @@ async function networkBody(res) {
 // packages/tools/src/browser/panel.ts
 /** 保持 Node 的 lib 边界，DOM 脚本与 web-fetch 一样只在页面上下文求值。 */
 /** 面板可请求的固定页面操作。页面脚本只在 Playwright 里执行，不接受客户端脚本。 */
-init_src$1();
+init_browser_types();
 function publicUrl(value) {
 	try {
 		const url = new URL(value);
@@ -7119,7 +6954,7 @@ function clipboardPayloadOf(raw) {
 * 本模块刻意与 Electron / 具体宿主解耦（依赖经 `setBrowserProfilesRoot` /
 * `setBrowserChannelResolver` 注入），可被纯 Node 验证脚本直接跑。
 */
-init_src$1();
+init_browser_types();
 async function loadChromium() {
 	return (await import("playwright")).chromium;
 }
@@ -8140,7 +7975,6 @@ var BrowserSessionManager = class {
 };
 var browserSessions = new BrowserSessionManager();
 // packages/tools/src/browser/tools.ts
-init_src$2();
 init_src$1();
 [
 	"Browser automation (Playwright MCP driving the built-in headless browser; the live view is shown on the right):",
@@ -8149,7 +7983,7 @@ init_src$1();
 	"- The browser is real: clicks and typing affect the live page (they may submit forms, place orders, or delete data) — explain before irreversible actions."
 ].join("\n");
 // packages/mcp/src/mcp.ts
-init_src$2();
+init_src$1();
 // packages/mcp/src/history.ts
 /** 一个模型工具，六种只读动作。宿主绑定证据源，参数中没有工作区、会话或路径选择器。 */
 var historyInputSchema = z.strictObject({
@@ -8319,10 +8153,9 @@ function recordLookup(usage, action, result, characters) {
 	}
 }
 // packages/tools/src/browser/playwright-mcp.ts
-init_src$2();
 init_src$1();
 // packages/tools/src/worker-tools.ts
-init_src$2();
+init_src$1();
 [
 	"",
 	"Terminal CLI agent orchestration tools (worker_*) are active in this conversation.",
@@ -8330,8 +8163,31 @@ init_src$2();
 	"- Before starting new workers with `worker_start`, call `worker_list` in the current turn and check `terminalAgents`: if the user already has CLI agents running in terminals of this conversation (including manually launched ones), adopt them with `worker_adopt` instead of spawning duplicate workers of the same agent type.",
 	"Use these tools proactively when the user asks to delegate work to terminal CLI agents or run multiple agents in parallel."
 ].join("\n");
+// packages/tools/src/index.ts
+init_browser_types();
+// packages/workspace/src/turn-limits.ts
+/**
+* 取生效的「模型请求重试次数上限」。
+*
+* `0 = 不限制`（返回 `Infinity`，一直重试）；其余按非负整数四舍五入。
+* 缺省 = `DEFAULT_MAX_RETRIES`。只对**可重试的请求错误**（网络中断 / 上游空响应）生效，见 @fizz/agent。
+*/
+function resolveMaxRetries(override) {
+	const rounded = Math.max(0, Math.round(override ?? 2));
+	return rounded === 0 ? Number.POSITIVE_INFINITY : rounded;
+}
+/**
+* 收敛「工具调用并发数」：非数字 / 越界一律夹到 [1, 10]，缺省 = 3。
+*
+* 这是**每步**的上限，不是一轮对话的总工具数：模型一步返回 20 个 tool-call 时，
+* 服务端也只会同时跑这么多个，其余排队。
+*/
+function resolveToolCallConcurrency(override) {
+	return Math.min(10, Math.max(1, typeof override === "number" && Number.isFinite(override) ? Math.round(override) : 3));
+}
+var init_turn_limits = __esmMin((() => {}));
 // packages/agent/src/prompt.ts
-init_api();
+init_turn_limits();
 /**
 * Agent 单轮对话的最大工具步数（**缺省值**，调用方可用 `RunAgentOptions.maxSteps` 覆盖）。
 *
@@ -8496,7 +8352,7 @@ function buildContainerStartSection(previewPort, autoStart) {
 * priority / origin 的取值都写死为「内置」——覆盖内置工具必须由插件显式调高 priority，
 * 见 `@fizz/plugin` 的 ToolsService 注释。
 */
-init_src$2();
+init_src$1();
 var BUILTIN_ORIGIN = "builtin";
 /**
 * 文件 / 命令工具插件（glob / read / write / run_command …）。
@@ -8683,6 +8539,72 @@ function mergeRawUsage(a, b) {
 		...a.cachedInputTokens !== void 0 || b.cachedInputTokens !== void 0 ? { cachedInputTokens: (a.cachedInputTokens ?? 0) + (b.cachedInputTokens ?? 0) } : {}
 	};
 }
+var PREF_KEYS, DEFAULT_LOOP_GUARD;
+var init_prefs = __esmMin((() => {
+	init_turn_limits();
+	PREF_KEYS = [
+		"fizz.web.permissionMode",
+		"fizz.web.sandboxMode",
+		"fizz.web.confirmTimeout",
+		"fizz.web.backgroundHardTimeout",
+		"fizz.web.maxRetries",
+		"fizz.web.maxSteps",
+		"fizz.web.loopGuard",
+		"fizz.web.toolCallConcurrency",
+		"fizz.web.compactionMaxOutputTokens",
+		"fizz.web.subagentIdleTimeout",
+		"fizz.web.pluginRpcTimeout",
+		"fizz.web.containerWakeTimeout",
+		"fizz.web.containerImages",
+		"fizz.web.tokenTtl",
+		"fizz.web.authCaptcha",
+		"fizz.web.loginRateLimit",
+		"fizz.web.loginRateMax",
+		"fizz.web.loginRateWindowSec",
+		"fizz.web.browserBookmarks",
+		"fizz.web.browserPanels",
+		"fizz.web.modelFavorites",
+		"fizz.agent.terminalShell",
+		"fizz.agent.worktreeRoot",
+		"fizz.agent.projectsRoot",
+		"fizz.web.terminalCopyOnSelect",
+		"fizz.web.terminalPasteOnRightClick",
+		"fizz.web.terminalCommandPrediction",
+		"fizz.web.terminalCommandHistory",
+		"fizz.web.terminalScrollback",
+		"fizz.web.gitTreeView",
+		"fizz.web.fsShowIgnored",
+		"fizz.web.editorWordWrap",
+		"fizz.web.fileOpenerDefaults",
+		"fizz.web.editorLineNumbers",
+		"fizz.file-manager.view",
+		"fizz.file-manager.show-hidden",
+		"fizz.web.notify",
+		"fizz.web.notifySound",
+		"fizz.web.notifyStyle",
+		"fizz.web.notifyTiming",
+		"fizz.web.notifyVolume",
+		"fizz.web.notifyDone",
+		"fizz.web.notifyWait",
+		"fizz.web.notifyError",
+		"fizz.web.voiceSilenceTimeout",
+		"fizz.web.voiceLanguage",
+		"fizz.agent.speechProvider",
+		"fizz.agent.ttsAutoPlay",
+		"fizz.agent.ttsProvider",
+		"fizz.agent.ttsPrefetchCount",
+		"fizz.agent.ttsTimeout"
+	];
+	DEFAULT_LOOP_GUARD = {
+		enabled: true,
+		warn: 5,
+		stop: 8,
+		cycles: true,
+		text: true
+	};
+	JSON.stringify(DEFAULT_LOOP_GUARD);
+	new Set(PREF_KEYS);
+}));
 // packages/agent/src/log.ts
 /** 单个参数 → 可读文本；格式化本身绝不能抛 */
 function textOf(value) {
@@ -8756,7 +8678,7 @@ function fingerprint(value) {
 }
 var LoopGuard;
 var init_loop_guard = __esmMin((() => {
-	init_src$1();
+	init_prefs();
 	init_log();
 	init_step_context();
 	LoopGuard = class {
@@ -8917,6 +8839,8 @@ var init_loop_guard = __esmMin((() => {
 		}
 	};
 }));
+// packages/i18n/src/language.ts
+var init_language = __esmMin((() => {}));
 // packages/i18n/src/dict/common.ts
 var COMMON;
 var init_common = __esmMin((() => {
@@ -13041,7 +12965,7 @@ function getLanguage() {
 }
 var current;
 var init_src = __esmMin((() => {
-	init_src$1();
+	init_language();
 	init_en();
 	current = "zh";
 }));
@@ -13157,6 +13081,61 @@ function limitToolConcurrency(tools, limit) {
 var init_engine = __esmMin((() => {
 	init_stream_lifecycle();
 }));
+// packages/agent/src/types.ts
+init_loop_guard();
+init_engine();
+/**
+* 后台派活（`run_in_background: true` 或手动转后台）交回父模型的**句柄**开头。
+*
+* 前台派活直接返回结论；后台派活的工具结果只是「已在后台运行 + taskId + 结论靠
+* `task_wait` 领」，结论**不在**这一格里。界面据此判断「这一格的输出不是结论」。
+*
+* 常量放契约层是因为两端都要认它：`packages/agent` 造这句话，界面判断这句话。
+*/
+var DELEGATION_HANDLE_PREFIX = "[Delegated: ";
+// packages/workspace/src/subagent-settings.ts
+/**
+* 给 UI 用的展示元数据（名称 + 一句话说明）。
+*
+* ⚠️ 刻意**放在 contracts** 而不是 `packages/agent`：渲染端（web / desktop 共用
+* `@fizz/agent-kit`）不能依赖 `@fizz/agent` —— 那会把引擎 + 整条 provider
+* 依赖链进浏览器产物。agent 侧的真源是 `SUBAGENT_SPECS`，两边新增时同步改。
+*
+* 只含**内置**三项；自定义子智能体的名称在 `SubagentSettings.definitions` 里。
+*/
+var SUBAGENT_META = {
+	explorer: {
+		name: "侦察",
+		hint: "只读：定位符号、查找用法并汇总。",
+		defaultMaxSteps: 80
+	},
+	reviewer: {
+		name: "审查",
+		hint: "只读：检查改动并列出问题。",
+		defaultMaxSteps: 80
+	},
+	image_reader: {
+		name: "读图",
+		hint: "只读：把图片交给视觉模型，换回图中信息。需要能读图的模型。",
+		defaultMaxSteps: 4
+	}
+};
+// packages/workspace/src/message-parts.ts
+/**
+* 运行中插话把一轮助手回复切成多段时，**后继各段**的落盘 id。
+*
+* 以「那条插话 user 消息的 id」为键、而不是用序号，是刻意的：插话消息的 id 两端本来就
+* 共享 —— 服务端在 `POST /api/chat/steer` 里生成，客户端从响应体与随后的 `user-injected`
+* 事件里各拿到一次。用序号的话两端还得对「哪些边界产出了非空段」达成一致（服务端遇到
+* 空段会跳过不落盘），一次错位后面全错；用 id 作键则每段各算各的，天然对齐。
+*
+* ⚠️ **两端必须调同一个函数**（服务端落盘 = `chat-turn.ts` 的 persistAssistant，
+* 客户端建占位 = `conversation.ts` 的 `user-injected` 分支），否则插话轮次照样重挂载。
+*/
+function assistantSliceId(baseId, steerMessageId) {
+	return `${baseId}-s@${steerMessageId}`;
+}
+var init_message_parts = __esmMin((() => {}));
 // packages/plugin/src/config.ts
 var init_config = __esmMin((() => {}));
 // packages/plugin/src/process-wire.ts
@@ -13174,7 +13153,6 @@ var init_process_host = __esmMin((() => {
 	init_resilience();
 })), HOST_ALIAS_PACKAGES;
 var init_loader = __esmMin((() => {
-	init_src$1();
 	init_config();
 	init_process_host();
 	init_resilience();
@@ -13442,7 +13420,7 @@ function piHistory(state, config) {
 }
 var measuredPrefixes;
 var init_pi_history = __esmMin((() => {
-	init_src$1();
+	init_native_history();
 	init_step_context();
 	init_model_messages();
 	measuredPrefixes = /* @__PURE__ */ new WeakMap();
@@ -14418,26 +14396,24 @@ function runPiEngine(opts) {
 }
 var HOST_EXTENSION_PATH;
 var init_pi_engine = __esmMin((() => {
-	init_api();
+	init_message_parts();
 	init_loader();
 	init_pi_history();
 	init_pi_extensions();
 	init_pi_transport();
 	init_pi_runtime();
-	init_src$2();
-	init_engine();
-	init_loop_guard();
+	init_src$1();
 	init_model_messages();
 	init_step_context();
 	init_stream_lifecycle();
 	HOST_EXTENSION_PATH = "<inline:fizz-host>";
 }));
 // packages/agent/src/subagents.ts
-init_src$2();
+init_src$1();
 init_loop_guard();
 init_stream_lifecycle();
 init_engine();
-init_types$1();
+init_model_settings();
 init_log();
 init_pi_engine();
 init_context$1();
@@ -15530,15 +15506,15 @@ If tasks are still running, this call waits for at most 1 minute total (not 1 mi
 }
 // packages/agent/src/agent.ts
 init_context$1();
-init_src$2();
 init_src$1();
+init_native_history();
 init_step_context();
 init_pi_engine();
 init_engine();
 init_loop_guard();
 init_log();
-init_api();
-init_types$1();
+init_turn_limits();
+init_model_settings();
 init_src();
 function describeError(err) {
 	return err instanceof Error ? err.message : String(err);
@@ -16561,8 +16537,7 @@ async function runAgentInternal(opts, callContext) {
 	}
 }
 // packages/agent/src/compaction.ts
-init_src$1();
-init_model_messages();
+init_prefs();
 // packages/agent/src/pi-completion.ts
 init_pi_transport();
 init_pi_runtime();
@@ -16570,6 +16545,38 @@ init_pi_runtime();
 init_resolve_model();
 init_context$1();
 init_log();
+init_quote_pointer();
+// packages/workspace/src/container-types.ts
+/**
+* 容器内 agent 允许使用的工具白名单（**宿主与容器共用一份**）。
+*
+* 只留纯文件读写 / 命令执行 / 网络 / 追问：显式排除 `browser_*`、任何 `mcp__*`（它们的作业面在宿主、不在容器里）。
+*
+* ⚠️ **不要加 `todowrite`**：这张表是给容器入口 `filterToolSet(buildAgentTools(...))` 用的，
+* 而 `todowrite` 由插件（`plugins/todowrite`）单独挂载，并不在 `buildAgentTools` 的产物里
+* （容器入口 `agent-host.mjs` 显式挂同一份插件）。名字写进来会让
+* `filterToolSet` 在每一轮起跑前抛「includeTools 里有不存在的工具：todowrite」。
+*/
+var CONTAINER_AGENT_TOOL_KEYS = [
+	"read",
+	"write",
+	"edit",
+	"glob",
+	"grep",
+	"run_command",
+	"skill",
+	"web_fetch",
+	"ask"
+];
+/**
+* 容器内运行时协议的版本号。
+*
+* 宿主（`apps/server/.../container-projects/turn.ts`）与容器（`docker/container-project/runtime/agent-host.mjs`）
+* 各持**同一份字面值**（容器那份是独立 mjs、没法 import 本包，只能也是字面值），
+* 宿主握手时比对 `/health` 的 `protocolVersion`：不一致直接报「镜像版本与 server 不匹配，
+* 请重建容器」，而不是让帧静默对不上。**改容器内 `/runs` 的请求体或帧形状就把它 +1。**
+*/
+var CONTAINER_PROTOCOL_VERSION = 9;
 // plugins/agent-enhancements/src/hooks.ts
 function onHook(ctx, name, listener) {
 	return ctx.hooks.on(name, (...args) => listener(...args));
@@ -16812,8 +16819,7 @@ var container_default = {
 	}
 };
 // docker/container-project/runtime/entry.ts
-init_types$1();
-init_src$1();
-init_context$1();
+init_model_settings();
 init_native_history();
+init_context$1();
 export { ASK_FOLLOWUP_TOOL, CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW, container_default as agentEnhancementsPlugin, buildAgentTools, buildAskFollowupTool, buildWebFetchTool, decodeConversationHistory, defaultContextWindowFromEnv, filterToolSet, rawToolsPlugin, resolveContextWindow, runAgent };

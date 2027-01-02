@@ -3,7 +3,7 @@
  *
  * ## 为什么这里没有 `resolveInside`
  *
- * 工作区那一套（`@fizz/contracts/workspace` 的 `resolveInside`）把一切路径夹在工作区根
+ * 工作区那一套（`@fizz/workspace/workspace` 的 `resolveInside`）把一切路径夹在工作区根
  * 里面，那是给 Agent 工具用的「越界就 403」。文件管理器是**用户自己的手**——他要翻
  * `~/.ssh`、要删 `/tmp/xxx`、要在 D 盘建目录，夹住就等于这个功能废掉。
  *

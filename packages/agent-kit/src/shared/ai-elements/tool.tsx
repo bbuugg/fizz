@@ -53,7 +53,7 @@ import { Button } from "@fizz/ui/button";
 import type { ComponentProps, ReactNode } from "react";
 import { isValidElement, useEffect, useRef, useState } from "react";
 import { CodeBlock } from "@fizz/agent-kit/shared/ai-elements/code-block";
-import { isToolContentOutput, type ToolContentPart } from "@fizz/contracts";
+import { isToolContentOutput, type ToolContentPart } from "@fizz/workspace/browser-types";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@fizz/ui/tooltip";
 import {

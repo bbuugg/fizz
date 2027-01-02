@@ -2,7 +2,7 @@
  * 接口调试插件的共享类型（服务端半与前端半都用）。
  *
  * 纯类型文件，不依赖任何包 —— 插件服务端半由 jiti 直接执行、前端半由 Vite 打包，
- * 两边都不该为了一份类型去引宿主的 @fizz/contracts。
+ * 两边都不该为了一份类型去引宿主的领域类型包。
  */
 
 export type ApiBodyType = 'none' | 'raw' | 'x-www-form-urlencoded' | 'form-data'

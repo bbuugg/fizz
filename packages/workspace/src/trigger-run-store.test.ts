@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { TriggerRunRecord } from '@fizz/contracts/types'
+import type { TriggerRunRecord } from './trigger-types'
 import { deleteTriggerRun, getTriggerRunLogs, listTriggerRuns, startTriggerRun, TRIGGER_RUN_MAX_BYTES } from './trigger-run-store'
 
 let root: string

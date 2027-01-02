@@ -57,7 +57,6 @@
     "@fizz/agent-client": "*",
     "@fizz/agent-host": "*",
     "@fizz/agent-kit": "*",
-    "@fizz/contracts": "*",
     "@fizz/shells": "*",
     "@fizz/ui": "*",
     "@fizz/ui-tokens": "*",

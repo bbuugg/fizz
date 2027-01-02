@@ -18,22 +18,13 @@
  * （那会在磁盘上凭空长出一个空项目目录），只写兜底位置。
  */
 import { promises as fs, readFileSync } from 'node:fs'
-import { encodeConversationHistory, decodeConversationHistory } from '@fizz/contracts'
+import { encodeConversationHistory, decodeConversationHistory } from './native-history'
 import { join } from 'node:path'
-import type {
-  AcpConfigOptionsState,
-  AcpContextUsage,
-  AcpModesState,
-  AcpPermissionMode,
-  AcpThoughtLevelState,
-  AgentBackend,
-  AgentChatMessage,
-  AgentConversation,
-  AgentWorkspace,
-  ConversationUsage,
-  ConversationAcpBinding,
-  QueuedMessage
-} from '@fizz/contracts/types'
+import type { AcpConfigOptionsState, AcpContextUsage, AcpModesState, AcpPermissionMode, AcpThoughtLevelState } from '@fizz/acp/session-types'
+import type { AgentBackend } from './model-settings'
+import type { AgentChatMessage, QueuedMessage } from './message-types'
+import type { AgentConversation, ConversationUsage, ConversationAcpBinding } from './conversation-types'
+import type { AgentWorkspace } from './workspace-types'
 
 /** 项目内的隐藏数据目录（与工作区配置 `<项目>/.fizz/workspace.json` 同一处） */
 export const FIZZ_DIR = '.fizz'

@@ -8,7 +8,7 @@
  * 失败一律关闭：超时 / 没人答复（无前端）/ 取消 / 拒绝，全部返回 `approved: false`。
  */
 import { randomBytes } from 'node:crypto'
-import type { SshHostKeyCheckEvent, SshHostKeyCheckResolvedEvent } from '@fizz/contracts/types'
+import type { SshHostKeyCheckEvent, SshHostKeyCheckResolvedEvent } from '@fizz/agent/event-types'
 import {
   emitServerEvent,
   pendingHostKeyChecks,

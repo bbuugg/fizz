@@ -12,7 +12,7 @@
  * 默认值与 `DEFAULT_PREFS` 对齐（`normalizePref` 负责夹紧 / 回落），没调过 configure 时
  * 与旧版环境变量缺省行为一致：验证码开、限流开、每 60 秒 10 次、token 30 分钟。
  */
-import { normalizePref, type PrefsSnapshot } from '@fizz/contracts'
+import { normalizePref, type PrefsSnapshot } from '@fizz/workspace/prefs'
 
 export interface AuthSecuritySettings {
   /** JWT 有效期（分钟） */

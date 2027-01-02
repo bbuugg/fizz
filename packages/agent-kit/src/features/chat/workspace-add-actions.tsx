@@ -42,8 +42,9 @@ import type { DirPickerSource } from '@fizz/agent-kit/shared/components/ServerDi
 import { useStateValue } from '@fizz/agent-kit/shared/lib/state-ws'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import type { ContainerProjectsSnapshot, HostConfig } from '@fizz/contracts/types'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { ContainerProjectsSnapshot } from '@fizz/workspace/container-types'
+import type { HostConfig } from '@fizz/workspace/host-types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 
 /**
  * 「选择文件夹…」这条入口的动作 id。

@@ -2,13 +2,9 @@
  * action 层：settings。叶子层 —— action 之间只通过 `get().xxx()` 互相调用，
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  */
-import type { AcpPermissionMode } from "@fizz/contracts/types";
-import {
-  DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
-  MAX_BACKGROUND_HARD_TIMEOUT_MIN,
-  MIN_BACKGROUND_HARD_TIMEOUT_MIN,
-} from "@fizz/contracts";
-import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/api";
+import type { AcpPermissionMode } from "@fizz/acp/session-types";
+import { DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN, MAX_BACKGROUND_HARD_TIMEOUT_MIN, MIN_BACKGROUND_HARD_TIMEOUT_MIN } from "@fizz/workspace/prefs";
+import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/workspace/turn-limits";
 import { saveAcpPermissionMode, savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
   loadCompactionMaxOutputTokens,

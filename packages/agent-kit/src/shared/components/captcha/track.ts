@@ -11,7 +11,7 @@
  * 所以这里按「本次挑战」累加：第一次按下才把 t 归零并清空轨迹，之后每次「松手再拖」
  * 都接着往后记，t 一直以第一次按下为原点。换挑战时 `reset()`。
  */
-import type { CaptchaTrackPoint } from '@fizz/contracts'
+import type { CaptchaTrackPoint } from '@fizz/workspace/captcha-types'
 
 /** 位移 ≥1px 或距上次 ≥30ms 才记一条，免得一次拖动塞几百个点给服务端。 */
 const TRACK_MIN_DX = 1

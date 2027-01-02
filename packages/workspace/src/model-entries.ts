@@ -6,7 +6,7 @@
  *
  * 独立成文件：`store.ts` / `domain.ts` 与数据导入导出 (`transfer.ts`) 共用同一份收敛规则。
  */
-import type { AiModelEntry, AiModelSettings } from '@fizz/contracts/types'
+import type { AiModelEntry, AiModelSettings } from './model-settings'
 
 export function normalizeModelEntries(raw: unknown): AiModelEntry[] {
   if (!Array.isArray(raw)) return []

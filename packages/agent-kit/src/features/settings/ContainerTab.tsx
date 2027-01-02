@@ -49,15 +49,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ContainerPublicSettingsView } from '@fizz/agent-client/api'
-import {
-  CONTAINER_IMAGE_OVERRIDE_ENVS,
-  DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC,
-  MAX_CONTAINER_WAKE_TIMEOUT_SEC,
-  containerImageOverrides,
-  normalizePref,
-  type DockerConnectionSettings,
-  type DockerConnectionView
-} from '@fizz/contracts'
+import { CONTAINER_IMAGE_OVERRIDE_ENVS, DEFAULT_CONTAINER_WAKE_TIMEOUT_SEC, MAX_CONTAINER_WAKE_TIMEOUT_SEC, containerImageOverrides, normalizePref } from '@fizz/workspace/prefs'
+import type { DockerConnectionSettings, DockerConnectionView } from '@fizz/workspace/docker-connection'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
 import {
@@ -69,13 +62,7 @@ import {
   SettingsInlineSubpageHeader,
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
-import {
-  CONTAINER_ENV_IMAGES,
-  type ContainerEnvId,
-  type ContainerImageInfo,
-  type ContainerImagesSnapshot,
-  type ContainerProjectsSnapshot
-} from '@fizz/contracts/types'
+import { CONTAINER_ENV_IMAGES, type ContainerEnvId, type ContainerImageInfo, type ContainerImagesSnapshot, type ContainerProjectsSnapshot } from '@fizz/workspace/container-types'
 import { setPreference, usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'
 import { Badge } from '@fizz/ui/badge'
 import { Button } from '@fizz/ui/button'

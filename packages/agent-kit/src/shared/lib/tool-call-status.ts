@@ -10,7 +10,7 @@
  * `Created file` / `Updated file` / `The file … has been updated` 开头，旧历史里则是
  * 「已写入 / 已应用」（见 `packages/tools` 的 write / edit）。
  */
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 
 /** 工具调用 part 运行时携带的字段（合同类型没声明结果回填字段，与 `parts.ts` 同口径收窄） */
 type ToolCallPart = Extract<AgentMessagePart, { type: 'tool-call' }> & {

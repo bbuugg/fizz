@@ -21,7 +21,7 @@ import {
   workDurationLabel
 } from './turn-step'
 import { applyEvent, ASK_FOLLOWUP_TOOL, toolCardTitle, type ToolCallPart } from './parts'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 
 /** 造一个最小的 tool-call part（只填抬头判定用得上的字段） */
 const call = (toolName: string, extra: Partial<ToolCallPart> = {}): AgentMessagePart =>

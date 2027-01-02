@@ -15,7 +15,7 @@
 import { promises as fs } from 'node:fs'
 import { basename, join } from 'node:path'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 
 /** CRC32 查表（zip 的每个文件都要带校验和，zlib 不直接给，自己算最快） */
 const CRC_TABLE = (() => {

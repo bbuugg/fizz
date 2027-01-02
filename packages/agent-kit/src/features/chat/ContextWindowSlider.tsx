@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Slider } from '@fizz/ui/slider'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import { MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
+import { MIN_CONTEXT_WINDOW } from '@fizz/workspace/model-settings'
 
 export { MIN_CONTEXT_WINDOW }
 const CONTEXT_WINDOW_STEP = 1_000

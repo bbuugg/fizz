@@ -47,7 +47,8 @@ import {
   WorkspaceFileOpenerProvider,
   type WorkspaceFileOpener
 } from '@fizz/agent-kit/features/files/open-file'
-import { SUBAGENT_META, type SubagentDelegation } from '@fizz/contracts/types'
+import { SUBAGENT_META } from '@fizz/workspace/subagent-settings'
+import type { SubagentDelegation } from '@fizz/agent/types'
 import { workDurationLabel } from '@fizz/agent-kit/shared/lib/turn-step'
 import {
   Conversation,
@@ -78,7 +79,7 @@ import {
   quoteFlashAlphaAt,
   quoteFlashLevelOf
 } from '@fizz/agent-kit/shared/lib/quote-flash'
-import type { QuoteMark } from '@fizz/contracts/quote-pointer'
+import type { QuoteMark } from '@fizz/agent/quote-pointer'
 import { MessageFoldStateProvider } from '@fizz/agent-kit/features/chat/message-fold-state'
 import {
   MessageActionRow,
@@ -87,8 +88,8 @@ import {
   type MessageFollowupBridge
 } from '@fizz/agent-kit/features/chat/message-parts'
 import { scheduleTextPause, waitingIndicatorSlot } from '@fizz/agent-kit/shared/lib/waiting-indicator'
-import type { AgentChatMessage } from '@fizz/contracts/types'
-import type { AgentConfirmRequest } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AgentConfirmRequest } from '@fizz/agent/types'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { recoveryStatusText } from '@fizz/agent-kit/shared/lib/stores/slices/conversation'
@@ -1361,7 +1362,7 @@ export interface ChatComposerProps {
    * 会话里默认由 `ChatSurface` 自己的 `revealQuote` 提供（见那边的 `QuoteJumpContext`），
    * 这个 prop 只是给不经 `ChatSurface` 的宿主（工作台等）留的口子。
    */
-  onOpenQuote?: (mark: import('@fizz/contracts/quote-pointer').QuoteMark) => void
+  onOpenQuote?: (mark: import('@fizz/agent/quote-pointer').QuoteMark) => void
   variant?: ChatComposerVariant
   /** 紧凑输入框（初始高度两行）—— 窄面板里的助手用，见 Composer 的 compact */
   compact?: boolean

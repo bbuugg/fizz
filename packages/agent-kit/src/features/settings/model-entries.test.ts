@@ -1,6 +1,6 @@
 /** 防回归：拉取时改展示名不能改上游 id、丢能力设置，或误删上游未返回的模型。 */
 import { describe, expect, it } from 'vitest'
-import type { AiModelEntry } from '@fizz/contracts/types'
+import type { AiModelEntry } from '@fizz/workspace/model-settings'
 import { mergePickedModels } from './model-entries'
 
 describe('mergePickedModels', () => {

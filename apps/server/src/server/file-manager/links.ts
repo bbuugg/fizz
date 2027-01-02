@@ -1,9 +1,9 @@
 import type { Stats } from 'node:fs'
-import type { LocalLinkMetadata } from '@fizz/contracts/types'
+import type { LocalLinkMetadata } from '@fizz/workspace/message-types'
 import { junctionMetadata } from './junction'
 import path from 'node:path'
-import type { FileLinkInfo, FileLinkKind } from '@fizz/contracts/types'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { FileLinkInfo, FileLinkKind } from '@fizz/workspace/message-types'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 
 /** 只使用条目本身的 lstat，不把目录固有的链接计数或软链目标误报成硬链接。 */
 export function localLinkMetadata(file: string, stat: Pick<Stats, 'nlink' | 'isFile' | 'isSymbolicLink'>): LocalLinkMetadata | Promise<LocalLinkMetadata> {

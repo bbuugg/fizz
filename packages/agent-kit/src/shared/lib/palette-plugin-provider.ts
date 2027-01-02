@@ -1,6 +1,6 @@
 /** 插件命令面板适配器：静态树只读清单，动态查询仍走既有鉴权 JSON RPC 通道。 */
 import type { AgentApi } from '@fizz/agent-client/api'
-import { parsePaletteResult, type PaletteItem, type PaletteResultItem, type PluginPaletteProviderView } from '@fizz/contracts'
+import { parsePaletteResult, type PaletteItem, type PaletteResultItem, type PluginPaletteProviderView } from '@fizz/plugin/plugin-palette'
 import { localizePluginText } from './plugin-i18n'
 import { paletteProviderKey } from './plugin-palette'
 import type { PaletteProvider } from './palette-data'

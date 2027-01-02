@@ -1,7 +1,7 @@
 // 防回归：新工作区只写新标签的草稿，不修改来源草稿的工作区与正文，也不打开旧会话。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 
 const tabs = vi.hoisted(() => ({ openNewConversationTab: vi.fn() }))
 vi.mock('./conversation-tabs', () => ({ openNewConversationTab: tabs.openNewConversationTab }))

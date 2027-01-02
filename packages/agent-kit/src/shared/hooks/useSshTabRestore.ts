@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { TerminalSessionSummary } from '@fizz/workspace'
-import type { HostConfig, LocalHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, LocalHostConfig } from '@fizz/workspace/host-types'
 import { activeTabKey, allTabKeys, getPanelState } from '../lib/panel-store'
 import { getToolTab, openHostTab, openLocalTerminalTab } from '../lib/tool-tabs'
 import { useStateSnapshot } from '../lib/state-ws'

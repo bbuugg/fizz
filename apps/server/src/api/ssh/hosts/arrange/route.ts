@@ -5,7 +5,7 @@
  * 分组的新层级与每台主机的归属**一次提交**：拖拽里两者是一起变的，拆成两个接口
  * 会出现「分组挪了、主机还留在旧分组」的中间态。
  */
-import type { HostArrangeInput } from '@fizz/contracts/types'
+import type { HostArrangeInput } from '@fizz/workspace/host-types'
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

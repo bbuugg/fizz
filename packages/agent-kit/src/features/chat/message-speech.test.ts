@@ -1,6 +1,6 @@
 /** 防回归：朗读只对已开启 TTS 的 AI 正文开放，不读思考、工具或用户消息。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { canReadMessage, markdownToSpeechText, messageSpeechText } from './message-speech'
 
 const message: AgentChatMessage = {

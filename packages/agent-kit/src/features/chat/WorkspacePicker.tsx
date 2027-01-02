@@ -26,7 +26,7 @@
  * 「新建工作区」「选择文件夹」这类添加动作**同属底部那一组**：面板底部只放「做点什么」，
  * 选项目本身是上面那一列。
  */
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { Popover, PopoverTrigger } from '@fizz/ui/popover'
 import { Dialog, DialogTrigger } from '@fizz/ui/dialog'
 import {

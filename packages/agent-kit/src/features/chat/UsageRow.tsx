@@ -4,7 +4,7 @@ import { type ReactNode } from "react";
 import { formatDuration, formatDurationExact } from "@fizz/agent-kit/shared/lib/duration";
 import { Popover, PopoverContent, PopoverTrigger } from "@fizz/ui/popover";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import { type TurnUsage } from "@fizz/contracts/types";
+import type { TurnUsage } from "@fizz/workspace/conversation-types";
 
 /**
  * 一轮结束后的**用量统计**：悬停图标即出卡片（TPS / 各项 token / 缓存命中率 / 耗时）。

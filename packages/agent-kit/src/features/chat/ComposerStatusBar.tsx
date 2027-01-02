@@ -21,7 +21,7 @@ import { AcpPermissionPill } from '@fizz/agent-kit/features/chat/AcpPermissionPi
 import { ContextRing } from '@fizz/agent-kit/features/chat/ContextRing'
 import { turnIsAcp } from '@fizz/agent-kit/features/chat/session-backend'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import { isContainerWorkspace } from '@fizz/contracts/types'
+import { isContainerWorkspace } from '@fizz/workspace/workspace-types'
 import { useConversationPanelContext, useConversationPanelSession } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { subscribeWorkspaceGitChanged } from '@fizz/agent-kit/shared/lib/workspace-git-changed'

@@ -3,7 +3,7 @@
  * 内部助手一律从 ctx 拿，internals 不会反过来依赖它。
  */
 import { emptyDraftSettings } from '../state';
-import type { AgentChatMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage } from "@fizz/workspace/message-types";
 import { applyEvent } from "@fizz/agent-kit/shared/lib/parts";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../storage";

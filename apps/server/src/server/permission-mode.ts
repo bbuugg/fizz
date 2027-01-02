@@ -1,4 +1,4 @@
-import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 
 const PERMISSION_MODES = new Set<unknown>(['full', 'confirm', 'readonly'])
 

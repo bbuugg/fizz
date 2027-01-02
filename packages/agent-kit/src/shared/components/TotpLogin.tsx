@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
-import { API_ROUTES } from '@fizz/contracts/api'
+import { API_ROUTES } from '@fizz/agent-client/api-contract'
 import { resolveServerUrl, type Connection } from '@fizz/agent-client/api'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { usePrefersReducedMotion } from '@fizz/agent-kit/shared/hooks/usePrefersReducedMotion'

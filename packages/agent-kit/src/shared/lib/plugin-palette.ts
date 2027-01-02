@@ -1,6 +1,6 @@
 /** 命令面板数据源注册表。完整清单更新即替换，停用 / 卸载没有残留注册。 */
 import { useSyncExternalStore } from 'react'
-import type { PluginPaletteProviderView } from '@fizz/contracts'
+import type { PluginPaletteProviderView } from '@fizz/plugin/plugin-palette'
 let providers: readonly PluginPaletteProviderView[] = []
 const listeners = new Set<() => void>()
 export function setPluginPaletteProviders(next: readonly PluginPaletteProviderView[]): void {

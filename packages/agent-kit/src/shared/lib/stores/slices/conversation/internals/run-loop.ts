@@ -4,12 +4,13 @@
  * ⚠️ 这里十个函数是**互递归**的（`runRound → attachRun → handleFrame → pump → runRound`），
  * 硬拆只会得到一堆循环 import。「一轮对话推进到哪了」的全部状态机就收在这一个文件里。
  */
-import type { AgentChatMessage, UploadFileRef } from "@fizz/contracts/types"
+import type { AgentChatMessage, UploadFileRef } from "@fizz/workspace/message-types"
 import type { ConversationHistoryResult } from "@fizz/workspace"
 import type { ChatRunSummary, ChatStreamFrame } from "@fizz/agent";
-import type { QueuedMessage } from "@fizz/contracts/types";
-import { assistantSliceId, buildUserParts } from "@fizz/contracts/api";
-import { resolveEffectiveContextWindow } from "@fizz/contracts/types";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
+import { assistantSliceId } from "@fizz/workspace/message-parts";
+import { buildUserParts } from "@fizz/workspace/upload";
+import { resolveEffectiveContextWindow } from "@fizz/workspace/model-settings";
 import {
   applyEvent,
   textOf,

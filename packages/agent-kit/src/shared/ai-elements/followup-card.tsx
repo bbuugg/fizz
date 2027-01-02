@@ -55,7 +55,7 @@ import {
   markFollowupResumed,
   type NormalizedQuestion
 } from '@fizz/agent-kit/shared/lib/ask-followup'
-import type { AskFollowupAnswer, AskFollowupRequest } from '@fizz/contracts/types'
+import type { AskFollowupAnswer, AskFollowupRequest } from '@fizz/agent/types'
 
 export function AskFollowupCard({
   toolCallId,

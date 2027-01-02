@@ -1,11 +1,12 @@
 // 防止容器入口遗漏 runAgent 接口迁移，或丢失宿主提示词、工具白名单与交互通道。
-import { decodeConversationHistory, encodeConversationHistory, NATIVE_HISTORY, type NativeHistory } from '@fizz/contracts'
+import { decodeConversationHistory, encodeConversationHistory, NATIVE_HISTORY, type NativeHistory } from '@fizz/workspace/native-history'
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RunAgentOptions, RunAgentResult } from '@fizz/agent'
 import type { AgentToolOptions } from '@fizz/tools'
-import { CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION, MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
+import { CONTAINER_AGENT_TOOL_KEYS, CONTAINER_PROTOCOL_VERSION } from '@fizz/workspace/container-types'
+import { MIN_CONTEXT_WINDOW } from '@fizz/workspace/model-settings'
 
 type Request = Readable & { method: string; url: string }
 type Response = EventEmitter & {

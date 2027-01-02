@@ -16,7 +16,7 @@ import { promises as fs } from 'node:fs'
 import { basename } from 'node:path'
 import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
-import { resolveInside } from '@fizz/contracts/workspace'
+import { resolveInside } from '@fizz/workspace/workspace'
 
 
 /** 技能清单文件名（扫描逻辑在 skills-scan.ts，这里只做转出方便调用方） */

@@ -10,7 +10,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
-import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
+import type { AgentStreamEvent } from './types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
 

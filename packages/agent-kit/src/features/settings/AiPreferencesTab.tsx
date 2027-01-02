@@ -35,19 +35,9 @@ import {
 import { LoopGuardSettingsGroup } from '@fizz/agent-kit/shared/components/LoopGuardSettings'
 import { NumberField } from '@fizz/ui/number-field'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { CommandSandboxMode } from '@fizz/contracts/types'
-import {
-  DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN,
-  DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS,
-  DEFAULT_MAX_STEPS,
-  DEFAULT_TOOL_CALL_CONCURRENCY,
-  MAX_BACKGROUND_HARD_TIMEOUT_MIN,
-  MAX_COMPACTION_MAX_OUTPUT_TOKENS,
-  MAX_MAX_STEPS,
-  MIN_BACKGROUND_HARD_TIMEOUT_MIN,
-  MIN_COMPACTION_MAX_OUTPUT_TOKENS,
-  MIN_MAX_STEPS
-} from '@fizz/contracts'
+import type { CommandSandboxMode } from '@fizz/workspace/model-settings'
+import { DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, MAX_BACKGROUND_HARD_TIMEOUT_MIN, MAX_COMPACTION_MAX_OUTPUT_TOKENS, MIN_BACKGROUND_HARD_TIMEOUT_MIN, MIN_COMPACTION_MAX_OUTPUT_TOKENS } from '@fizz/workspace/prefs'
+import { DEFAULT_MAX_STEPS, DEFAULT_TOOL_CALL_CONCURRENCY, MAX_MAX_STEPS, MIN_MAX_STEPS } from '@fizz/workspace/turn-limits'
 import {
   type SettingsChoicePopoverOption,
   SettingsChoicePopover

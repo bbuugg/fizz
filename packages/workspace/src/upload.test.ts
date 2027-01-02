@@ -1,6 +1,6 @@
 /** 防止文档选择器、客户端上传和服务端白名单对同一文件给出不同 MIME，或误放行 HTML / SVG。 */
 import { describe, expect, it } from 'vitest'
-import { isTextDocumentMime, normalizeUploadMediaType, UPLOAD_DOCUMENT_ACCEPT } from './api'
+import { isTextDocumentMime, normalizeUploadMediaType, UPLOAD_DOCUMENT_ACCEPT } from './upload'
 
 describe('文档上传类型归一化', () => {
   it.each([

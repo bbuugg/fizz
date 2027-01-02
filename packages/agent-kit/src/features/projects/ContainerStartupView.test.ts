@@ -2,7 +2,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ContainerProjectsSnapshot, ContainerProjectState } from '@fizz/contracts/types'
+import type { ContainerProjectsSnapshot, ContainerProjectState } from '@fizz/workspace/container-types'
 
 const mocks = vi.hoisted(() => ({
   conversationId: null as string | null | undefined,

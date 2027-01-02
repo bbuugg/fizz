@@ -13,7 +13,7 @@
  * - 沙箱关着的时候没有提权可谈：申请同一档（完全访问）按无操作处理（本来就没限制），
  *   申请别的档直接报错纠正模型 —— 两种情况都不该弹一张「要不要放宽」的卡。
  */
-import type { SandboxMode } from '@fizz/contracts/workspace'
+import type { SandboxMode } from '@fizz/workspace/workspace'
 
 /** 严格更宽阶梯：当前档 → 允许申请的目标档 */
 export const WIDER_SANDBOX_MODES: Record<SandboxMode, readonly SandboxMode[]> = {

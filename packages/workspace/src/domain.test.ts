@@ -16,8 +16,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JsonStore } from './store'
 import { AgentDomain, normalizeModelEntries, sameWorkspacePath } from './domain'
-import { NATIVE_HISTORY, type NativeHistory } from '@fizz/contracts'
-import { acpAgentKey } from '@fizz/contracts/api'
+import { NATIVE_HISTORY, type NativeHistory } from './native-history'
+import { acpAgentKey } from '@fizz/acp/identity'
 import * as conversationHistory from './conversation-store'
 
 let dataDir: string

@@ -16,13 +16,13 @@
  * + tool（结果），与模型 API 要求的消息顺序一致。
  */
 import type { Message, AssistantMessage, TextContent, ImageContent, ToolCall, ToolResultMessage } from '@earendil-works/pi-ai'
-import { quotesToPlainText } from '@fizz/contracts/quote-pointer'
-import { NATIVE_HISTORY, type NativeHistory, type NativeHistoryEntry } from '@fizz/contracts'
-import { isToolContentOutput } from '@fizz/contracts'
+import { quotesToPlainText } from './quote-pointer'
+import { NATIVE_HISTORY, type NativeHistory, type NativeHistoryEntry } from '@fizz/workspace/native-history'
+import { isToolContentOutput } from '@fizz/workspace/browser-types'
 import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
 
 /**
- * Agent 消息（渲染端历史的结构化镜像，与 `@fizz/contracts/types.AgentMessagePart`
+ * Agent 消息（渲染端历史的结构化镜像，与 `@fizz/workspace/message-types` 的 `AgentMessagePart`
  * 同构 —— **两边改动必须同步**，否则 server 侧全量 typecheck 会红）。
  */
 export type AgentMessagePart =

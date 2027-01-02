@@ -8,7 +8,7 @@
  *
  * 路径都相对**工作区根**：调用方把 `cwd` 设成根，参数传 `.` 或相对子路径。
  */
-import { DEFAULT_IGNORE_DIRS } from '@fizz/contracts/workspace'
+import { DEFAULT_IGNORE_DIRS } from '@fizz/workspace/workspace'
 import { shellQuote } from './remote-command'
 
 /** rg / grep 的一行（`hit: false` 是上下文行） */

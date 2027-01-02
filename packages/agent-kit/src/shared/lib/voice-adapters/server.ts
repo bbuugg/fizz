@@ -22,13 +22,7 @@
  * 3. 时长上限：到点自动收尾（发 `stop` 让服务端 finalize），不把整段录音丢掉；
  * 4. `stop` 之后等 `final`（非流式厂商要跑几秒），超时（2 分钟）才报错收场。
  */
-import {
-  encodeSpeechPcm,
-  SPEECH_MAX_DURATION_SECONDS,
-  SPEECH_SAMPLE_RATE,
-  type SpeechClientMessage,
-  type SpeechServerMessage
-} from '@fizz/contracts'
+import { encodeSpeechPcm, SPEECH_MAX_DURATION_SECONDS, SPEECH_SAMPLE_RATE, type SpeechClientMessage, type SpeechServerMessage } from '@fizz/plugin/speech'
 import { createLiveness } from '@fizz/agent-client/socket-liveness'
 import type { WorkbenchSocket } from '@fizz/agent-client/host'
 import { openSpeechSocket } from '@fizz/agent-client/web-host'

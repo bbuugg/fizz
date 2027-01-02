@@ -6,7 +6,7 @@
  * `sessionStorage` 里（会话内临时记录，不跨端）。
  */
 import { useSyncExternalStore } from 'react'
-import { MAX_BROWSER_BOOKMARKS, normalizeBookmarkUrl } from '@fizz/contracts'
+import { MAX_BROWSER_BOOKMARKS, normalizeBookmarkUrl } from '@fizz/workspace/prefs'
 import { readPref, subscribePrefs, writePref } from '../../shared/lib/prefs-sync'
 
 const STORAGE_KEY = 'fizz.web.browserBookmarks'

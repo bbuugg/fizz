@@ -26,23 +26,11 @@ import { ACP_COLLABORATION_INSTRUCTIONS } from './collaboration';
 import { AcpContextUsageGuard } from './context-usage-guard';
 import { acpLog } from './log';
 import type { AcpProcessInfo } from './api-types';
-import type {
-  AcpConfigOptionState,
-  AcpModesState,
-  AcpSelectOption,
-  AcpThoughtLevelState,
-  AgentChatMessage,
-  HistoryEvidence,
-  HistoryLookupUsage,
-  HistoryReceipt,
-  AgentConfirmInput,
-  AgentConfirmOption,
-  AgentConfirmRequest,
-  AgentMessagePart,
-  AgentStreamEvent,
-  AgentWorkspace,
-  RunAgentResult,
-} from "@fizz/contracts/types";
+import type { AcpConfigOptionState, AcpModesState, AcpSelectOption, AcpThoughtLevelState } from "./session-types";
+import type { AgentChatMessage, AgentMessagePart } from "@fizz/workspace/message-types";
+import type { HistoryEvidence, HistoryLookupUsage, HistoryReceipt } from "@fizz/mcp/history-types";
+import type { AgentConfirmInput, AgentConfirmOption, AgentConfirmRequest, AgentStreamEvent, RunAgentResult } from "@fizz/agent/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import type {
   AcpAgentConfig,
   AcpModelChoices,
@@ -3285,7 +3273,7 @@ export function abortAcpTurn(agentId: string, conversationId: string): void {
 /**
  * 增量接进**本步内最近的一条同类型 part**（工具调用是边界）。
  *
- * 与 `@fizz/contracts/types` 的 `appendPartDelta` 同一口径，这里不能 import 它：
+ * 与 `@fizz/workspace/message-parts` 的 `appendPartDelta` 同一口径，这里不能 import 它：
  * ACP 是外部协议层，`check:boundaries` 不许它反向依赖 contracts（只能 `import type`）。
  *
  * 为什么不能只接「最后一条」：agent 会把思考与正文**交替**流出来（`[思考两字][正文三字]…`），
@@ -3321,7 +3309,7 @@ function appendDeltaPart(
 /**
  * ACP 工具内容（`toolCall.content`）跨多次 update 的合并。
  *
- * 与 `@fizz/contracts/types` 的 `mergeAcpToolContent` 同一口径，这里不能 import 它：
+ * 与 `@fizz/workspace/message-parts` 的 `mergeAcpToolContent` 同一口径，这里不能 import 它：
  * ACP 是外部协议层，`check:boundaries` 不许它反向依赖 contracts（只能 `import type`）。
  *
  * 为什么要合并：CodeBuddy 在初始 `tool_call` 里给 `{ type: 'diff' }`，跑完的

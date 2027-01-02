@@ -1,6 +1,6 @@
 /** 防止长历史全量下载，以及相同 id 的正文修改被增量同步遗漏。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentConversation } from '@fizz/contracts/types'
+import type { AgentConversation } from '@fizz/workspace/conversation-types'
 import { conversationHistory } from './conversation-history'
 const fixture = (): AgentConversation => ({ id: 'c', workspaceId: 'w', title: 't', createdAt: 1, updatedAt: 1,
   messages: Array.from({ length: 100 }, (_, i) => ({ id: String(i), role: 'user', createdAt: i, parts: [{ type: 'text', text: String(i) }] })) })

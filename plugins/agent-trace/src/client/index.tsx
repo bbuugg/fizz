@@ -45,7 +45,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@fizz/
 import { SegmentedToggle } from '@fizz/agent-kit/shared/components/SegmentedToggle'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { PluginClientRenderContext } from '@fizz/agent-kit/features/plugins/plugin-client'
-import type { AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceEvent } from '@fizz/plugin/agent-trace'
 import type { DashboardData, ConversationInsightRow } from '../server/insight'
 import type { TraceSummary } from '../server/store'
 import { traceNodes, type TraceNode } from '../shared/view-model'

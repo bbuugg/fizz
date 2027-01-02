@@ -4,7 +4,7 @@
  * 语音输入被拆成「客户端适配器层」：
  * - **浏览器识别**（`browser`）：直接用 Web Speech API，音频不出本机；
  * - **服务端适配器**（`server`）：渲染端采 16kHz PCM 经 WS 发给服务端，由插件注入的
- *   厂商 provider 完成识别（见 `@fizz/contracts` 的 `speech.ts`）。
+ *   厂商 provider 完成识别（见 `@fizz/plugin/speech`）。
  *
  * 适配器只负责「开一次收音会话 → 回调中间结果 / 最终文本 / 错误」；React 状态
  * （`listening` / `interim`）由 `useVoiceCapture` 统一维护，调用方（Composer）只认

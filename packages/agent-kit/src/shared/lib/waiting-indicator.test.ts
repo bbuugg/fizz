@@ -4,7 +4,7 @@
  * 防回归：正文停更后补回等待提示，继续出字或收尾时撤销。工具后的空白仍然跳过。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 import { scheduleTextPause, waitingIndicatorSlot } from './waiting-indicator'
 import { applyEvent } from './parts'
 

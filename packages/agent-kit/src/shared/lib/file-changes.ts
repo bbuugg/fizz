@@ -26,7 +26,7 @@
  * ⚠️ 与 `builtinFileDiff` 共用「仅内置适配器按内置字段解析」这条边界；两边都改的时候
  * 别只改一处。
  */
-import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
 import { diffLines, diffStat } from './diff'
 import { builtinEditSpecs } from './file-diff'
 import { toolDisplayAdapterIdOf } from './tool-display-adapters'

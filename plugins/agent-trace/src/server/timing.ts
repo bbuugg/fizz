@@ -8,7 +8,7 @@
  * - 模型生成：`max(0, 步骤总时长 - 模型等待 - 工具执行)`；
  * - 其他开销：整轮墙钟（`turn-end` 或落盘 usage 的 durationMs）减去上述步骤总时长后的余量。
  */
-import type { AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceEvent } from '@fizz/plugin/agent-trace'
 
 export interface TraceTimingTotals {
   /** 模型首字等待累计（ms） */

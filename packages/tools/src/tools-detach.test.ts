@@ -9,7 +9,7 @@
  * 这里把 `./managed-command` 整体替成可控假句柄：仓库测试边界不允许真的 spawn 进程。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import type { AgentToolOptions } from './tools'
 
 interface FakeRun {

@@ -13,7 +13,7 @@
  * 已打开的会话记的是它自己的模型（`<项目>/.fizz/conversation/<会话 id>/config.json`），
  * 与这里互不影响。
  */
-import type { AgentBackend } from '@fizz/contracts/types'
+import type { AgentBackend } from '@fizz/workspace/model-settings'
 
 const LAST_TARGET_KEY = 'fizz.web.lastTarget'
 

@@ -1,5 +1,5 @@
 /** Web / 手机共用非对话动作详情，避免给命令任务显示不存在的模型配置。 */
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from '@fizz/workspace/trigger-types'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export function TriggerActionDetails({ trigger }: { trigger: TaskTrigger }) {

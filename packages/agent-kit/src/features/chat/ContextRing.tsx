@@ -8,12 +8,8 @@ import { CHAT_ICON_PILL } from "@fizz/agent-kit/features/chat/composer";
 import { cn } from "@fizz/agent-kit/shared/lib/utils";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import { useT } from "@fizz/agent-kit/shared/lib/language";
-import {
-  DEFAULT_CONTEXT_WINDOW,
-  findModelEntry,
-  resolveEffectiveContextWindow,
-  type AcpContextUsage,
-} from "@fizz/contracts/types";
+import { DEFAULT_CONTEXT_WINDOW, findModelEntry, resolveEffectiveContextWindow } from "@fizz/workspace/model-settings";
+import type { AcpContextUsage } from "@fizz/acp/session-types";
 import { isUsableAcpContextUsage, pickAcpContextUsage } from "./acp-context-usage";
 import { turnIsAcp } from "@fizz/agent-kit/features/chat/session-backend";
 

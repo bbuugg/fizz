@@ -10,8 +10,8 @@
  */
 
 /** 共享浏览器的一条目录项（本地 / 远端同形） */
-import type { FmExtractOptions } from '@fizz/contracts'
-import type { LocalLinkMetadata } from '@fizz/contracts/types'
+import type { FmExtractOptions } from '@fizz/workspace/archive'
+import type { LocalLinkMetadata } from '@fizz/workspace/message-types'
 
 export interface BrowserEntry extends LocalLinkMetadata {
   name: string
@@ -24,7 +24,7 @@ export interface BrowserEntry extends LocalLinkMetadata {
   hidden?: boolean
   /** 符号链接 / Windows 目录联接（属性弹窗用） */
   isLink?: boolean
-  linkInfo?: import('@fizz/contracts/types').FileLinkInfo
+  linkInfo?: import('@fizz/workspace/message-types').FileLinkInfo
   /** POSIX 权限位（lstat 的 st_mode）；没有就不画权限列 */
   mode?: number
   /** 属主 / 属组（数字；远端才有） */

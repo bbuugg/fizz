@@ -1,5 +1,6 @@
 import type { AgentSubagentOptions } from '@fizz/agent'
-import type { AiModelConfig, SubagentSettings } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import type { SubagentSettings } from '@fizz/workspace/subagent-settings'
 import { appLog } from '@fizz/workspace'
 
 /** 容器请求中可 JSON 序列化的子智能体配置；图片字节从已内联的历史消息读取。 */

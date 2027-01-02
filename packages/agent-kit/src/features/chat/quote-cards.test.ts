@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { quoteCardsPlugin, quoteCardOf } from './quote-cards'
-import { quoteLinkOf } from '@fizz/contracts/quote-pointer'
+import { quoteLinkOf } from '@fizz/agent/quote-pointer'
 
 /** hast 节点（与插件内部那份最小形状同构，测试里自己声明一份） */
 type TestNode = {

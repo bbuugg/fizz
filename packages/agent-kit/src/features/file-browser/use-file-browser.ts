@@ -15,7 +15,7 @@
  *    「谁最后落地谁清 loading」，否则 loading 会永远停在 true。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { FmExtractOptions } from '@fizz/contracts'
+import type { FmExtractOptions } from '@fizz/workspace/archive'
 import { toast } from 'sonner'
 import { subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 import {

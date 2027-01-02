@@ -15,7 +15,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Client, ClientChannel } from 'ssh2'
-import type { WorkspaceExecOptions, WorkspaceExecResult } from '@fizz/contracts/workspace'
+import type { WorkspaceExecOptions, WorkspaceExecResult } from '@fizz/workspace/workspace'
 import { createAnsiStripper, createOutputDecoder } from '@fizz/tools'
 import { appLog } from '@fizz/workspace'
 import { domain } from '../state'

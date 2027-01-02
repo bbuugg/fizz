@@ -1,8 +1,8 @@
 /** 防止显式下载被忽略目录时，所有子项继承忽略规则而得到空 ZIP；包含忽略项须显式请求。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { posix } from 'node:path'
-import { createIgnoreMatcher, parseGitignore, resolveInsidePosix } from '@fizz/contracts/workspace'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import { createIgnoreMatcher, parseGitignore, resolveInsidePosix } from '@fizz/workspace/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { readZip } from '../../../../server/lib/zip'
 
 const state = vi.hoisted(() => ({ backend: null as unknown as WorkspaceBackend, remote: false }))

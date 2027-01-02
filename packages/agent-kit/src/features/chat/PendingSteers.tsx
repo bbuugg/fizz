@@ -2,7 +2,7 @@
 import { type ReactNode } from "react";
 import { supportsTouch } from "@fizz/agent-kit/shared/lib/supports-touch";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
-import { type AgentChatMessage } from "@fizz/contracts/types";
+import type { AgentChatMessage } from "@fizz/workspace/message-types";
 import { SteerRow } from "@fizz/agent-kit/features/chat/SteerRow";
 
 /**

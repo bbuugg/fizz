@@ -4,7 +4,7 @@
  * 只做「启动 + 识别」这一层，不介入它们各自的内部协议；支持 ACP 的 CLI 仍可由用户
  * 单独添加为 ACP agent（结构化聊天），这里同时标注 `acp: true` 供界面提示。
  */
-import type { CliAgentCatalogEntry, CliAgentConfig } from '@fizz/contracts'
+import type { CliAgentCatalogEntry, CliAgentConfig } from '@fizz/workspace/terminal-agent'
 
 export interface CliAgentDefinition extends CliAgentCatalogEntry {
   /** prompt 是直接作为位置参数追加，还是作为 `--prompt` 标志值（opencode TUI 保持驻留） */

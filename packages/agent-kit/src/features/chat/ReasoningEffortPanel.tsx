@@ -1,7 +1,7 @@
 /** 桌面选项列和紧凑滑块共用同一组内置思考档位及默认值语义。 */
 import { useId } from 'react'
 import { Check } from 'lucide-react'
-import type { AiReasoningEffort } from '@fizz/contracts/types'
+import type { AiReasoningEffort } from '@fizz/workspace/model-settings'
 import { EffortSlider } from '@fizz/agent-kit/features/chat/EffortSlider'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 

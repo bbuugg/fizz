@@ -11,7 +11,7 @@ import { directoryChanged, downloadJob, runTransfer, transferId } from '@fizz/ag
 import { registerDownload } from '@fizz/agent-kit/shared/lib/file-transfer/url-downloads'
 import { t } from '@fizz/i18n'
 import { planUploadChunks } from '@fizz/agent-kit/shared/lib/file-transfer/plan'
-import { FM_UPLOAD_CHUNK_BYTES, FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/api'
+import { FM_UPLOAD_CHUNK_BYTES, FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/workspace/upload'
 import type { FmTaskOperation } from '@fizz/workspace'
 import { joinFsPath } from '@fizz/agent-kit/features/file-browser/paths'
 import type { BrowserSource } from '@fizz/agent-kit/features/file-browser/browser-types'

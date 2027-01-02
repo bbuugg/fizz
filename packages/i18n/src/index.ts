@@ -10,16 +10,11 @@
  * 语言是**进程级 / 页面级单例**：设置页改完立刻 `setLanguage`，订阅者重渲染；
  * 服务端在构建工具 / 提示词前从 `CoreData` 同步一次（见 `apps/server` 的启动段）。
  */
-import { DEFAULT_LANGUAGE, normalizeLanguage, type AppLanguage } from '@fizz/contracts'
+import { DEFAULT_LANGUAGE, normalizeLanguage, type AppLanguage } from './language'
 import { EN } from './en'
 
-export type { AppLanguage } from '@fizz/contracts'
-export {
-  DEFAULT_LANGUAGE,
-  APP_LANGUAGES,
-  normalizeLanguage,
-  detectLanguageFromLocale
-} from '@fizz/contracts'
+export type { AppLanguage } from './language'
+export { DEFAULT_LANGUAGE, APP_LANGUAGES, normalizeLanguage, detectLanguageFromLocale } from './language'
 
 let current: AppLanguage = DEFAULT_LANGUAGE
 const listeners = new Set<() => void>()

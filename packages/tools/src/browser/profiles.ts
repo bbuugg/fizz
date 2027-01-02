@@ -19,7 +19,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { BrowserProfileUsage } from '@fizz/contracts'
+import type { BrowserProfileUsage } from '@fizz/workspace/browser-types'
 import { directorySize } from '../dir-size'
 
 /** profile 根目录；null = 没注入（此时引擎退化成临时上下文，登录态不落盘） */

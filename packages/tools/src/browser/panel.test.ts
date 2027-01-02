@@ -8,12 +8,7 @@ import { BrowserSession } from './engine'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  BROWSER_DOWNLOAD_CHUNK_BYTES,
-  BROWSER_DOWNLOAD_MAX_BYTES,
-  BROWSER_UPLOAD_CHUNK_BYTES,
-  BROWSER_UPLOAD_MAX_BYTES
-} from '@fizz/contracts'
+import { BROWSER_DOWNLOAD_CHUNK_BYTES, BROWSER_DOWNLOAD_MAX_BYTES, BROWSER_UPLOAD_CHUNK_BYTES, BROWSER_UPLOAD_MAX_BYTES } from '@fizz/workspace/browser-types'
 import { PanelData, publicUrl, redact, validateDisplay } from './panel'
 import { toCdpCommand } from './input'
 import { networkBody } from './network'

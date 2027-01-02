@@ -11,12 +11,7 @@
  * 抽成独立模块而不是塞在 `useVoiceCapture` 里，是为了能在 node 环境直接单测
  * （仓库没有 jsdom；hook 文件一 import 就会把 store / web-host 一起拖进来）。
  */
-import {
-  SPEECH_AUTO_PROVIDER_ID,
-  SPEECH_BROWSER_PROVIDER_ID,
-  SPEECH_NONE_PROVIDER_ID,
-  type SpeechProviderInfo
-} from '@fizz/contracts'
+import { SPEECH_AUTO_PROVIDER_ID, SPEECH_BROWSER_PROVIDER_ID, SPEECH_NONE_PROVIDER_ID, type SpeechProviderInfo } from '@fizz/plugin/speech'
 
 export type VoiceEngine = 'browser' | 'server' | 'none'
 

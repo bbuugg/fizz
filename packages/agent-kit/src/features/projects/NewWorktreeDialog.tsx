@@ -1,7 +1,7 @@
 /** 管理工作区页的新建入口；弹窗开时才挂载表单，忙碌状态仍归管理页统一协调。 */
 import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@fizz/ui/dialog'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'

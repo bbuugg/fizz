@@ -69,14 +69,7 @@ import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDe
 import { ModelIdInfo } from '@fizz/agent-kit/features/settings/ModelIdInfo'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import {
-  DEFAULT_CONTEXT_WINDOW,
-  findModelEntry,
-  type AiApiStyle,
-  type AiModelEntry,
-  type AiModelSettings,
-  type AiProviderKind
-} from '@fizz/contracts/types'
+import { DEFAULT_CONTEXT_WINDOW, findModelEntry, type AiApiStyle, type AiModelEntry, type AiModelSettings, type AiProviderKind } from '@fizz/workspace/model-settings'
 import type { ModelView, UpstreamModelsInput } from '@fizz/workspace'
 import { mergePickedModels } from './model-entries'
 

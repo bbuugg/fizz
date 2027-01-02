@@ -1,6 +1,6 @@
 /** 防止「本轮改动汇总卡」漏文件 / 把失败的写入算进去 / 把增删行数算错（含重复编辑合并）。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentChatMessage, AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
 import { fileChangeDisplayPath, fileChangesOf, isOutsideWorkspace } from './file-changes'
 
 const EDIT_OK = 'The file x has been updated successfully.'

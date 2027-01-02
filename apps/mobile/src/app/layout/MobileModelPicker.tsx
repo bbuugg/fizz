@@ -59,8 +59,8 @@ import {
   PickerPanel,
   PickerSearch
 } from '@fizz/ui/picker-panel'
-import type { AgentBackend } from '@fizz/contracts/types'
-import { DEFAULT_CONTEXT_WINDOW, findModelEntry, modelContextWindow } from '@fizz/contracts/types'
+import type { AgentBackend } from '@fizz/workspace/model-settings'
+import { DEFAULT_CONTEXT_WINDOW, findModelEntry, modelContextWindow } from '@fizz/workspace/model-settings'
 import type { AcpAgentView } from '@fizz/acp'
 import type { ModelView } from '@fizz/workspace'
 import appLogo from '@fizz/agent-kit/shared/assets/logo.png'

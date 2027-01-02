@@ -4,7 +4,8 @@
  * 展示只放「怎么显示」；真正的语义在服务端 / `tools.ts` 的 `guardWrite` 里。
  * 持久化直接落 localStorage（key 沿用旧 web-host 的，已存的设置不丢）。
  */
-import type { AcpPermissionMode, AiPermissionMode } from '@fizz/contracts/types'
+import type { AcpPermissionMode } from '@fizz/acp/session-types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
 import { t } from '@fizz/i18n'
 import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 

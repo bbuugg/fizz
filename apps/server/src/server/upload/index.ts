@@ -1,6 +1,6 @@
 /** 内置附件存储与引用校验；插件不能注册上传源，模型只接收内联字节。 */
-import { isUploadAllowedMime } from '@fizz/contracts/api'
-import type { UploadFileRef } from '@fizz/contracts/types'
+import { isUploadAllowedMime } from '@fizz/workspace/upload'
+import type { UploadFileRef } from '@fizz/workspace/message-types'
 import { adapterFor } from './adapters'
 
 export type { UploadAdapter } from './types'

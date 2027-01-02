@@ -4,7 +4,7 @@
  * 与内置 Agent（`packages/agent`）和 ACP（`packages/acp`）并列；真正跑在 PTY 里，身份由
  * `agent-status` 的 hook / OSC 状态维护，生命周期归 `terminalSessions`。
  */
-import type { CliAgentCatalogEntry, TerminalAgentStatus } from '@fizz/contracts'
+import type { CliAgentCatalogEntry, TerminalAgentStatus } from '@fizz/workspace/terminal-agent'
 import { listCliAgents } from './agent-resolver'
 import { getTerminalAgentStatus, listTerminalAgentStatuses } from './agent-status'
 import { sendAgentMessage, serializeAgentInput } from './agent-input'

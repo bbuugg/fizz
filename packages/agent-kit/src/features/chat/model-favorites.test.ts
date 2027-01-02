@@ -1,7 +1,7 @@
 /** 防回归：同名模型跨 Agent 收藏互不影响，搜索或配置被移除时只列当前仍可选的收藏。 */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyServerPrefs, configurePrefsSync } from '../../shared/lib/prefs-sync'
-import { normalizePrefsPatch } from '@fizz/contracts'
+import { normalizePrefsPatch } from '@fizz/workspace/prefs'
 import { favoriteKey, filterModelSections, readFavorites, toggleModelFavorite } from './model-favorites'
 
 const builtin = favoriteKey('builtin', 'a', 'same')

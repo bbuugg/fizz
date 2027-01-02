@@ -4,14 +4,8 @@
  * 与 `speech/service.ts` 同一套契约：provider 解析（显式 id → 偏好 → 第一个已配置）、
  * 超时 / 取消、文本长度硬拦、插件失效时统一取消进行中的请求。
  */
-import {
-  TTS_AUTO_PROVIDER_ID,
-  TTS_MAX_TEXT_CHARS,
-  TTS_NONE_PROVIDER_ID,
-  ttsTimeoutSecFromPref,
-  type TtsSynthesizeInput,
-  type TtsSynthesizeResult
-} from '@fizz/contracts'
+import { TTS_AUTO_PROVIDER_ID, TTS_MAX_TEXT_CHARS, TTS_NONE_PROVIDER_ID, type TtsSynthesizeInput, type TtsSynthesizeResult } from '@fizz/plugin/tts'
+import { ttsTimeoutSecFromPref } from '@fizz/workspace/prefs'
 import type { TtsHostContext } from '@fizz/plugin'
 import { appLog } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'

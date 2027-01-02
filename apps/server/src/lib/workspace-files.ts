@@ -9,8 +9,8 @@
  * backend 本身不持有连接（SSH 连接由 sftp / exec 两个 service 池化），每次请求现建一个。
  */
 import { promises as fs } from 'node:fs'
-import type { AgentWorkspace } from '@fizz/contracts/types'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import { createLocalBackend } from '@fizz/tools'
 import { createRemoteBackend } from '@/lib/server/ssh/workspace-backend'
 import { shellQuote } from '@/lib/server/ssh/remote-command'

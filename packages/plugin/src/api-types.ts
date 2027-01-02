@@ -2,7 +2,8 @@
  * 插件界面清单 / 客户端分包 / RPC / 监听服务 / 桌面挂件的 API DTO。
  * 类型真源在本包，前端一律 `import type` 引用。
  */
-import type { DesktopWidgetOptions, PluginPaletteProviderView } from '@fizz/contracts'
+import type { DesktopWidgetOptions } from './widget-types'
+import type { PluginPaletteProviderView } from './plugin-palette'
 
 export interface PluginListeningServiceInfo {
   /** 唯一记录 key */

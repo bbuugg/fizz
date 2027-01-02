@@ -1,5 +1,5 @@
 /**
- * 沙箱提供方的内部契约（只在本包内流转，不进 `@fizz/contracts`）。
+ * 沙箱提供方的内部契约（只在本包内流转，不进 `@fizz/workspace/workspace`）。
  *
  * 与 harness 的 `ConfinedArgv` 同形：除了替换后的 argv，还带两样**正交**的判定依据 ——
  * `denialSignatures` 认「沙箱正常工作、命令被挡了」，`runnerFailureRules` 认

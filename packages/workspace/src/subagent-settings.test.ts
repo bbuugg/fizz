@@ -11,8 +11,9 @@ import { describe, expect, it } from 'vitest'
 import {
   SUBAGENT_MAX_STEPS,
   SUBAGENT_MIN_STEPS,
-  normalizeSubagentSettings
-} from './types'
+  normalizeSubagentSettings,
+  normalizeConversationTitleModel
+} from './subagent-settings'
 
 describe('normalizeSubagentSettings · 步数上限', () => {
   it('范围内的整数原样保留（按 id 分开）', () => {
@@ -256,5 +257,19 @@ describe('normalizeSubagentSettings · 内置子智能体覆盖', () => {
   it('空表 / 缺字段都不留下 overrides（老数据不受影响）', () => {
     expect(normalizeSubagentSettings({ overrides: {} }).overrides).toBeUndefined()
     expect('overrides' in normalizeSubagentSettings({ enabled: ['explorer'] })).toBe(false)
+  })
+})
+
+describe('normalizeConversationTitleModel', () => {
+  it('支持内置模型与 ACP agent，空串与半份配置按未配置处理', () => {
+    expect(normalizeConversationTitleModel({ configId: 'cfg', modelId: 'm' }))
+      .toEqual({ configId: 'cfg', modelId: 'm' })
+    expect(normalizeConversationTitleModel({ acpAgentId: ' codex ', acpModelId: 'gpt-5' }))
+      .toEqual({ acpAgentId: 'codex', acpModelId: 'gpt-5' })
+    expect(normalizeConversationTitleModel({ acpAgentId: 'codex', acpModelId: '' }))
+      .toEqual({ acpAgentId: 'codex' })
+    expect(normalizeConversationTitleModel({ configId: 'cfg' })).toBeNull()
+    expect(normalizeConversationTitleModel({ acpAgentId: '  ' })).toBeNull()
+    expect(normalizeConversationTitleModel(null)).toBeNull()
   })
 })

@@ -211,8 +211,8 @@ import {
   ROW_ACTION_CLASS,
   ROW_ACTION_REVEAL_CLASS,
 } from "@fizz/agent-kit/shared/components/RowAction";
-import type { AgentWorkspace } from "@fizz/contracts/types";
-import type { ContainerProjectState, ContainerProjectsSnapshot } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
+import type { ContainerProjectState, ContainerProjectsSnapshot } from "@fizz/workspace/container-types";
 import type { GitStatus } from "@fizz/git";
 import { useRecoveringConversations, useRunningConversations } from "@fizz/agent-kit/shared/hooks/useAgentApp";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";

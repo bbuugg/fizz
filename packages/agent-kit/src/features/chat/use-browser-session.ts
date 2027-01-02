@@ -1,15 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { openBrowserSocket } from '@fizz/agent-client/web-host'
-import type {
-  BrowserClientMessage,
-  BrowserCommand,
-  BrowserEvent,
-  BrowserFrame,
-  BrowserLog,
-  BrowserResult,
-  BrowserSessionState
-} from '@fizz/contracts'
+import type { BrowserClientMessage, BrowserCommand, BrowserEvent, BrowserFrame, BrowserLog, BrowserResult, BrowserSessionState } from '@fizz/workspace/browser-types'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard, writeClipboardRich } from '@fizz/agent-kit/shared/lib/clipboard'
 

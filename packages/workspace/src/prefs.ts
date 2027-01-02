@@ -192,7 +192,7 @@ import {
   MAX_TOOL_CALL_CONCURRENCY,
   MIN_MAX_STEPS,
   MIN_TOOL_CALL_CONCURRENCY
-} from './api'
+} from './turn-limits'
 
 /** 归一化器：返回 `null` = 这个值不合法，**不要**用它覆盖已有配置 */
 type PrefCodec = (raw: unknown) => string | null

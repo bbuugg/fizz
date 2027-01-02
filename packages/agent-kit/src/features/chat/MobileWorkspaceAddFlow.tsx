@@ -17,8 +17,8 @@ import { ServerDirPicker } from '@fizz/agent-kit/shared/components/ServerDirPick
 import { hostPaletteFields } from '@fizz/agent-kit/features/hosts/host-format'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentWorkspace } from '@fizz/contracts/types'
-import type { HostConfig } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import type { HostConfig } from '@fizz/workspace/host-types'
 import {
   ADD_REMOTE_ACTION,
   useWorkspaceAddActions

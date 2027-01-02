@@ -7,7 +7,7 @@
  * 筛选到已不存在的项目时列表为空而不是把全部会话放出来；拖动归档区高度不能触发行重排动画。
  */
 import { describe, expect, it } from "vitest";
-import type { AgentWorkspace } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import type { ConversationSummary } from "@fizz/workspace";
 import {
   archivedSidebarConversations,

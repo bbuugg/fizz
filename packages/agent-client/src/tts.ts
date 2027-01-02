@@ -1,9 +1,6 @@
 /** 客户端 TTS：浏览器直接发声、插件返回音频，共用一个可取消的播放队列（后一次替换前一次）。 */
-import {
-  TTS_AUTO_PROVIDER_ID, TTS_BROWSER_PROVIDER_ID, TTS_NONE_PROVIDER_ID,
-  ttsTimeoutSecFromPref,
-  type TtsProviderInfo, type TtsSynthesizeInput, type TtsSynthesizeResult
-} from '@fizz/contracts'
+import { TTS_AUTO_PROVIDER_ID, TTS_BROWSER_PROVIDER_ID, TTS_NONE_PROVIDER_ID, type TtsProviderInfo, type TtsSynthesizeInput, type TtsSynthesizeResult } from '@fizz/plugin/tts'
+import { ttsTimeoutSecFromPref } from '@fizz/workspace/prefs'
 
 /** 客户端比服务端晚 5 秒收手，优先把服务端带请求 ID 的超时错误透出来 */
 function synthesisTimeoutMs(): number {

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
 import { getLanguage } from '@fizz/i18n'
-import type { PaletteResultItem, PluginPaletteProviderView } from '@fizz/contracts'
+import type { PaletteResultItem, PluginPaletteProviderView } from '@fizz/plugin/plugin-palette'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentPaletteContext, AgentPaletteModule } from '@fizz/agent-kit/shared/lib/agent-palette'

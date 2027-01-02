@@ -2,7 +2,7 @@
 import { useId, useState } from 'react'
 import { CheckCircle2, CircleDashed, FolderOpen, Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { CliAgentAction, CliAgentConfig, CliAgentView } from '@fizz/contracts'
+import type { CliAgentAction, CliAgentConfig, CliAgentView } from '@fizz/workspace/terminal-agent'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@fizz/ui/dialog'
 import { Input } from '@fizz/ui/input'

@@ -5,7 +5,7 @@
  */
 import { posix } from 'node:path'
 import { maskRepoUrl } from '@fizz/git'
-import type { WorkspaceBackend, WorkspaceExecOptions, WorkspaceExecResult } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend, WorkspaceExecOptions, WorkspaceExecResult } from '@fizz/workspace/workspace'
 import { startBackgroundTask } from '../background-tasks'
 import { createRemoteBackend } from './workspace-backend'
 import { remoteExecService } from './exec'

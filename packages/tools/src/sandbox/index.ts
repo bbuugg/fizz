@@ -21,8 +21,8 @@ import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { CommandSandboxMode } from '@fizz/contracts/types'
-import type { ConfinedSandboxMode, SandboxMode, SandboxPolicy, WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { CommandSandboxMode } from '@fizz/workspace/model-settings'
+import type { ConfinedSandboxMode, SandboxMode, SandboxPolicy, WorkspaceBackend } from '@fizz/workspace/workspace'
 import { bwrapProfileArgs, seatbeltProfileArgs } from './profiles'
 import {
   WINDOWS_ACL_DENIAL_SIGNATURES,

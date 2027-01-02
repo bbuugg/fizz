@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, existsSync } from 'node:fs'
 import { delimiter, join, sep } from 'node:path'
-import { DEFAULT_IGNORE_DIRS } from '@fizz/contracts/workspace'
+import { DEFAULT_IGNORE_DIRS } from '@fizz/workspace/workspace'
 
 let cached: string | null | undefined
 

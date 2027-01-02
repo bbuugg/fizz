@@ -41,7 +41,7 @@
  *   「起始位置已过线」的用户消息就是当前读到的；
  * - **仍是 `<button>`**：保留键盘 Tab + Enter，视觉简化了，无障碍入口不能跟着没。
  */
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LiquidGlassEdgeLight, clearLiquidLens, trackLiquidLens, GLASS_PANEL_CLASS } from '@fizz/ui/liquid-glass'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

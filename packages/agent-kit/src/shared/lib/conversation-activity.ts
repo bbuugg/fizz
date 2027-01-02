@@ -7,7 +7,7 @@
  * `pendingConfirms` 是**本标签页的现场**：只有这条 SSE 连接的拥有者才会写它们。
  * 而「有个会话在等你点头」这件事对**每一端**都成立 —— 用户切到别的会话、开第二个标签页、
  * 停在设置页，回来时侧栏上那个会话都该有标记。所以这份状态是全局的、由服务端广播的
- * （`ServerEvent`，见 `@fizz/contracts/types`），放在自己的小模块里，
+ * （`ServerEvent`，见 `@fizz/agent/event-types`），放在自己的小模块里，
  * 不去搅动对话 slice。
  *
  * ## 两条腿走路：事件 + 快照
@@ -22,7 +22,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { ChatRunSummary } from '@fizz/agent'
-import type { ServerEvent } from '@fizz/contracts/types'
+import type { ServerEvent } from '@fizz/agent/event-types'
 import { getSnapshot, initStateClient, subscribe, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 
 /** 一个会话正在等用户做的事 */

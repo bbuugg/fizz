@@ -1,6 +1,6 @@
 /** 防回归：修改/删除主机必须失效 exec、SFTP 和跳板下游；只改名称不打断终端。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { HostConfig, SshHostConfig } from '@fizz/contracts/types'
+import type { HostConfig, SshHostConfig } from '@fizz/workspace/host-types'
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), save: vi.fn(), remove: vi.fn(), groupIds: vi.fn(), removeGroup: vi.fn(), dropMonitor: vi.fn(), stopTunnels: vi.fn(), closeTerminal: vi.fn(),
   exec: vi.fn(), sftp: vi.fn(), sandbox: vi.fn()

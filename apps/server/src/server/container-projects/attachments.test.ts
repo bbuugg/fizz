@@ -1,6 +1,6 @@
 // 防止容器拿到宿主 localhost / 外部附件 URL，或把 base64 请求副本写回原始历史。
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { toModelMessages } from '@fizz/agent'
 import { inlineAttachments } from './attachments'
 

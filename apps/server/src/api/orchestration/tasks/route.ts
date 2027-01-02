@@ -1,4 +1,4 @@
-import type { CreateOrchestrationTaskInput } from '@fizz/contracts'
+import type { CreateOrchestrationTaskInput } from '@fizz/workspace/orchestration'
 import { createOrchestrationTask } from '@/lib/server/orchestration'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

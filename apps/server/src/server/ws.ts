@@ -22,7 +22,7 @@
  * （`upgrade` 不在 Hono `onError` 的覆盖范围内，见 `terminal/ws.ts` 的说明）。
  * 所以最外层包一层 try/catch：与其让进程死，不如拒掉这一条连接、留条日志。
  */
-import { TERMINAL_WS_PATH, SSH_TERMINAL_WS_PATH } from '@fizz/contracts/api'
+import { TERMINAL_WS_PATH, SSH_TERMINAL_WS_PATH } from '@fizz/workspace/terminal-paths'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { rejectSocket, resolveUpgradeUrl, type UpgradeableServer } from './lib/ws'

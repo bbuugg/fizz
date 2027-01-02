@@ -12,7 +12,7 @@
 import { useRef, type RefObject } from 'react'
 import { Quote } from 'lucide-react'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import type { QuoteDraft } from '@fizz/contracts/quote-pointer'
+import type { QuoteDraft } from '@fizz/agent/quote-pointer'
 import { captureQuoteSelector } from '@fizz/agent-kit/shared/lib/quote-text'
 import {
   SelectionBubbleLayer,

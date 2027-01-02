@@ -10,7 +10,8 @@
  * 5. 粘贴围栏复用共享协议：完整围栏剥掉，未闭合的普通文本不能被标题单独吞掉。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentConversation, AiModelConfig } from '@fizz/contracts/types'
+import type { AgentConversation } from '@fizz/workspace/conversation-types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 const { generateConversationTitle } = vi.hoisted(() => ({
   generateConversationTitle: vi.fn()

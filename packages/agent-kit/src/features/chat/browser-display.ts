@@ -1,5 +1,5 @@
 /** 浏览器共享显示状态的本地写入意图。服务器快照只下行，不能反过来当作新的用户操作。 */
-import type { BrowserDisplay } from '@fizz/contracts'
+import type { BrowserDisplay } from '@fizz/workspace/browser-types'
 
 /** 只发有变化的草稿字段；其它客户端更新过的未编辑字段保留服务器最新值。 */
 export function browserDisplayPatch(display: BrowserDisplay, draft: Partial<BrowserDisplay>): Partial<BrowserDisplay> {

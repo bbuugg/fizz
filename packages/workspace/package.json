@@ -13,6 +13,10 @@
     "./env": {
       "types": "./src/env.ts",
       "default": "./src/env.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
     }
   },
   "files": [
@@ -23,7 +27,6 @@
   },
   "dependencies": {
     "@fizz/acp": "*",
-    "@fizz/contracts": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",
     "@fizz/plugin": "*",

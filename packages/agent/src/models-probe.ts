@@ -13,7 +13,7 @@
  *
  * 缺省 baseURL 与 Pi 各 provider 的缺省保持一致，免得出现「这里拉得到、跑起来 404」。
  */
-import type { AiProviderKind } from '@fizz/contracts/types'
+import type { AiProviderKind } from '@fizz/workspace/model-settings'
 import type { UpstreamModelsInput } from '@fizz/workspace'
 
 const TIMEOUT_MS = 15_000

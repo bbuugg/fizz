@@ -8,7 +8,7 @@
  * `doStart` 用运行参数指纹发现对不上，自动删容器按新参数重建。要立刻生效由前端接着调
  * `POST /:id/rebuild`。逻辑都在 `container-projects/lifecycle.ts`。
  */
-import type { ContainerProjectUpdateInput } from '@fizz/contracts'
+import type { ContainerProjectUpdateInput } from '@fizz/workspace/container-types'
 import { updateContainerProject } from '@/lib/server/container-projects/lifecycle'
 import { projectError } from '@/lib/server/projects'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'

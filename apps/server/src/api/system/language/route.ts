@@ -3,8 +3,8 @@
  *
  * 鉴权由根 `app.ts` 的中间件统一兜底。
  */
-import type { AppLanguage } from '@fizz/contracts'
-import { normalizeLanguage } from '@fizz/contracts'
+import type { AppLanguage } from '@fizz/i18n'
+import { normalizeLanguage } from '@fizz/i18n'
 import { domain } from '@/lib/server/state'
 import { setLanguage } from '@fizz/i18n'
 import { parseJsonBody } from '@/app/api/_lib/auth'

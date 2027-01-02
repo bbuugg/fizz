@@ -1,6 +1,6 @@
 /** 防止设置页检测到的路径与 PTY 启动不一致、禁用委派失效，以及密文随目录下发。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CliAgentConfig } from '@fizz/contracts'
+import type { CliAgentConfig } from '@fizz/workspace/terminal-agent'
 
 const mock = vi.hoisted(() => ({
   data: { cliAgents: [] as Array<CliAgentConfig & { env?: Record<string, string> }> },

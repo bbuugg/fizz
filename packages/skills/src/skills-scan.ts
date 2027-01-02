@@ -6,7 +6,7 @@
  * 两边共用这一份扫描（frontmatter 解析、junction 处理、去重都在这里，
  * 避免各写一份然后慢慢漂）。
  *
- * 类型刻意做成结构化的泛型（`S extends string`），不依赖 @fizz/contracts：
+ * 类型刻意做成结构化的泛型（`S extends string`），不依赖 @fizz/workspace：
  * 这个包要保持「只依赖 ai / zod / node」的独立性（见 index.ts 的说明）。
  */
 import { promises as fs } from 'node:fs'
@@ -32,7 +32,7 @@ export interface SkillRoot<S extends string = string> {
   dir: string
 }
 
-/** 扫出来的一个技能（字段与 @fizz/contracts 的 SkillInfo 对齐） */
+/** 扫出来的一个技能（字段与 @fizz/skills 的 SkillInfo 对齐） */
 export interface ScannedSkill<S extends string = string> {
   /** 技能 id：SKILL.md 的绝对路径（唯一、稳定；启停状态按它记） */
   id: string
@@ -52,7 +52,7 @@ export interface ScannedRoot<S extends string = string> {
   count: number
 }
 
-/** 标准技能来源（与 @fizz/contracts 的 SkillSource 一致） */
+/** 标准技能来源（与 @fizz/skills 的 SkillSource 一致） */
 export type StandardSkillSource = 'builtin' | 'workspace' | 'user' | 'agents' | 'custom'
 
 /**

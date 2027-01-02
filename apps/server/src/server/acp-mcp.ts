@@ -1,6 +1,7 @@
 /** 会话选中的 MCP → ACP 连接配置。完整凭据只在服务端传给外部 agent。 */
 import type { AcpMcpServer } from '@fizz/acp'
-import type { AgentChatMessage, AgentConversation } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AgentConversation } from '@fizz/workspace/conversation-types'
 import { normalizeMcpTransport, type McpServerConfig } from '@fizz/mcp/types'
 
 /** 追加用户消息后，只有原始历史仍是同一前缀且当前目标未变，才允许回查。 */

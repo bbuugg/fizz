@@ -1,6 +1,6 @@
 import { localGitExec, repoRoot, type GitExec } from '@fizz/git'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import { createLocalBackend } from '@fizz/tools'
 import { createRemoteBackend } from '@/lib/server/ssh/workspace-backend'
 import { createRemoteGitExec } from '@/lib/server/ssh/git-exec'

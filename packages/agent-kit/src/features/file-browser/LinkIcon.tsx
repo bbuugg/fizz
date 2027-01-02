@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowUpRight, Globe, TriangleAlert, Folder, Link2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { FileLinkInfo } from '@fizz/contracts/types'
+import type { FileLinkInfo } from '@fizz/workspace/message-types'
 import { openExternal } from '@fizz/agent-client/web-host'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 import { Button } from '@fizz/ui/button'

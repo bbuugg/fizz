@@ -1,6 +1,6 @@
 /** 远端预览的有界分片读取：只读内存，不创建下载任务、不触发另存为。 */
 import type { AgentApi } from '@fizz/agent-client/api'
-import { SFTP_CHUNK_BYTES } from '@fizz/contracts/api'
+import { SFTP_CHUNK_BYTES } from '@fizz/workspace/upload'
 import { t } from '@fizz/i18n'
 import type { BrowserEntry, BrowserPreviewSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { extOf } from '@fizz/agent-kit/features/file-browser/file-kind'

@@ -21,7 +21,7 @@
 import type { Terminal } from '@xterm/xterm'
 import Zmodem from 'zmodem.js'
 import type { ZmodemSession, ZmodemTransfer } from 'zmodem.js'
-import type { SshCharset } from '@fizz/contracts/types'
+import type { SshCharset } from '@fizz/workspace/host-types'
 import type { TerminalProcess, ZmodemFile } from '@fizz/agent-client/web-host'
 import { getZmodemBridge } from '@fizz/agent-client/web-host'
 import { createSshTerminalDecoder } from './ssh-terminal-output'

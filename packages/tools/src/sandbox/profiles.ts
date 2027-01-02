@@ -14,7 +14,7 @@
  */
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import type { SandboxExecutionPolicy, SandboxPolicy } from '@fizz/contracts/workspace'
+import type { SandboxExecutionPolicy, SandboxPolicy } from '@fizz/workspace/workspace'
 
 /**
  * 解析到执行层真正比较的那个路径（符号链接全部展开）。

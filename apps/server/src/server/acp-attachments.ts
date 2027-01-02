@@ -8,8 +8,8 @@
  * agent —— 与内置会话「省略但告诉模型」同一口径，别让用户以为图发出去了。
  */
 import type { AcpPromptAttachment } from '@fizz/acp'
-import type { UploadFileRef } from '@fizz/contracts/types'
-import { isTextDocumentMime } from '@fizz/contracts/api'
+import type { UploadFileRef } from '@fizz/workspace/message-types'
+import { isTextDocumentMime } from '@fizz/workspace/upload'
 import { createInlineBudget } from '@fizz/agent'
 import { adapterFor } from './upload/adapters'
 import { createAttachmentResolver } from './upload/attachments'

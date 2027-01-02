@@ -11,7 +11,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { resolveDataDir } from '@fizz/workspace'
-import { UPLOAD_EXT_BY_MIME } from '@fizz/contracts/api'
+import { UPLOAD_EXT_BY_MIME } from '@fizz/workspace/upload'
 import { jsonError } from '@/app/api/_lib/auth'
 import { mediaResponse } from '@/lib/server/lib/media'
 

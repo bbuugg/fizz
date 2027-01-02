@@ -2,7 +2,7 @@
  * 内置浏览器运行时状态接口的 API DTO。
  * 类型真源在本包，前端一律 `import type` 引用。
  */
-import type { BrowserRuntime } from '@fizz/contracts'
+import type { BrowserRuntime } from '@fizz/workspace/browser-types'
 import type { BackgroundTaskView } from '@fizz/agent'
 
 /**

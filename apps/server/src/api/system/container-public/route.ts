@@ -22,11 +22,7 @@
  * 鉴权由根 `app.ts` 的中间件统一兜底（`/api/*` 全走 JWT）。
  */
 import { isIP } from 'node:net'
-import {
-  normalizePublicDomain,
-  wildcardOf,
-  type ContainerPublicSettings
-} from '@fizz/contracts'
+import { normalizePublicDomain, wildcardOf, type ContainerPublicSettings } from '@fizz/workspace/container-public'
 import { domain } from '@/lib/server/state'
 import { parseJsonBody } from '@/app/api/_lib/auth'
 import {

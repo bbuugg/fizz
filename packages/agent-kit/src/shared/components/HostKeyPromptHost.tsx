@@ -12,7 +12,7 @@
  * 对话框不参与「这台机器是否可信」的判定本身。
  */
 import { useEffect, useRef, useState } from 'react'
-import type { SshHostKeyCheckEvent } from '@fizz/contracts/types'
+import type { SshHostKeyCheckEvent } from '@fizz/agent/event-types'
 import {
   AlertDialog,
   AlertDialogAction,

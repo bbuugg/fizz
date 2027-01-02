@@ -14,52 +14,27 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:
 import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { CliAgentConfig } from '@fizz/contracts'
-import type {
-  AgentConversation,
-  AgentWorkspace,
-  AiModelConfig,
-  ScriptEntry,
-  ScriptGroup,
-  SshAuthType,
-  SshCharset,
-  SshTunnel,
-  HostGroup,
-  TaskTrigger
-} from '@fizz/contracts/types'
+import type { CliAgentConfig } from './terminal-agent'
+import type { AgentConversation } from './conversation-types'
+import type { AgentWorkspace } from './workspace-types'
+import type { AiModelConfig } from './model-settings'
+import type { ScriptEntry, ScriptGroup } from './script-types'
+import type { SshAuthType, SshCharset, SshTunnel, HostGroup } from './host-types'
+import type { TaskTrigger } from './trigger-types'
 import type { AcpAgentConfig } from '@fizz/acp'
 import type { McpOAuthPending, McpServerConfig } from '@fizz/mcp'
 import type { SkillSettings } from '@fizz/skills'
 import { isPluginSettingValue, type PluginSettingValue, type PluginSettings } from '@fizz/plugin'
-import type {
-  OrchestrationRun,
-  OrchestrationTask,
-  OrchestrationDispatch,
-  OrchestrationMessage
-} from '@fizz/contracts'
-import {
-  normalizeSubagentSettings,
-  type SubagentSettings
-} from '@fizz/contracts/types'
+import type { OrchestrationRun, OrchestrationTask, OrchestrationDispatch, OrchestrationMessage } from './orchestration'
+import { normalizeSubagentSettings, type SubagentSettings } from './subagent-settings'
 // 读盘归一化模型清单用（写盘那条路在 domain.ts 里，共用同一个函数，别另写一份）
 import { normalizeModelEntries } from './model-entries'
-// ⚠️ 走**根入口**而不是 `@fizz/contracts/browser` 子路径：各端的 vite config 只为
-// 「列出来的」子路径写了 alias（前缀匹配下未列出的子路径会被拼成 index.ts/browser），
-// 而根入口四处都登记过。browser.ts 本身就是浏览器安全的，从根入口引不会带进 Node 代码。
-import {
-  detectLanguageFromLocale,
-  type AppLanguage,
-  normalizeContainerPublicSettings,
-  type ContainerPublicSettings,
-  normalizeDockerConnectionSettings,
-  type DockerConnectionSettings,
-  normalizePrefs,
-  DEFAULT_PREFS,
-  type PrefsSnapshot,
-  normalizeConversationTitleModel,
-  type HistoryMcpSettings,
-  type ConversationTitleModelSetting
-} from '@fizz/contracts'
+import { detectLanguageFromLocale, type AppLanguage } from '@fizz/i18n'
+import { normalizeContainerPublicSettings, type ContainerPublicSettings } from './container-public'
+import { normalizeDockerConnectionSettings, type DockerConnectionSettings } from './docker-connection'
+import { normalizePrefs, DEFAULT_PREFS, type PrefsSnapshot } from './prefs'
+import { normalizeConversationTitleModel, type ConversationTitleModelSetting } from './subagent-settings'
+import type { HistoryMcpSettings } from '@fizz/mcp/history-types'
 import {
   conversationRootFor,
   fallbackConversationRoot,
@@ -265,7 +240,7 @@ export interface CoreData {
   /**
    * **Docker 连接方式**（自动探测 / 本地 socket / TCP），全局一份。
    *
-   * 自动探测覆盖不到私有安装与远端 daemon（见 @fizz/contracts 的 `docker-connection`
+   * 自动探测覆盖不到私有安装与远端 daemon（见 `@fizz/workspace/docker-connection`
    * 文件头）；`DOCKER_HOST` 环境变量仍然优先于这里。
    */
   dockerConnectionSettings: DockerConnectionSettings

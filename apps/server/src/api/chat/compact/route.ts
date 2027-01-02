@@ -1,4 +1,4 @@
-import type { NativeTurnHistory } from '@fizz/contracts'
+import type { NativeTurnHistory } from '@fizz/workspace/native-history'
 /**
  * 压缩上下文：POST /api/chat/compact
  *
@@ -23,7 +23,7 @@ import {
   modelUserMessageIds,
   toModelMessageGroups
 } from '@fizz/agent'
-import { resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/contracts/types'
+import { resolveEffectiveContextWindow, withModelApiStyle } from '@fizz/workspace/model-settings'
 import { createSSEStream } from '@/app/api/_lib/sse'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { buildAssistantMessage } from '@/lib/server/assistant-message'

@@ -1,14 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { MousePointer2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type {
-  BrowserBox,
-  BrowserElement,
-  BrowserFrame,
-  BrowserInputEvent,
-  BrowserLog,
-  BrowserSessionState
-} from '@fizz/contracts'
+import type { BrowserBox, BrowserElement, BrowserFrame, BrowserInputEvent, BrowserLog, BrowserSessionState } from '@fizz/workspace/browser-types'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@fizz/ui/context-menu'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'

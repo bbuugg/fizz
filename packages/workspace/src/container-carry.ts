@@ -13,7 +13,7 @@
  *  - 同 id 旧记录：重命名 —— 只传 `name`，靠它把 `container` 带过去；
  *  - 同路径记录：换目录场景下 `byPath` 命中的那条。
  */
-import type { ContainerProjectConfig } from '@fizz/contracts'
+import type { ContainerProjectConfig } from './container-types'
 
 export function pickContainer(
   input?: ContainerProjectConfig,

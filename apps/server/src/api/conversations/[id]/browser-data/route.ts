@@ -12,8 +12,8 @@
  *
  * 返回 204：清完没有可展示的新状态，占用数字由设置页那条全局 `GET /api/browser/data` 负责。
  */
-import { isLocalConversationId } from '@fizz/contracts/types'
-import { agentBrowserSessionId } from '@fizz/contracts'
+import { isLocalConversationId } from '@fizz/workspace/conversation-types'
+import { agentBrowserSessionId } from '@fizz/workspace/browser-types'
 import { browserSessions } from '@fizz/tools'
 import { domain } from '@/lib/server/state'
 import { jsonError } from '@/app/api/_lib/auth'

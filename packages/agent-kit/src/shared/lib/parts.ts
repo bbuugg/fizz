@@ -5,8 +5,10 @@
  * 同样的「tool-result 按 toolCallId 回填到对应 tool-call 上」），
  * 这样同一段历史在三个端渲染出来是一致的。
  */
-import type { AgentChatMessage, AgentMessagePart, AgentStreamEvent } from '@fizz/contracts/types'
-import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary, ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
+import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
+import type { AgentStreamEvent } from '@fizz/agent/types'
+import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary } from '@fizz/workspace/message-parts'
+import { ERROR_TEXT_PREFIX } from '@fizz/workspace/message-types'
 import { t } from '@fizz/i18n'
 import { toolDisplayOf, toolDisplayAdapterIdOf } from './tool-display-adapters'
 import { pluginToolSummaryOf, pluginToolTitleOf } from './plugin-tool-views'

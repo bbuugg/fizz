@@ -19,8 +19,9 @@ import {
 } from '@fizz/tools'
 import { HOOKS, hookValue } from '@fizz/plugin'
 import type { HooksService, Plugin, PluginObject, ResolvedTool, ToolOrigin } from '@fizz/plugin'
-import type { AgentConfirmInput, AiPermissionMode } from '@fizz/contracts/types'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { AgentConfirmInput } from './types'
+import type { AiPermissionMode } from '@fizz/workspace/model-settings'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 
 /** 挂载一个插件时携带的配置（`ctx.plugin(plugin, config)` 的 config） */
 export interface MountedPlugin {

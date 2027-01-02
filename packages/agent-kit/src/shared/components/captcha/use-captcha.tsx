@@ -17,12 +17,7 @@
  * - 文案只有中文（工作台没有多语言）。
  */
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import type {
-  CaptchaAnswer,
-  CaptchaChallenge,
-  CaptchaIssueResponse,
-  CaptchaVerifyResponse
-} from '@fizz/contracts'
+import type { CaptchaAnswer, CaptchaChallenge, CaptchaIssueResponse, CaptchaVerifyResponse } from '@fizz/workspace/captcha-types'
 import { resolveServerUrl } from '@fizz/agent-client/server-base'
 import {
   Dialog,

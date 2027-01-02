@@ -4,7 +4,7 @@
  * 抽出来是为了让「隧道叫什么 / 转发摘要怎么写」只有一份口径：清单页与底栏徽标
  * 各写一套的话，同一隧道在两处可能叫不同的名字。
  */
-import type { SshTunnel } from '@fizz/contracts/types'
+import type { SshTunnel } from '@fizz/workspace/host-types'
 
 /** 一行的转发摘要（与运行日志同风格，见服务端 `ssh/tunnels.ts`） */
 export function tunnelSummary(tunnel: SshTunnel): string {

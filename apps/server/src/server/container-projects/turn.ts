@@ -18,24 +18,14 @@
  * 不写进容器环境变量、不落容器磁盘、不进镜像（容器内不持久化任何密钥）。
  */
 import { randomUUID } from 'node:crypto'
-import { encodeConversationHistory, isNativeHistory, type NativeTurnHistory, type ConversationHistoryFile } from '@fizz/contracts'
+import { encodeConversationHistory, isNativeHistory, type NativeTurnHistory, type ConversationHistoryFile } from '@fizz/workspace/native-history'
 import { buildAgentSystemPrompt, defaultContextWindowFromEnv, type RunAgentResult } from '@fizz/agent'
-import {
-  CONTAINER_ENV_IMAGES,
-  CONTAINER_PROTOCOL_VERSION,
-  resolveContextWindow,
-  resolveEffectiveContextWindow
-} from '@fizz/contracts/types'
-import type {
-  AgentChatMessage,
-  AgentStopInfo,
-  AgentConfirmInput,
-  AgentStreamEvent,
-  AiModelConfig,
-  AskFollowupAnswer,
-  AskFollowupRequest,
-  TurnUsage
-} from '@fizz/contracts/types'
+import { CONTAINER_ENV_IMAGES, CONTAINER_PROTOCOL_VERSION } from '@fizz/workspace/container-types'
+import { resolveContextWindow, resolveEffectiveContextWindow } from '@fizz/workspace/model-settings'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AgentStopInfo, TurnUsage } from '@fizz/workspace/conversation-types'
+import type { AgentConfirmInput, AgentStreamEvent, AskFollowupAnswer, AskFollowupRequest } from '@fizz/agent/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import type { ChatRequest } from '@fizz/agent'
 import { domain, emitServerEvent, markDirty } from '../state'
 import { scheduleConversationWake } from '../conversation-notices'

@@ -1,6 +1,6 @@
 /** 防回归：只搜索正文，忽略思考、工具和附件；各正文段的命中序号必须与渲染定位一致。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { matchTextChunks, searchMessages } from './message-search'
 
 describe('searchMessages', () => {

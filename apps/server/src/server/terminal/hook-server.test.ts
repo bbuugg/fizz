@@ -2,7 +2,7 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TerminalAgentStatus } from '@fizz/contracts'
+import type { TerminalAgentStatus } from '@fizz/workspace/terminal-agent'
 
 const mocks = vi.hoisted(() => ({
   tokens: new Map<string, string>(),

@@ -1,5 +1,5 @@
 /**
- * 语音转写的 WS 通道：`/api/speech/stream`（协议见 `@fizz/contracts` 的 `speech.ts`）。
+ * 语音转写的 WS 通道：`/api/speech/stream`（协议见 `@fizz/plugin/speech`）。
  *
  * 一连接 = 一次录音：
  * 1. 客户端先发一帧**文本** `start`（providerId / 语言 / 词表提示）；
@@ -15,14 +15,7 @@
 import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
-import {
-  decodeSpeechPcm,
-  SPEECH_MAX_BYTES,
-  SPEECH_MAX_CHUNK_BYTES,
-  SPEECH_WS_PATH,
-  type SpeechClientMessage,
-  type SpeechServerMessage
-} from '@fizz/contracts'
+import { decodeSpeechPcm, SPEECH_MAX_BYTES, SPEECH_MAX_CHUNK_BYTES, SPEECH_WS_PATH, type SpeechClientMessage, type SpeechServerMessage } from '@fizz/plugin/speech'
 import { appLog } from '@fizz/workspace'
 import { attachSocketHeartbeat, rejectSocket } from '../lib/ws'
 import { verifyWsToken } from '../auth'

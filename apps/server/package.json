@@ -12,7 +12,6 @@
   "dependencies": {
     "@fizz/acp": "*",
     "@fizz/agent": "*",
-    "@fizz/contracts": "*",
     "@fizz/git": "*",
     "@fizz/i18n": "*",
     "@fizz/mcp": "*",

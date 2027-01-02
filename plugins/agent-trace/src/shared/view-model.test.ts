@@ -1,6 +1,6 @@
 /** 防回归：同名工具并行、子智能体和模型步骤必须按稳定 ID 独立关联；不虚构工具耗时。 */
 import { describe, expect, it } from 'vitest'
-import type { AgentTraceEvent } from '@fizz/contracts'
+import type { AgentTraceEvent } from '@fizz/plugin/agent-trace'
 import { traceNodes } from './view-model'
 let sequence = 0
 const event = (kind: string, data: Record<string, unknown>, parentToolCallId?: string): AgentTraceEvent => ({

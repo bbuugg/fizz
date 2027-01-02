@@ -13,11 +13,8 @@
  * 写错的代价是用户报过的那个 bug：分屏时在 B 标签选模型，A（焦点）会话的待发目标
  * 被一起改掉，两个 composer 的 pill 同步变。
  */
-import {
-  DEFAULT_BROWSER_SETTINGS,
-  type BrowserSettings,
-} from "@fizz/contracts";
-import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from "@fizz/contracts/types";
+import { DEFAULT_BROWSER_SETTINGS, type BrowserSettings } from "@fizz/workspace/browser-types";
+import { DEFAULT_CONTEXT_WINDOW, resolveContextWindow } from "@fizz/workspace/model-settings";
 import { rememberTarget } from "@fizz/agent-kit/shared/lib/last-target";
 import { saveAcpPermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import type { ConvInternals } from "../internals/context";

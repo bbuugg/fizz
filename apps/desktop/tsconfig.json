@@ -26,8 +26,6 @@
       "@/app/api/*": ["../../apps/server/src/api/*"],
       "@fizz/agent-host": ["../../packages/agent-host/src/index.ts"],
       "@fizz/agent-host/*": ["../../packages/agent-host/src/*"],
-      "@fizz/contracts": ["../../packages/contracts/src/index.ts"],
-      "@fizz/contracts/*": ["../../packages/contracts/src/*"],
       "@fizz/server/ws": ["../../apps/server/src/server/ws.ts"],
       "@fizz/server/container-projects/public-gateway": [
         "../../apps/server/src/server/container-projects/public-gateway.ts"

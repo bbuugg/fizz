@@ -59,3 +59,5 @@ export {
   isCloneCanceled
 } from './clone'
 export * from './api-types'
+
+export * from './worktree-id'

@@ -1,7 +1,7 @@
 /** Streamable HTTP 的无状态模式：只接受 POST，不保留 SSE 连接。调用时重新校验授权。 */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import { HISTORY_CHARACTER_LIMIT, HISTORY_QUERY_LIMIT, type HistoryLookupUsage } from '@fizz/contracts/types'
+import { HISTORY_CHARACTER_LIMIT, HISTORY_QUERY_LIMIT, type HistoryLookupUsage } from './history-types'
 import { historyInputSchema, historyTools, recordLookup, type HistoryEntry } from './history'
 
 export interface HistoryTurn extends HistoryLookupUsage {

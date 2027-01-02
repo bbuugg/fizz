@@ -15,7 +15,7 @@
  * 失败契约：runner 自己的任何失败都打印 `windows-acl-run: <detail>` 并退出 127；
  * 界面上的「被拒绝」是另一套（Access is denied / 拒绝访问），两者不能混。
  */
-import type { SandboxPolicy } from '@fizz/contracts/workspace'
+import type { SandboxPolicy } from '@fizz/workspace/workspace'
 import type { RunnerFailureRule } from './types'
 
 /** runner 侧失败时的专用退出码（与 harness 的 RUNNER_FAILURE_EXIT 一致） */

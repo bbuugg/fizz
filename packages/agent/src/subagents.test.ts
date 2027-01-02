@@ -27,10 +27,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { defineTool, type ToolParameters } from '@fizz/plugin'
 import { validateToolArguments } from '@earendil-works/pi-ai'
 import { z } from 'zod'
-import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/contracts/types'
-import type { AgentStreamEvent, AiModelConfig, SubagentDefinition, SubagentId } from '@fizz/contracts/types'
+import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/workspace/subagent-settings'
+import type { AgentStreamEvent } from './types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import type { SubagentDefinition, SubagentId } from '@fizz/workspace/subagent-settings'
 import type { BackgroundTaskDetail, BackgroundTaskView, BackgroundTaskStatus } from './api-types'
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import {
   applyBuiltinOverride,
   buildDelegationTools,

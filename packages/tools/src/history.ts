@@ -4,7 +4,8 @@
  * 检索、分页和工具 schema 由 @fizz/mcp/history 统一提供。这里负责从消息抽取证据 ——
  * `AgentChatMessage` 的形状、工具结果挂在哪，只有这里说了算。
  */
-import type { AgentChatMessage, HistoryEvidence } from '@fizz/contracts/types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { HistoryEvidence } from '@fizz/mcp/history-types'
 export type { HistoryEvidence }
 
 /** 只供检查点输入使用，不改写原始工具历史；优先保留命令/测试证据和中间错误。 */

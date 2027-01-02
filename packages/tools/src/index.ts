@@ -31,3 +31,5 @@ export * from './browser'
 export * from './sandbox'
 export * from './worker-tools'
 export * from './api-types'
+
+export * from '@fizz/workspace/browser-types'

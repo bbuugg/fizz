@@ -6,7 +6,7 @@
  * 2. 未分组位置 / 已删分组的兜底算错 —— 主机会从列表里凭空消失，或者在顶部多个空标题。
  */
 import { describe, expect, it } from 'vitest'
-import type { HostConfig, HostGroup } from '@fizz/contracts/types'
+import type { HostConfig, HostGroup } from '@fizz/workspace/host-types'
 import {
   hostPaletteSections,
   UNGROUPED_HOST_SECTION_ID

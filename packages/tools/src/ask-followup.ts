@@ -11,7 +11,7 @@
 
 import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
-import type { AskFollowupAnswer } from '@fizz/contracts/types'
+import type { AskFollowupAnswer } from '@fizz/agent/types'
 
 /** 工具名：模型用它向用户提问（对应工具定义里的 `name`） */
 export const ASK_FOLLOWUP_TOOL = 'ask'

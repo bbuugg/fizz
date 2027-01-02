@@ -12,7 +12,7 @@
  */
 import { FolderOpen, Link2, Terminal } from 'lucide-react'
 import type { ComponentType } from 'react'
-import type { QuickAction, QuickActionKind } from '@fizz/contracts/workspace-config'
+import type { QuickAction, QuickActionKind } from '@fizz/workspace/workspace-config'
 
 /** 三类快捷功能的展示名（表单下拉与列表共用） */
 export const QUICK_ACTION_KIND_LABELS: Record<QuickActionKind, string> = {

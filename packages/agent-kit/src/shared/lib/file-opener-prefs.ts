@@ -1,7 +1,7 @@
 /** 显式默认打开方式：复用现有偏好同步；不保存按 priority 自动选中的结果。 */
 import { useMemo, useSyncExternalStore } from 'react'
 import type { PluginFileOpenerView } from '@fizz/plugin'
-import { normalizeFileOpenerDefaults, type FileOpenerPreference } from '@fizz/contracts'
+import { normalizeFileOpenerDefaults, type FileOpenerPreference } from '@fizz/workspace/prefs'
 import { writePref } from './prefs-sync'
 
 const KEY = 'fizz.web.fileOpenerDefaults'

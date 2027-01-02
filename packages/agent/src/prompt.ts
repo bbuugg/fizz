@@ -24,7 +24,7 @@ export type {
 } from './model-messages'
 import { buildAgentTools, type AgentPermissionMode, type AgentToolOptions } from '@fizz/tools'
 import { buildSkillsPromptSection, type AgentSkill } from '@fizz/skills'
-import { DEFAULT_MAX_STEPS } from '@fizz/contracts/api'
+import { DEFAULT_MAX_STEPS } from '@fizz/workspace/turn-limits'
 
 /**
  * Agent 单轮对话的最大工具步数（**缺省值**，调用方可用 `RunAgentOptions.maxSteps` 覆盖）。
@@ -46,19 +46,7 @@ export interface AgentHistoryMessage {
 }
 
 /** 流事件（reasoning-delta 为思考内容增量；形状与 AiStreamEvent 的历史约定一致） */
-export type AgentStreamEvent =
-  | { type: 'text-delta'; delta: string }
-  | { type: 'reasoning-delta'; delta: string }
-  | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown }
-  | {
-      type: 'tool-result'
-      toolCallId: string
-      toolName: string
-      output: unknown
-      isError?: boolean
-    }
-  | { type: 'finish'; finishReason: string }
-  | { type: 'error'; message: string }
+export type { AgentStreamEvent } from './types'
 
 /**
  * 「这一轮有步数预算」这条约定（系统提示词里的**静态**一段）。

@@ -21,7 +21,7 @@ import {
   toolState
 } from '@fizz/agent-kit/shared/lib/parts'
 import { reasoningPreview } from '@fizz/agent-kit/shared/lib/preview-text'
-import type { AgentMessagePart } from '@fizz/contracts/types'
+import type { AgentMessagePart } from '@fizz/workspace/message-types'
 
 /** 每个 part 后面是否还会出现可见的普通正文输出（错误提示不算正文边界）。 */
 export function textOutputAfterByPart(parts: readonly AgentMessagePart[]): boolean[] {

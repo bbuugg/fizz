@@ -30,7 +30,7 @@ vi.mock('@/app/api/_lib/auth', () => ({
 }))
 
 import { DELETE, POST } from './route'
-import type { QueuedMessage } from '@fizz/contracts/types'
+import type { QueuedMessage } from '@fizz/workspace/message-types'
 
 const conversation = { id: 'conv-steer', backend: 'builtin' }
 const queuedItem: QueuedMessage = { id: 'queue-1', text: '要转成插话', createdAt: 1, target: { backend: 'builtin', configId: 'config', modelId: 'model' }, reasoningEffort: 'high', files: [{ name: 'image.png', mediaType: 'image/png', url: '/api/uploads/image.png' }] }

@@ -1,6 +1,6 @@
 /** 防回归：服务端 `browser:active` 只翻译成该会话的浏览器面板信号，其它事件不误触发。 */
 import { describe, expect, it } from 'vitest'
-import type { ServerEvent } from '@fizz/contracts/types'
+import type { ServerEvent } from '@fizz/agent/event-types'
 import { browserActiveConversationId } from './browser-active'
 
 describe('browser active server event', () => {

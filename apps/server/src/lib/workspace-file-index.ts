@@ -14,7 +14,7 @@
  * 后台重建**（按键不能被重建卡住）；文件面板增删改后由路由调 `invalidate` 立即作废。
  * 没有任何 watcher —— 索引过期最多影响一次搜索的「新文件不在里面」。
  */
-import type { WorkspaceBackend } from '@fizz/contracts/workspace'
+import type { WorkspaceBackend } from '@fizz/workspace/workspace'
 import type { FsSearchHit } from '@fizz/workspace'
 import { ripgrepListFiles } from '@fizz/tools'
 

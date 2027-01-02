@@ -9,7 +9,7 @@
  * 单行标题；清洗后为空就当没生成（返回 `undefined`），调用方保留截断标题即可 —— 宁可
  * 名字朴素，也不要把 `{"title": ""}` 这种东西写到侧栏上。
  */
-import type { AiModelConfig } from '@fizz/contracts/types'
+import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { completePiText } from './pi-completion'
 
 /** Title limit in code points; long enough for concise titles in most languages. */

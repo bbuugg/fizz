@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { AcpElicitationRequest } from '@fizz/acp'
-import type { AskFollowupAnswer } from '@fizz/contracts/types'
+import type { AskFollowupAnswer } from '@fizz/agent/types'
 import {
   elicitationToFollowup,
   followupAnswerToElicitationContent

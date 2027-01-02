@@ -44,7 +44,7 @@ import {
   RefreshCw,
   TriangleAlert
 } from 'lucide-react'
-import type { TaskTrigger } from '@fizz/contracts/types'
+import type { TaskTrigger } from '@fizz/workspace/trigger-types'
 import { Button } from '@fizz/ui/button'
 import { Switch } from '@fizz/ui/switch'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'

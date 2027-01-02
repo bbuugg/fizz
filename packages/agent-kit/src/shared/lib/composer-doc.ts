@@ -10,7 +10,7 @@
  * | 节点 | 文本形态 |
  * | --- | --- |
  * | 点名（文件） | `[basename](./相对路径)` |
- * | 引用 | `[原文](./fizz-quote?…)`（行内链接，协议见 `@fizz/contracts/quote-pointer`） |
+ * | 引用 | `[原文](./fizz-quote?…)`（行内链接，协议见 `@fizz/agent/quote-pointer`） |
  * | 粘贴的原文 | ` ```pasted-text ` 围栏块（原文逐行照抄；节点是**行内**，序列化时从所在段落拆出） |
  * | 普通文字 | 原样 |
  *
@@ -36,12 +36,8 @@
  * `> 原文` + `批注：…`）。
  */
 import { mentionNameOf } from '@fizz/agent-kit/shared/lib/file-mentions'
-import { PASTE_BLOCK_INFO, pasteFenceText, readPasteBlock, splitPasteBlocks } from '@fizz/contracts'
-import {
-  quoteLinkOf,
-  quoteMarkOfLink,
-  type QuoteMark
-} from '@fizz/contracts/quote-pointer'
+import { PASTE_BLOCK_INFO, pasteFenceText, readPasteBlock, splitPasteBlocks } from '@fizz/agent/paste-block'
+import { quoteLinkOf, quoteMarkOfLink, type QuoteMark } from '@fizz/agent/quote-pointer'
 
 /** 行内纯文字 */
 export interface ComposerTextNode {
@@ -162,7 +158,7 @@ function normalizePath(path: string): string {
 }
 
 /** 兼容现有消费方；文本协议真源在 contracts，服务端也复用。 */
-export { PASTE_BLOCK_INFO, codeFenceOf } from '@fizz/contracts'
+export { PASTE_BLOCK_INFO, codeFenceOf } from '@fizz/agent/paste-block'
 
 /** 一行引用：`>` 或 `> 内容`（`>x` 不算 —— 那是用户手打的正文，不能悄悄变成引用块） */
 /**

@@ -1,7 +1,7 @@
 /**
  * 容器资源限额输入框的共用小工具（「新建容器型项目」与「容器设置」两个弹窗共用）。
  *
- * 边界常量来自 `@fizz/contracts/types`（服务端最终校验用的是同一份），这里只做
+ * 边界常量来自 `@fizz/workspace/container-types`（服务端最终校验用的是同一份），这里只做
  * 「限额 → 人话提示」。
  *
  * 两个弹窗的输入框都是草稿态数字（`@fizz/ui/number-field`），state 是
@@ -9,11 +9,7 @@
  * 落盘前把 `null` 换成 `0` 即可（不能用 `undefined`：JSON 会把它丢掉，于是「清空输入框」
  * 永远改不掉旧值，服务端只会收到「不改」）。
  */
-import {
-  CONTAINER_CPUS_MAX,
-  CONTAINER_MEMORY_LIMIT_MAX_MB,
-  CONTAINER_MEMORY_LIMIT_MIN_MB
-} from '@fizz/contracts/types'
+import { CONTAINER_CPUS_MAX, CONTAINER_MEMORY_LIMIT_MAX_MB, CONTAINER_MEMORY_LIMIT_MIN_MB } from '@fizz/workspace/container-types'
 
 /** 输入是否合法；返回可直接展示的人话原因（合法 = `undefined`）。`0` = 不限制 */
 export function limitsError(memory: number, cpus: number): string | undefined {

@@ -19,13 +19,12 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 
 | 位置 | 职责 | 硬约束 |
 | --- | --- | --- |
-| `packages/contracts` | 领域类型 + HTTP/SSE 契约 | 零 Electron、零 agent 运行时依赖；根入口不导出 `resolve-model` |
-| `packages/workspace` | 存储（JsonStore）、会话真源、领域逻辑 | 零 Electron、零 agent 运行时依赖 |
+| `packages/workspace` | 存储（JsonStore）、会话真源、领域逻辑与领域类型（消息 / 会话 / 工作区 / 模型设置等） | 零 Electron、零 agent 运行时依赖 |
 | `packages/agent` | `resolveModel`、agent 循环（`engine.ts`）、对话编排 | 零 Electron |
 | `packages/tools` | Agent 工具集 + 项目级工具 | `project-tools` 只准挂给项目管理助手 |
 | `packages/skills` `plugin` `mcp` `acp` `git` `shells` | 技能 / 插件 / MCP / 外部 agent / worktree / shell 探测 | 零 Electron |
 | `packages/win-sandbox` | Windows 写受限沙箱（受限令牌 + capability SID）与 runner 产物 | 零 Electron；koffi 懒加载，非 win32 不碰原生层；**runner 必须独立进程**（崩了不能拖主进程） |
-| `packages/agent-client` | 能力层：api / host 契约 / 宿主兜底 | **零 React、零 JSX**；不得反向依赖 kit / ui / host / apps |
+| `packages/agent-client` | 能力层：api / host 契约 / 宿主兜底 + 前后端共用 HTTP 端点契约（`api-contract.ts`） | **零 React、零 JSX**；不得反向依赖 kit / ui / host / apps |
 | `packages/agent-kit` | `src/shell`（web+desktop 外壳）+ `src/features`（业务面板） | 不得依赖 `agent-host` / `apps`；包内**没有 `@/*` 别名**，用 `@fizz/agent-kit/...` 互引 |
 | `packages/ui` `ui-tokens` `i18n` | 无业务原语、设计令牌、中英文案 | `ui` 只吃 props 与令牌，不发请求、不读领域状态 |
 | `apps/server` | Hono + SSE + WS，同源托管 web 产物 | 只做 Agent 能力 |
@@ -42,7 +41,7 @@ Fizz 是自托管的 AI Agent 工作台：**核心服务跑在一个 Node 进程
 
 - **上传只有 JSON+base64 一条路，禁止 multipart/FormData**：desktop 的 IPC 桥 body 只支持字符串，FormData 会被静默丢成空 body。
 - **SFTP 分片必须串行**（同一文件每片 `await` 到底）：服务端无状态、校验不了顺序，并发写同一个流会**静默损坏文件**，不报错直到用户打开。
-- **`.env` 是我们自己读的**（`packages/workspace/src/env.ts`），解析一律用 `dotenv`；真实环境变量优先于文件。contracts 每加一个子路径入口，`apps/server` 的 vite alias 要同步加。
+- **`.env` 是我们自己读的**（`packages/workspace/src/env.ts`），解析一律用 `dotenv`；真实环境变量优先于文件。包新增子路径导出时（`exports["./*"]`）要保证 `apps/server` 的打包解析一致。
 - 对话走 SSE，**必须有应用层心跳**（15s），否则空闲会被掐断。
 - **API key 绝不进 git**；落盘走 `SecretBox`（AES-256-GCM）。发往浏览器的视图不含明文（`hasApiKey` / `envKeys`），别为了「编辑好回填」把明文加回去。
 - **插件配置只认设置页（系统配置），不读环境变量**：一个凭据两个真源时，排查「为什么发不出去 / 传不上去」永远得先问「你到底配在哪」（`FIZZ_CONTAINER_DOMAIN` 也是同一条理由移除的）。容器 / 无界面部署用的是同一个设置页。

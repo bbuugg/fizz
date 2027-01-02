@@ -4,8 +4,8 @@
  * 原始会话消息（界面渲染 / 点击跳转用）不能被改写。
  */
 import { describe, expect, it } from 'vitest'
-import { quoteLinkOf } from '@fizz/contracts/quote-pointer'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import { quoteLinkOf } from '@fizz/agent/quote-pointer'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { acpHistory } from './acp-history'
 
 describe('acpHistory', () => {

@@ -13,6 +13,10 @@
     "./worktree": {
       "types": "./src/worktree.ts",
       "default": "./src/worktree.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
     }
   },
   "files": [

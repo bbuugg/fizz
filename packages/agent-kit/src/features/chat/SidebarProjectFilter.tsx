@@ -25,7 +25,7 @@ import {
   PickerLabel,
   PickerPanel,
 } from "@fizz/ui/picker-panel";
-import type { AgentWorkspace } from "@fizz/contracts/types";
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types";
 import { WorkspacePickerList } from "@fizz/agent-kit/features/chat/workspace-picker-list";
 import { useIsMobile } from "@fizz/agent-kit/shared/hooks/useIsMobile";
 import { useT } from "@fizz/agent-kit/shared/lib/language";

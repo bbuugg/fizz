@@ -6,7 +6,7 @@
  *   端口 / 运行态都是现读，所以这个接口与 WebSocket 推下来的内容一字不差）
  * - `POST /api/container-projects` → 201 + `AgentWorkspace`（body: `ContainerProjectCreateInput`）
  */
-import type { ContainerProjectCreateInput } from '@fizz/contracts'
+import type { ContainerProjectCreateInput } from '@fizz/workspace/container-types'
 import { createContainerProject } from '@/lib/server/container-projects/create'
 import { containerProjectsSnapshot } from '@/lib/server/container-projects/lifecycle'
 import { projectError } from '@/lib/server/projects'

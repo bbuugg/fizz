@@ -22,7 +22,10 @@
  * `create_conversation` 工具一起移除（2026-11），别再把工具侧的建会话逻辑加回来。
  */
 import { createHash } from 'node:crypto'
-import type { AgentConversation, AgentChatMessage, AiReasoningEffort, BrowserSettings } from '@fizz/contracts'
+import type { AgentConversation } from '@fizz/workspace/conversation-types'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
+import type { AiReasoningEffort } from '@fizz/workspace/model-settings'
+import type { BrowserSettings } from '@fizz/workspace/browser-types'
 import type { ConversationInput } from '@fizz/workspace'
 
 /** 配置修改刻意不动 updatedAt。只比较首发相关字段，忽略时间戳和探针运行态。 */

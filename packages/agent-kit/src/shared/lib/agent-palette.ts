@@ -1,8 +1,8 @@
 /** Agent 外壳的模块上下文与注册入口。注册稳定声明，resolve 时才读取当下 app / 权限 / 回调。 */
 import type { AgentApp } from '../hooks/useAgentApp'
 import type { WorkspaceAddActions } from '../../features/chat/workspace-add-actions'
-import type { HostConfig } from '@fizz/contracts/types'
-import type { PluginPaletteProviderView, PaletteResultItem } from '@fizz/contracts'
+import type { HostConfig } from '@fizz/workspace/host-types'
+import type { PluginPaletteProviderView, PaletteResultItem } from '@fizz/plugin/plugin-palette'
 import { createPaletteRegistry, type PaletteModule } from './palette-modules'
 
 export interface AgentPaletteContext {

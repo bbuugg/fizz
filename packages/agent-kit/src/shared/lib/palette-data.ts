@@ -1,5 +1,5 @@
 /** 命令面板的纯数据层：树搜索 / 分页 / 稳定身份，与 cmdk 和插件运行模式无关。 */
-import type { PaletteItem, PaletteQuery, PaletteResult, PaletteResultItem, PluginPaletteDeclaration } from '@fizz/contracts'
+import type { PaletteItem, PaletteQuery, PaletteResult, PaletteResultItem, PluginPaletteDeclaration } from '@fizz/plugin/plugin-palette'
 
 export interface PaletteProvider {
   key: string

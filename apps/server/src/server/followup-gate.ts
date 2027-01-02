@@ -11,7 +11,7 @@
  * 按 requestId 释放，见 `releaseFollowupsFor`）。
  */
 import { randomUUID } from 'node:crypto'
-import type { AskFollowupAnswer, AskFollowupRequest } from '@fizz/contracts/types'
+import type { AskFollowupAnswer, AskFollowupRequest } from '@fizz/agent/types'
 import { emit, type ChatRun } from './chat-run'
 import { emitServerEvent, pendingFollowups } from './state'
 

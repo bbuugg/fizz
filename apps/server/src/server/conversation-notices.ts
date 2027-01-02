@@ -11,8 +11,8 @@
  * - 挂 globalThis：模块可能被 tsx 与 Route Handler 各自加载一份，模块级 Map 会互相看不见。
  */
 import { randomUUID } from 'node:crypto'
-import { pasteFenceText } from '@fizz/contracts'
-import type { AgentChatMessage } from '@fizz/contracts/types'
+import { pasteFenceText } from '@fizz/agent/paste-block'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { appLog } from '@fizz/workspace'
 import { chatRuns, domain } from './state'
 

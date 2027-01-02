@@ -8,7 +8,7 @@
 import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { PLUGIN_WS_PATH } from '@fizz/contracts/api'
+import { PLUGIN_WS_PATH } from '@fizz/plugin/paths'
 import { withPluginCallContext, type PluginWsConnection, type WorkspaceInfo } from '@fizz/plugin'
 import { attachSocketHeartbeat, rejectSocket } from './lib/ws'
 import { verifyWsToken } from './auth'

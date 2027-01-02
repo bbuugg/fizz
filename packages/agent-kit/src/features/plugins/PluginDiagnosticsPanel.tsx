@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, Copy, FileText, LoaderCircle, RefreshCw, Search, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { PluginDiagnostics, PluginLogEntry } from '@fizz/contracts'
+import type { PluginDiagnostics, PluginLogEntry } from '@fizz/plugin/plugin-diagnostics'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'

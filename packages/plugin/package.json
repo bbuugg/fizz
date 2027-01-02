@@ -29,6 +29,10 @@
     "./tool-definition": {
       "types": "./src/tool-definition.ts",
       "default": "./src/tool-definition.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
     }
   },
   "files": [

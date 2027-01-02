@@ -10,7 +10,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import type { PluginFileOpenerView } from '@fizz/plugin'
-import type { FileOpenerPreference } from '@fizz/contracts'
+import type { FileOpenerPreference } from '@fizz/workspace/prefs'
 import { getFileOpenerDefaults, pruneFileOpenerDefaults, subscribeFileOpenerDefaults, useFileOpenerDefaults } from './file-opener-prefs'
 
 /** 取扩展名（小写、不含点；无扩展名返回空串） */

@@ -19,16 +19,16 @@ import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'
 import { NumberField } from '@fizz/ui/number-field'
 import { Label } from '@fizz/ui/label'
-import type { AgentWorkspace } from '@fizz/contracts/types'
-import { CONTAINER_MEMORY_LIMIT_MIN_MB } from '@fizz/contracts/types'
-import type { ContainerProjectsSnapshot } from '@fizz/contracts/types'
+import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
+import { CONTAINER_MEMORY_LIMIT_MIN_MB } from '@fizz/workspace/container-types'
+import type { ContainerProjectsSnapshot } from '@fizz/workspace/container-types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useStateValue } from '@fizz/agent-kit/shared/lib/state-ws'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import { limitsError } from '@fizz/agent-kit/features/projects/container-limits'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 
-/** 边界常量与服务端共用（`@fizz/contracts/types`），这里只为提示文案 */
+/** 边界常量与服务端共用（`@fizz/workspace/container-types`），这里只为提示文案 */
 const MEMORY_MIN_MB = CONTAINER_MEMORY_LIMIT_MIN_MB
 
 /**

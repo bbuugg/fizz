@@ -1,5 +1,5 @@
 /**
- * Agent 客户端的 API 层：与 CLI 调的是**同一份契约**（`@fizz/contracts/api`）。
+ * Agent 客户端的 API 层：与 CLI 调的是**同一份契约**（`./api-contract`）。
  *
  * 本模块**不关心宿主**：请求怎么发出去由调用方注入的 `fetchImpl` 决定 ——
  * - web：`globalThis.fetch` 打 HTTP/SSE（dev 由 vite 代理到 server，生产由 server 同源托管）；
@@ -10,19 +10,16 @@
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
 import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/git'
-import { API_ROUTES, FS_UPLOAD_CHUNK_BYTES, FS_UPLOAD_MAX_BYTES, FILES_API, normalizeUploadMediaType, speechProviderPath, ttsProviderPath } from "@fizz/contracts/api"
+import { API_ROUTES, FILES_API } from "./api-contract"
+import { FS_UPLOAD_CHUNK_BYTES, FS_UPLOAD_MAX_BYTES, normalizeUploadMediaType } from "@fizz/workspace/upload"
+import { speechProviderPath } from "@fizz/plugin/speech"
+import { ttsProviderPath } from "@fizz/plugin/tts"
 import type { ChangePasswordInput, TotpInput, TotpResult, TotpStatus, LoginSessionsResult, RevokeLoginInput } from "@fizz/workspace";
-import type {
-  AppLanguage,
-  BrowserProfileUsage,
-  BrowserSettings,
-  PrefsPatch,
-  PrefsResult,
-  SpeechProvidersResult,
-  TtsProvidersResult,
-  TtsSynthesizeInput,
-  TtsSynthesizeResult,
-} from "@fizz/contracts";
+import type { AppLanguage } from "@fizz/i18n";
+import type { BrowserProfileUsage, BrowserSettings } from "@fizz/workspace/browser-types";
+import type { PrefsPatch, PrefsResult } from "@fizz/workspace/prefs";
+import type { SpeechProvidersResult } from "@fizz/plugin/speech";
+import type { TtsProvidersResult, TtsSynthesizeInput, TtsSynthesizeResult } from "@fizz/plugin/tts";
 import type { AppLogFrame, AppLogResult, FmArchiveResult, FmEntry, FmListResult, FmOpInput, FmOperationTaskInput, FmOperationTaskResult, FmOpResult, FmReadResult, FmRootsResult, FmTrashResult, FmDownloadUrlInput, FmDownloadUrlResult, FmUploadChunkInput, FmUploadInput, FsContentSearchResult, FsScaffoldInput, FsScaffoldResult, FsUploadInput, FsUploadChunkInput } from "@fizz/workspace";
 import type { SftpAbortInput, SftpCopyInput, SftpDownloadChunkInput, SftpDownloadChunkResult, SftpListInput, SftpListResult, SftpMkdirInput, SftpMoveInput, SftpMutationResult, SftpRealpathInput, SftpRealpathResult, SftpRenameInput, SftpRemoveInput, SftpUploadChunkInput, SftpUploadChunkResult } from "@fizz/workspace";
 import { searchConversations } from './conversation-search'
@@ -33,45 +30,25 @@ import {
   getServerBaseOverride,
 } from "./server-base";
 import { downloadFile, DownloadError, type DownloadFileOptions } from "./download-file";
-import type { AgentBackend, AgentStreamEvent, AgentChatMessage, AgentConversation, AgentFsFile, AgentWorkspace, UploadFileRef } from "@fizz/contracts/types"
+import type { AgentBackend } from "@fizz/workspace/model-settings"
+import type { AgentStreamEvent } from "@fizz/agent/types"
+import type { AgentChatMessage, AgentFsFile, UploadFileRef } from "@fizz/workspace/message-types"
+import type { AgentConversation } from "@fizz/workspace/conversation-types"
+import type { AgentWorkspace } from "@fizz/workspace/workspace-types"
 import type { AcpAgentInput, AcpAgentCheckResult, AcpAgentView, AcpProcessInfo, AcpTranscriptResult, DetectedAcpAgent } from "@fizz/acp"
 import type { AssistantSendInput, ChatActiveResult, ChatRequest, ChatStreamFrame, ConfirmReplyInput, ClientToolResultInput, FollowupReplyInput, BackgroundTasksResult, BackgroundTaskDetail, SteerResult, SteerRemoveResult, CommandStopResult, CommandDetachResult, PermissionSetResult, ContextWindowSetResult } from "@fizz/agent"
 import type { CommandHistoryEntry, HostKeyCheckReplyInput, TrustedHostKeyInput, TrustedHostKeyView, ConversationSummary, ConversationInput, ConversationTargetInput, ConversationTargetResult, ConversationQueueOperation, ConversationQueuePumpInput, ConversationQueuePumpResult, ConversationQueueState, UsageSummary, HostMetrics, FsDirsResult, FsListResult, FsSearchResult, FsMkdirInput, FsMkdirResult, FsWorkspaceMkdirInput, ModelInput, ModelView, UpstreamModelsInput, UpstreamModelsResult, UploadInput, UploadResult, WorkspaceCloneInput, WorkspaceCloneResult, WorkspaceDeleteInput, WorkspaceInput, ForkResult } from "@fizz/workspace"
-import type { HealthInfo } from "@fizz/contracts/api"
+import type { HealthInfo } from "./api-contract"
 import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from "@fizz/mcp"
 import type { GitCommitMessageInput, GitCommitMessageResult, WorktreeInput, WorktreeLoadInput, WorktreeScanEntry } from "@fizz/git";
-import type {
-  AiPermissionMode,
-  AiReasoningEffort,
-  ScriptArrangeInput,
-  ScriptEntry,
-  ScriptGroup,
-  ScriptGroupInput,
-  ScriptInput,
-  ScriptsAndGroups,
-  TransferExportResult,
-  TransferFormat,
-  TransferImportResult,
-  TransferInspectResult,
-  TransferKind,
-  AskFollowupAnswer,
-  HostConfig,
-  HostArrangeInput,
-  HostGroup,
-  HostGroupInput,
-  HostGroupsAndHosts,
-  HostInput,
-  SshTunnelInput,
-  SshTunnelsSnapshot,
-  SubagentDefinition,
-  SubagentId,
-  SubagentModelRef,
-  TaskTrigger,
-  TaskTriggerInput,
-  TriggerRunPage,
-  TriggerRunLogPage,
-  QueuedMessage,
-} from "@fizz/contracts/types";
+import type { AiPermissionMode, AiReasoningEffort } from "@fizz/workspace/model-settings";
+import type { ScriptArrangeInput, ScriptEntry, ScriptGroup, ScriptGroupInput, ScriptInput, ScriptsAndGroups } from "@fizz/workspace/script-types";
+import type { TransferExportResult, TransferFormat, TransferImportResult, TransferInspectResult, TransferKind } from "@fizz/workspace/transfer-types";
+import type { AskFollowupAnswer } from "@fizz/agent/types";
+import type { HostConfig, HostArrangeInput, HostGroup, HostGroupInput, HostGroupsAndHosts, HostInput, SshTunnelInput, SshTunnelsSnapshot } from "@fizz/workspace/host-types";
+import type { SubagentDefinition, SubagentId, SubagentModelRef } from "@fizz/workspace/subagent-settings";
+import type { TaskTrigger, TaskTriggerInput, TriggerRunPage, TriggerRunLogPage } from "@fizz/workspace/trigger-types";
+import type { QueuedMessage } from "@fizz/workspace/message-types";
 import type { AcpModelChoices, AcpProbeResult } from "@fizz/acp";
 import type { ShellDetectResult } from "@fizz/shells";
 import type { McpServerInput, McpServerView, McpToolInfo } from "@fizz/mcp";
@@ -80,16 +57,10 @@ import type { BrowserRuntimeResult } from "@fizz/tools"
 import type { PluginRpcResponse, PluginSurfacesResult } from "@fizz/plugin"
 import type { SubagentsResponse } from "@fizz/agent";
 // 容器型项目类型走根入口（子路径 alias 只在各端列出来的那几个里有效，见 packages/workspace/src/store.ts）
-import type {
-  ContainerImagesSnapshot,
-  ContainerProjectCreateInput,
-  ContainerProjectUpdateInput,
-  ContainerProjectsSnapshot,
-  ConversationTitleModelSetting,
-  HistoryMcpSettings,
-  DockerConnectionSettings,
-  DockerConnectionView,
-} from "@fizz/contracts";
+import type { ContainerImagesSnapshot, ContainerProjectCreateInput, ContainerProjectUpdateInput, ContainerProjectsSnapshot } from "@fizz/workspace/container-types";
+import type { ConversationTitleModelSetting } from "@fizz/workspace/subagent-settings";
+import type { HistoryMcpSettings } from "@fizz/mcp/history-types";
+import type { DockerConnectionSettings, DockerConnectionView } from "@fizz/workspace/docker-connection";
 /**
  * 公网访问域名的**生效视图**（`GET/POST /api/system/container-public` 的响应）。
  *
@@ -126,10 +97,7 @@ import type {
   GitLogResult,
   GitStatusResult,
 } from "@fizz/git";
-import type {
-  WorkspaceConfig,
-  WorkspaceConfigSnapshot,
-} from "@fizz/contracts/workspace-config";
+import type { WorkspaceConfig, WorkspaceConfigSnapshot } from "@fizz/workspace/workspace-config";
 
 /** `GET/POST /api/plugins` 的响应：磁盘上扫到的插件 + 启停设置 + 扫过的根目录 + 插件声明的 UI */
 export type { PluginListeningServiceInfo, PluginListeningServicesResponse } from "@fizz/plugin";
@@ -1449,8 +1417,8 @@ export function createApi(
 
     // ---------- 工作区文件树 / 媒体（桌面 Agent 文件面板在 web 上的对等能力） ----------
     /** 按需解析链接，路径与来源同域，不在渲染端跨工作区拼接。 */
-    fileLink: (path: string, kind: import('@fizz/contracts/types').FileLinkKind, scope?: { workspaceId: string } | { hostId: string }) => {
-      type Info = import('@fizz/contracts/types').FileLinkInfo
+    fileLink: (path: string, kind: import('@fizz/workspace/message-types').FileLinkKind, scope?: { workspaceId: string } | { hostId: string }) => {
+      type Info = import('@fizz/workspace/message-types').FileLinkInfo
       if (scope && 'hostId' in scope) return request<Info>(`${API_ROUTES.sftpFileList}?link=${kind}`, {
         method: 'POST', body: JSON.stringify({ hostId: scope.hostId, path })
       })
@@ -1768,8 +1736,8 @@ export function createApi(
       }),
     /** 扫服务端 PATH 上已装的 ACP agent（只读探测） */
     detectAcpAgents: () => request<DetectedAcpAgent[]>(API_ROUTES.acpDetect),
-    configureCliAgent: (input: import('@fizz/contracts').CliAgentAction) =>
-      request<import('@fizz/contracts').CliAgentActionResult>(API_ROUTES.cliAgents, {
+    configureCliAgent: (input: import('@fizz/workspace/terminal-agent').CliAgentAction) =>
+      request<import('@fizz/workspace/terminal-agent').CliAgentActionResult>(API_ROUTES.cliAgents, {
         method: 'POST', body: JSON.stringify(input)
       }),
     /**
@@ -2116,11 +2084,11 @@ export function createApi(
         "/api/plugins/listening-services",
       ),
     pluginDiagnostics: (pluginId: string, action: 'read' | 'clear' = 'read') =>
-      request<import('@fizz/contracts').PluginDiagnostics>("/api/plugins/diagnostics", {
+      request<import('@fizz/plugin/plugin-diagnostics').PluginDiagnostics>("/api/plugins/diagnostics", {
         method: "POST", body: JSON.stringify({ pluginId, action }),
       }),
     /** 选择性清除插件数据；通过后台任务停止运行时并清理，不删除插件文件。 */
-    clearPluginData: (input: import('@fizz/contracts').ClearPluginDataInput) =>
+    clearPluginData: (input: import('@fizz/plugin/plugin-data').ClearPluginDataInput) =>
       request<{ taskId: string }>("/api/plugins/clear-data", {
         method: "POST", body: JSON.stringify(input),
       }),
@@ -2130,7 +2098,7 @@ export function createApi(
       }),
     /** 导出插件选中的数据集（单文件 JSON，base64）；数据集必须已在 plugin.json 声明 */
     exportPluginData: (pluginId: string, datasets: string[]) =>
-      request<import("@fizz/contracts").PluginDataExportResult>(
+      request<import("@fizz/plugin/plugin-data").PluginDataExportResult>(
         `/api/plugins/${encodeURIComponent(pluginId)}/transfer/export`,
         { method: "POST", body: JSON.stringify({ datasets }) },
       ),
@@ -2139,7 +2107,7 @@ export function createApi(
       pluginId: string,
       input: { dataBase64: string; fileName?: string },
     ) =>
-      request<import("@fizz/contracts").PluginDataInspectResult>(
+      request<import("@fizz/plugin/plugin-data").PluginDataInspectResult>(
         `/api/plugins/${encodeURIComponent(pluginId)}/transfer/inspect`,
         { method: "POST", body: JSON.stringify(input) },
       ),
@@ -2148,7 +2116,7 @@ export function createApi(
       pluginId: string,
       input: { dataBase64: string; datasets: string[] },
     ) =>
-      request<import("@fizz/contracts").PluginDataImportResult>(
+      request<import("@fizz/plugin/plugin-data").PluginDataImportResult>(
         `/api/plugins/${encodeURIComponent(pluginId)}/transfer/apply`,
         { method: "POST", body: JSON.stringify(input) },
       ),
