@@ -9,6 +9,7 @@
  */
 import { ActionDivider, ToolButton } from '@fizz/agent-kit/features/file-browser/browser-tile'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@fizz/ui/context-menu'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export interface BrowserAction {
   key: string
@@ -37,9 +38,10 @@ export function BrowserSelectionBar({
    */
   blankMenu?: React.ReactNode
 }): React.JSX.Element {
+  const t = useT()
   const bar = (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 py-1">
-      <span className="shrink-0 text-xs text-muted-foreground">{label ?? `已选 ${count} 项`}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{label ?? t('已选 {count} 项', { count })}</span>
       <div className="ml-auto flex flex-wrap items-center gap-0.5">
         {actions.map((action) => (
           <span key={action.key} className="flex items-center gap-0.5">

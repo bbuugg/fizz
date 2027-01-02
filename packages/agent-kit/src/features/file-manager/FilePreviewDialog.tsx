@@ -82,7 +82,7 @@ export function FilePreviewDialog({
   /** 取文件管理接口（未连接服务端时抛一句人能读懂的话） */
   const files = () => {
     const api = apiRef.current
-    if (!api) throw new Error('还没连上服务端，稍后再试')
+    if (!api) throw new Error(t('还没连上服务端，稍后再试'))
     return api.files
   }
 
@@ -114,7 +114,7 @@ export function FilePreviewDialog({
         return source.mediaUrl(path, contentSignal ?? AbortSignal.abort())
       }
       const api = apiRef.current
-      if (!api) return Promise.reject(new Error('还没连上服务端，稍后再试'))
+      if (!api) return Promise.reject(new Error(t('还没连上服务端，稍后再试')))
       return api.files.mediaUrl(path)
     })
   }, [entry, previewKind, source, contentSignal])
@@ -160,11 +160,11 @@ export function FilePreviewDialog({
           const result = await (source ? source.read(path, controller.signal) : files().read(path))
           if (cancelled) return
           if (result.encoding === 'base64') {
-            setError('这个文件看起来是二进制，不能用文本方式预览')
+            setError(t('这个文件看起来是二进制，不能用文本方式预览'))
             return
           }
           setText(result.content)
-          if (result.truncated) setError('文件较大，只显示了前 2MB')
+          if (result.truncated) setError(t('文件较大，只显示了前 2MB'))
           return
         }
         // 其余类型：没有内建预览，下面给「下载」的出口
@@ -196,7 +196,7 @@ export function FilePreviewDialog({
         <DialogHeader className="shrink-0">
           <DialogTitle className="truncate">{entry?.name}</DialogTitle>
           <DialogDescription className="truncate font-mono text-xs">
-            {entry?.path} · {entry?.isDir ? '文件夹' : formatSize(entry?.size ?? 0)}
+            {entry?.path} · {entry?.isDir ? t('文件夹') : formatSize(entry?.size ?? 0)}
           </DialogDescription>
         </DialogHeader>
 
@@ -238,7 +238,7 @@ export function FilePreviewDialog({
           ) : (
             <div className="flex items-center justify-center px-6 py-10 text-center text-sm text-muted-foreground">
               <div>
-                这类文件没有内建预览。
+                {t('这类文件没有内建预览。')}
                 <br />
                 {t('请返回文件列表下载后用本机应用打开。')}
               </div>
@@ -254,11 +254,11 @@ export function FilePreviewDialog({
           {editable && entry && onEdit ? (
             <Button variant="outline" onClick={() => onEdit(entry)}>
               <Pencil className="size-4" />
-              编辑
+              {t('编辑')}
             </Button>
           ) : null}
           <Button data-dialog-dismiss="" variant="ghost" onClick={onClose}>
-            关闭
+            {t('关闭')}
           </Button>
         </DialogFooter>
       </DialogContent>

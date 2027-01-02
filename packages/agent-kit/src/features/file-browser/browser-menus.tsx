@@ -33,7 +33,7 @@ import {
 } from '@fizz/ui/context-menu'
 import { linkKind } from './file-link'
 import { actionLabels, type LinkAction } from './LinkIcon'
-import { t } from '@fizz/i18n'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { canEditText, kindOf } from '@fizz/agent-kit/features/file-browser/file-kind'
 
@@ -84,6 +84,7 @@ export function ItemMenuItems({
   onProperties,
   extra
 }: ItemMenuProps): React.JSX.Element {
+  const t = useT()
   const kind = kindOf(entry.name, entry.isDir)
   const isArchive = !entry.isDir && kind === 'archive'
   const editable = !entry.isDir && canEditText(entry.name, kind)
@@ -101,7 +102,7 @@ export function ItemMenuItems({
       {entry.isDir && onOpen ? (
         <ContextMenuItem onSelect={onOpen}>
           <FolderOpen className="size-3.5" />
-          打开
+          {t('打开')}
         </ContextMenuItem>
       ) : null}
       {entry.isDir && onOpenInTerminal ? (
@@ -113,7 +114,7 @@ export function ItemMenuItems({
       {!entry.isDir && onPreview ? (
         <ContextMenuItem onSelect={onPreview}>
           <Eye className="size-3.5" />
-          预览
+          {t('预览')}
         </ContextMenuItem>
       ) : null}
       {!entry.isDir && !many && onOpenWith && <ContextMenuItem onSelect={onOpenWith}>
@@ -122,7 +123,7 @@ export function ItemMenuItems({
       {hasEditSection ? (
         <ContextMenuItem onSelect={onEdit}>
           <FilePenLine className="size-3.5" />
-          编辑
+          {t('编辑')}
         </ContextMenuItem>
       ) : null}
       {hasOpenSection || hasEditSection ? <ContextMenuSeparator /> : null}
@@ -130,25 +131,25 @@ export function ItemMenuItems({
       {onRename ? (
         <ContextMenuItem onSelect={onRename} disabled={many}>
           <Pencil className="size-3.5" />
-          重命名
+          {t('重命名')}
         </ContextMenuItem>
       ) : null}
       {onCopy ? (
         <ContextMenuItem onSelect={onCopy}>
           <Copy className="size-3.5" />
-          {many ? `复制 ${targets.length} 项` : '复制'}
+          {many ? t('复制 {count} 项', { count: targets.length }) : t('复制')}
         </ContextMenuItem>
       ) : null}
       {onCut ? (
         <ContextMenuItem onSelect={onCut}>
           <Scissors className="size-3.5" />
-          {many ? `剪切 ${targets.length} 项` : '剪切'}
+          {many ? t('剪切 {count} 项', { count: targets.length }) : t('剪切')}
         </ContextMenuItem>
       ) : null}
       {onPaste ? (
         <ContextMenuItem onSelect={onPaste}>
           <ClipboardPaste className="size-3.5" />
-          粘贴到当前目录
+          {t('粘贴到当前目录')}
         </ContextMenuItem>
       ) : null}
       {extra}
@@ -157,7 +158,7 @@ export function ItemMenuItems({
       {onDownload ? (
         <ContextMenuItem onSelect={onDownload}>
           <Download className="size-3.5" />
-          {many ? `下载 ${targets.length} 项` : '下载'}
+          {many ? t('下载 {count} 项', { count: targets.length }) : t('下载')}
         </ContextMenuItem>
       ) : null}
       {onCompress ? (
@@ -169,7 +170,7 @@ export function ItemMenuItems({
       {isArchive && onExtract ? (
         <ContextMenuItem onSelect={onExtract}>
           <FolderInput className="size-3.5" />
-          解压到…
+          {t('解压到…')}
         </ContextMenuItem>
       ) : null}
 
@@ -177,13 +178,13 @@ export function ItemMenuItems({
       {onProperties ? (
         <ContextMenuItem onSelect={onProperties} disabled={many}>
           <Info className="size-3.5" />
-          属性
+          {t('属性')}
         </ContextMenuItem>
       ) : null}
       {onTrash ? (
         <ContextMenuItem onSelect={onTrash} className="text-destructive">
           <Trash2 className="size-3.5" />
-          {many ? `把 ${targets.length} 项移到回收站` : '移到回收站'}
+          {many ? t('把 {count} 项移到回收站', { count: targets.length }) : t('移到回收站')}
         </ContextMenuItem>
       ) : null}
       {onDeleteForever ? (
@@ -191,11 +192,11 @@ export function ItemMenuItems({
           <Trash2 className="size-3.5" />
           {onTrash
             ? many
-              ? `彻底删除 ${targets.length} 项…`
-              : '彻底删除…'
+              ? t('彻底删除 {count} 项…', { count: targets.length })
+              : t('彻底删除…')
             : many
-              ? `删除 ${targets.length} 项…`
-              : onLink ? t('删除链接…') : '删除…'}
+              ? t('删除 {count} 项…', { count: targets.length })
+              : onLink ? t('删除链接…') : t('删除…')}
         </ContextMenuItem>
       ) : null}
     </>
@@ -232,31 +233,32 @@ export function BlankMenuItems({
   onSelectAll,
   onToggleHidden
 }: BlankMenuProps): React.JSX.Element {
+  const t = useT()
   const hasCreate = Boolean(onNewDir || onNewFile || onNewDraft)
   return (
     <>
       {onNewDir ? (
         <ContextMenuItem onSelect={onNewDir}>
           <FolderPlus className="size-3.5" />
-          新建文件夹
+          {t('新建文件夹')}
         </ContextMenuItem>
       ) : null}
       {onNewFile ? (
         <ContextMenuItem onSelect={onNewFile}>
           <FilePlus2 className="size-3.5" />
-          新建文件
+          {t('新建文件')}
         </ContextMenuItem>
       ) : null}
       {onNewDraft ? (
         <ContextMenuItem onSelect={onNewDraft}>
           <FilePenLine className="size-3.5" />
-          新建临时文件
+          {t('新建临时文件')}
         </ContextMenuItem>
       ) : null}
       {onPaste ? (
         <ContextMenuItem onSelect={onPaste} disabled={!hasClipboard}>
           <ClipboardPaste className="size-3.5" />
-          {clipboardCount ? `粘贴 ${clipboardCount} 项` : '粘贴'}
+          {clipboardCount ? t('粘贴 {count} 项', { count: clipboardCount }) : t('粘贴')}
         </ContextMenuItem>
       ) : null}
       {hasCreate || onPaste ? <ContextMenuSeparator /> : null}
@@ -268,15 +270,15 @@ export function BlankMenuItems({
       ) : null}
       <ContextMenuItem onSelect={onRefresh}>
         <RefreshCw className="size-3.5" />
-        刷新
+        {t('刷新')}
       </ContextMenuItem>
       <ContextMenuItem onSelect={onSelectAll}>
         <ListChecks className="size-3.5" />
-        全选
+        {t('全选')}
       </ContextMenuItem>
       <ContextMenuItem onSelect={onToggleHidden}>
         {showHidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-        {showHidden ? '不显示隐藏文件' : '显示隐藏文件'}
+        {showHidden ? t('不显示隐藏文件') : t('显示隐藏文件')}
       </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem disabled className="font-mono text-[10px] text-muted-foreground">
@@ -298,16 +300,17 @@ export function TrashMenuItems({
   onRestore: () => void
   onDelete: () => void
 }): React.JSX.Element {
+  const t = useT()
   return (
     <>
       <ContextMenuItem onSelect={onRestore}>
         <RotateCcw className="size-3.5" />
-        {count > 1 ? `还原 ${count} 项` : '还原'}
+        {count > 1 ? t('还原 {count} 项', { count }) : t('还原')}
       </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={onDelete} className="text-destructive">
         <Trash2 className="size-3.5" />
-        {count > 1 ? `彻底删除 ${count} 项…` : '彻底删除…'}
+        {count > 1 ? t('彻底删除 {count} 项…', { count }) : t('彻底删除…')}
       </ContextMenuItem>
     </>
   )

@@ -74,7 +74,7 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
   /** 取文件管理接口（未连接服务端时抛一句人能读懂的话） */
   const files = (): FilesApi => {
     const api = getApi()
-    if (!api) throw new Error('还没连上服务端，稍后再试')
+    if (!api) throw new Error(t('还没连上服务端，稍后再试'))
     return api.files
   }
 
@@ -166,7 +166,7 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
           await downloadJob({ name, source: 'file-manager', remotePath: item.path, batchId },
             (options) => api.download(item.path, name, options))
         } catch (err) {
-          toast.error(`下载「${item.name}」失败：${messageOf(err)}`)
+          toast.error(t('下载「{name}」失败：{reason}', { name: item.name, reason: messageOf(err) }))
         }
       }))
     },
@@ -182,7 +182,7 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
           background: true
         })
         if ('canceled' in result) {
-          toast.info('已取消下载')
+          toast.info(t('已取消下载'))
           return false
         }
         if ('detached' in result) {
@@ -190,10 +190,10 @@ export function createLocalBrowserSource(getApi: () => AgentApi | null): Browser
           toast.info(t('已加入文件传输'))
           return false
         }
-        toast.success(`已下载到 ${result.paths?.[0] ?? dir}`)
+        toast.success(t('已下载到 {path}', { path: result.paths?.[0] ?? dir }))
         return true
       } catch (err) {
-        toast.error(`下载失败：${messageOf(err)}`)
+        toast.error(t('下载失败：{reason}', { reason: messageOf(err) }))
         return false
       }
     },

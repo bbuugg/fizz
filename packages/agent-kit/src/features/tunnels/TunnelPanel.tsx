@@ -126,7 +126,7 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
   const { app } = useAppContext()
 
   /** 服务端所在机器的显示名：桌面端就是本机，web 就是当前访问的域名（页面由那台 server 提供） */
-  const serverLabel = getAgentHostOrNull()?.capabilities.localServer ? '本机' : window.location.host
+  const serverLabel = getAgentHostOrNull()?.capabilities.localServer ? tr('本机') : window.location.host
 
   const hostById = useMemo(() => {
     const map = new Map<string, HostConfig>()
@@ -204,7 +204,7 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
       {/* 头部：版式见 `PanelHeader`（与定时任务 / 脚本 / 日志同一套：左标题右按钮） */}
       <PanelHeader
         title={tr('SSH 隧道')}
-        description={`监听端口开在 ${serverLabel}（服务端所在机器）上，不是当前浏览器这台`}
+        description={tr('监听端口开在 {server}（服务端所在机器）上，不是当前浏览器这台', { server: serverLabel })}
         actions={
           <>
             <Button
@@ -245,8 +245,10 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
           <div className="mx-4 mt-3 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 sm:mx-5 dark:text-amber-400">
             <TriangleAlert className="mt-px size-3.5 shrink-0" />
             <div className="leading-5">
-              有 {exposed.length} 条隧道的监听地址不是回环地址（{exposed.map((t) => t.bindHost).join('、')}）。
-              这些端口不经过登录鉴权，若服务端部署在有公网 IP 的机器上，等于把它们直接暴露出去。
+              {tr('有 {count} 条隧道的监听地址不是回环地址（{hosts}）。这些端口不经过登录鉴权，若服务端部署在有公网 IP 的机器上，等于把它们直接暴露出去。', {
+                count: exposed.length,
+                hosts: exposed.map((t) => t.bindHost).join('、')
+              })}
             </div>
           </div>
         )}
@@ -261,8 +263,8 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
             <div className="text-sm font-medium">{tr('还没有隧道')}</div>
             <p className="max-w-xs text-xs leading-5 text-muted-foreground">
               {sshHosts.length === 0
-                ? '先在「主机」里添加一台 SSH 主机，再回来配隧道。'
-                : '新建一条隧道：本地转发（-L）最常用，动态代理（-D）可以一次打通整个远端内网。'}
+                ? tr('先在「主机」里添加一台 SSH 主机，再回来配隧道。')
+                : tr('新建一条隧道：本地转发（-L）最常用，动态代理（-D）可以一次打通整个远端内网。')}
             </p>
           </div>
         ) : (
@@ -286,7 +288,7 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
                         <StatusBadge status={status} />
                         {tunnel.autoStart && (
                           <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                            自动启动
+                            {tr('自动启动')}
                           </span>
                         )}
                       </div>
@@ -295,12 +297,12 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
                       </div>
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                         <span className="truncate">
-                          {host ? host.name : '主机已删除'}
+                          {host ? host.name : tr('主机已删除')}
                           <span className="mx-1">·</span>
-                          {TYPE_LABEL[tunnel.type]}
+                          {tr(TYPE_LABEL[tunnel.type])}
                         </span>
                         {status === 'running' && runtime?.conns ? (
-                          <span className="shrink-0">{runtime.conns} 条连接</span>
+                          <span className="shrink-0">{tr('{count} 条连接', { count: runtime.conns })}</span>
                         ) : null}
                       </div>
                       {status === 'error' && runtime?.error && (
@@ -382,9 +384,12 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
         title={tr('删除隧道？')}
         description={
           deleteTarget
-            ? `「${tunnelName(deleteTarget)}」的配置会被删除${
-                runtimeById.get(deleteTarget.id)?.status === 'running' ? '，正在运行的监听会先被停止' : ''
-              }。删掉之后要重新添加才能再用。`
+            ? tr('「{name}」的配置会被删除{suffix}。删掉之后要重新添加才能再用。', {
+                name: tunnelName(deleteTarget),
+                suffix: runtimeById.get(deleteTarget.id)?.status === 'running'
+                  ? tr('，正在运行的监听会先被停止')
+                  : ''
+              })
             : ''
         }
         onCancel={() => setDeleteTarget(null)}
@@ -400,11 +405,12 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
 
 /** 状态徽标：颜色 + 文案一起给（只靠颜色区分状态对色盲不友好） */
 function StatusBadge({ status }: { status: SshTunnelRuntime['status'] }) {
+  const tr = useT()
   if (status === 'running') {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
         <span className="size-1.5 rounded-full bg-emerald-500" />
-        运行中
+        {tr('运行中')}
       </span>
     )
   }
@@ -412,7 +418,7 @@ function StatusBadge({ status }: { status: SshTunnelRuntime['status'] }) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
         <Loader2 className="size-2.5 animate-spin" />
-        启动中
+        {tr('启动中')}
       </span>
     )
   }
@@ -420,14 +426,14 @@ function StatusBadge({ status }: { status: SshTunnelRuntime['status'] }) {
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
         <span className="size-1.5 rounded-full bg-destructive" />
-        失败
+        {tr('失败')}
       </span>
     )
   }
   return (
     <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
       <span className="size-1.5 rounded-full bg-muted-foreground/50" />
-      未启动
+      {tr('未启动')}
     </span>
   )
 }
@@ -514,21 +520,21 @@ function TunnelDialog({
 
   /** 本地校验：只拦「一定不合法」的输入，语义性判断交给服务端（错误原文直接显示） */
   const validate = (input: SshTunnelInput): string | null => {
-    if (!input.hostId) return '请选择主机'
+    if (!input.hostId) return tr('请选择主机')
     if (!Number.isInteger(input.bindPort) || input.bindPort < 0 || input.bindPort > 65535) {
-      return '监听端口必须是 0 - 65535 的整数'
+      return tr('监听端口必须是 0 - 65535 的整数')
     }
     if (input.bindPort === 0 && input.type !== 'remote') {
-      return '只有远程转发（-R）可以让远端自动分配端口'
+      return tr('只有远程转发（-R）可以让远端自动分配端口')
     }
     if (input.type !== 'dynamic') {
-      if (!input.targetHost) return '请填写目标地址'
+      if (!input.targetHost) return tr('请填写目标地址')
       if (
         !Number.isInteger(input.targetPort) ||
         (input.targetPort as number) < 1 ||
         (input.targetPort as number) > 65535
       ) {
-        return '目标端口必须是 1 - 65535 的整数'
+        return tr('目标端口必须是 1 - 65535 的整数')
       }
     }
     return null
@@ -567,17 +573,21 @@ function TunnelDialog({
   }
 
   const isDynamic = type === 'dynamic'
-  const bindTarget = type === 'remote' ? '远端主机' : `服务端（${serverLabel}）`
-  const targetScope = type === 'remote' ? `服务端（${serverLabel}）可达` : '远端主机可达'
+  const bindTarget = type === 'remote'
+    ? tr('远端主机')
+    : tr('服务端（{server}）', { server: serverLabel })
+  const targetScope = type === 'remote'
+    ? tr('服务端（{server}）可达', { server: serverLabel })
+    : tr('远端主机可达')
 
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{editing ? '编辑隧道' : '新建隧道'}</DialogTitle>
+            <DialogTitle>{editing ? tr('编辑隧道') : tr('新建隧道')}</DialogTitle>
             <DialogDescription>
-              监听端口开在 {bindTarget} 上。
+              {tr('监听端口开在 {target} 上。', { target: bindTarget })}
             </DialogDescription>
           </DialogHeader>
 
@@ -614,12 +624,12 @@ function TunnelDialog({
                 <TabsList className="w-full">
                   {(['local', 'remote', 'dynamic'] as SshTunnelType[]).map((value) => (
                     <TabsTrigger key={value} value={value}>
-                      {TYPE_TAB_LABEL[value]}
+                      {tr(TYPE_TAB_LABEL[value])}
                     </TabsTrigger>
                   ))}
                 </TabsList>
               </Tabs>
-              <p className="text-xs leading-5 text-muted-foreground">{TYPE_HINT[type]}</p>
+              <p className="text-xs leading-5 text-muted-foreground">{tr(TYPE_HINT[type])}</p>
             </div>
 
             <div className="space-y-1.5">
@@ -636,14 +646,14 @@ function TunnelDialog({
                   variant="muted"
                   value={bindPort}
                   inputMode="numeric"
-                  placeholder={type === 'remote' ? '0=自动' : '端口'}
+                  placeholder={type === 'remote' ? tr('0=自动') : tr('端口')}
                   onChange={(e) => setBindPort(e.target.value)}
                 />
               </div>
               <p className="text-xs leading-5 text-muted-foreground">
                 {type === 'remote'
-                  ? '在远端主机上监听的地址；填 0.0.0.0 还需远端 sshd 开启 GatewayPorts。'
-                  : `在 ${serverLabel} 上监听的地址；非 127.0.0.1 的端口不经过登录鉴权。`}
+                  ? tr('在远端主机上监听的地址；填 0.0.0.0 还需远端 sshd 开启 GatewayPorts。')
+                  : tr('在 {server} 上监听的地址；非 127.0.0.1 的端口不经过登录鉴权。', { server: serverLabel })}
               </p>
             </div>
 
@@ -667,7 +677,7 @@ function TunnelDialog({
                   />
                 </div>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  连接最终送到这里（要求 {targetScope}）。
+                  {tr('连接最终送到这里（要求 {scope}）。', { scope: targetScope })}
                 </p>
               </div>
             )}
@@ -687,7 +697,7 @@ function TunnelDialog({
               <div className="min-w-0">
                 <Label htmlFor="tunnel-auto">{tr('服务启动后自动拉起')}</Label>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  服务端启动时自动连上并开始监听。
+                  {tr('服务端启动时自动连上并开始监听。')}
                 </p>
               </div>
               <Switch id="tunnel-auto" checked={autoStart} onCheckedChange={setAutoStart} />
@@ -698,11 +708,11 @@ function TunnelDialog({
 
           <DialogFooter>
             <Button data-dialog-dismiss="" variant="ghost" disabled={busy} onClick={() => onOpenChange(false)}>
-              取消
+              {tr('取消')}
             </Button>
             <Button disabled={busy} onClick={() => void submit()}>
               {busy && <Loader2 className="size-3.5 animate-spin" />}
-              {editing ? '保存' : '创建'}
+              {editing ? tr('保存') : tr('创建')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -712,11 +722,11 @@ function TunnelDialog({
       <AlertDialog open={confirmBind !== null} onOpenChange={(next) => !next && setConfirmBind(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>把监听地址设为 {confirmBind}？</AlertDialogTitle>
+            <AlertDialogTitle>{tr('把监听地址设为 {bind}？', { bind: confirmBind ?? '' })}</AlertDialogTitle>
             <AlertDialogDescription>
               {type === 'remote'
-                ? `这会让远端主机在所有网卡上监听该端口，任何能访问那台机器的人都可以经它转发；通常还需要远端 sshd 开启 GatewayPorts。`
-                : `这会让 ${serverLabel} 在所有网卡上监听该端口，且该端口不经过本服务的登录鉴权。若这台机器有公网 IP，等于把目标服务直接暴露到公网。`}
+                ? tr('这会让远端主机在所有网卡上监听该端口，任何能访问那台机器的人都可以经它转发；通常还需要远端 sshd 开启 GatewayPorts。')
+                : tr('这会让 {server} 在所有网卡上监听该端口，且该端口不经过本服务的登录鉴权。若这台机器有公网 IP，等于把目标服务直接暴露到公网。', { server: serverLabel })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -728,7 +738,7 @@ function TunnelDialog({
                 void save(input)
               }}
             >
-              仍然使用
+              {tr('仍然使用')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

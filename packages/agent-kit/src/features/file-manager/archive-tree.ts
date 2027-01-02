@@ -1,6 +1,7 @@
 /** 包内虚拟目录，不把归档内路径当作宿主机文件路径。 */
 import type { FmArchiveEntry } from '@fizz/workspace'
 import type { FmExtractOptions } from '@fizz/workspace/archive'
+import { t } from '@fizz/i18n'
 
 export interface ArchiveNode extends FmArchiveEntry { path: string }
 
@@ -26,9 +27,9 @@ export type ArchiveScope = 'all' | 'selected' | 'directory'
 export function archiveExtraction(scope: ArchiveScope, directory: string, selected: Set<string>): FmExtractOptions {
   if (scope === 'all') return {}
   if (scope === 'directory') {
-    if (!directory) throw new Error('未选择包内目录')
+    if (!directory) throw new Error(t('未选择包内目录'))
     return { files: [directory], stripPrefix: directory }
   }
-  if (!selected.size) throw new Error('未选择包内文件')
+  if (!selected.size) throw new Error(t('未选择包内文件'))
   return { files: [...selected], ...(directory ? { stripPrefix: directory } : {}) }
 }

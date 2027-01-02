@@ -24,7 +24,7 @@ export function useTrash(active = true) {
 
   const files = (): AgentApi['files'] => {
     const api = apiRef.current
-    if (!api) throw new Error('还没连上服务端，稍后再试')
+    if (!api) throw new Error(t('还没连上服务端，稍后再试'))
     return api.files
   }
 
@@ -53,7 +53,7 @@ export function useTrash(active = true) {
     } catch (err) {
       if (!aliveRef.current || seq !== seqRef.current) return
       const message = messageOf(err)
-      if (opts?.silent) toast.error('刷新回收站失败：' + message)
+      if (opts?.silent) toast.error(t('刷新回收站失败：{reason}', { reason: message }))
       else setError(message)
     } finally {
       if (aliveRef.current && seq === seqRef.current) setLoading(false)

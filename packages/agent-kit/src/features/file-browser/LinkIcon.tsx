@@ -71,7 +71,7 @@ function MarkedIcon({ entry, inspect, children, large }: {
   const t = useT()
   const [active, setActive] = useState(false)
   const info = useInfo(entry, inspect, active)
-  const count = isHardLink(entry) ? `${t('硬链接数')}：${entry.nlink}` : ''
+  const count = isHardLink(entry) ? t('硬链接数：{count}', { count: entry.nlink ?? 0 }) : ''
   const label = [t(linkLabel(entry, info)), count].filter(Boolean).join(' · ')
   const broken = info && !['ok', 'unverified'].includes(info.state)
   const Mark = broken ? TriangleAlert : !linkKind(entry) ? Link2 : ArrowUpRight

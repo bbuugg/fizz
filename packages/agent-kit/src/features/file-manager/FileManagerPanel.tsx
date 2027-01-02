@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { FolderPlus, Trash2 } from 'lucide-react'
-import { t } from '@fizz/i18n'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { ContextMenuItem } from '@fizz/ui/context-menu'
 import { addFolderToWorkspace } from '@fizz/agent-kit/features/chat/select-new-workspace'
 import { DropdownMenuItem } from '@fizz/ui/dropdown-menu'
@@ -39,6 +39,7 @@ import { dirOf, trimSep } from '@fizz/agent-kit/features/file-browser/paths'
 
 export function FileManagerPanel(): React.JSX.Element {
   const { app, terminalShellId } = useAppContext()
+  const t = useT()
   const directoryPicker = useDirectoryPicker(app)
   /** 最新 api 的 ref（`app` 每次渲染都是新对象，绝不进依赖数组） */
   const apiRef = useRef(app.api)
@@ -104,13 +105,13 @@ export function FileManagerPanel(): React.JSX.Element {
           setEditorTarget({
             kind: 'untitled',
             id: ++draftSeq.current,
-            name: '未命名.txt'
+            name: t('未命名.txt')
           })
         }
         placesMenuExtra={
           <DropdownMenuItem onSelect={() => setMode('trash')}>
             <Trash2 className="size-3.5" />
-            回收站
+            {t('回收站')}
           </DropdownMenuItem>
         }
       />

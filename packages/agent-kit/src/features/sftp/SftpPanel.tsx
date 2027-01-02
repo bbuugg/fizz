@@ -75,7 +75,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
     <>
       <FileBrowser
         browser={browser}
-        loadingText="正在连接…"
+        loadingText={tr('正在连接…')}
         uploadDisabled={browser.loading || Boolean(browser.error) || uploading}
         onOpenFile={(entry, selectedOpener) => setPreviewEntry({ ...entry, selectedOpener })}
         toolbarExtra={
@@ -89,11 +89,11 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
           <>
             <ContextMenuItem onSelect={() => openTargetOp(targets, 'copy')}>
               <Copy className="size-3.5" />
-              复制到…
+              {tr('复制到…')}
             </ContextMenuItem>
             <ContextMenuItem onSelect={() => openTargetOp(targets, 'move')}>
               <ArrowRightLeft className="size-3.5" />
-              移动到…
+              {tr('移动到…')}
             </ContextMenuItem>
           </>
         )}
@@ -109,12 +109,14 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
 
       <NameDialog
         open={targetOp !== null}
-        title={targetOp?.mode === 'move' ? '移动到…' : '复制到…'}
+        title={targetOp?.mode === 'move' ? tr('移动到…') : tr('复制到…')}
         description={
           targetOp
-            ? `将${targetOp.mode === 'move' ? '移动' : '复制'} ${targetOp.entries.length} 项${
-                targetOp.entries.some((entry) => entry.isDir) ? '（含文件夹，将递归处理）' : ''
-              }到指定目录`
+            ? tr('将{verb} {count} 项{suffix}到指定目录', {
+                verb: targetOp.mode === 'move' ? tr('移动') : tr('复制'),
+                count: targetOp.entries.length,
+                suffix: targetOp.entries.some((entry) => entry.isDir) ? tr('（含文件夹，将递归处理）') : ''
+              })
             : undefined
         }
         label={tr('目标目录')}

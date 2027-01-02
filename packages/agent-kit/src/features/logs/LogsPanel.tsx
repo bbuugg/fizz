@@ -65,6 +65,7 @@ const ERRORS = LOG_ERRORS_SCOPE
 
 /** 单条日志：时间 + 级别点 +（可选）命名空间标签 + 正文；有 detail 时补一行等宽详情 */
 function LogRow({ entry, scopeLabel }: { entry: AppLogEntry; scopeLabel?: string }) {
+  const t = useT()
   const meta = LEVEL_META[entry.level]
   const time = new Date(entry.ts).toLocaleTimeString('zh-CN', { hour12: false })
   const full = new Date(entry.ts).toLocaleString('zh-CN', { hour12: false })
@@ -77,7 +78,7 @@ function LogRow({ entry, scopeLabel }: { entry: AppLogEntry; scopeLabel?: string
       <div className="flex items-baseline gap-2 text-xs">
         <span
           className={cn('size-1.5 shrink-0 self-center rounded-full', meta.dot)}
-          title={meta.label}
+          title={t(meta.label)}
         />
         <span className="shrink-0 font-mono text-muted-foreground" title={full}>
           {time}
@@ -141,9 +142,13 @@ export function LogsPanel() {
 
   const errorCount = state.entries.filter((e) => e.level === 'error').length
 
+  /** 服务端命名空间展示名 → 界面文案（「应用」在别处是按钮动词，这里单独给名词） */
+  const displayNS = (label: string): string =>
+    label === '应用' ? tr('应用（日志命名空间）') : tr(label)
+
   /** 命名空间 id → 展示名（未注册的回落成 id 本身，与服务端的兜底一致） */
   const scopeName = (id: string): string =>
-    state.namespaces.find((ns) => ns.id === id)?.label ?? id
+    displayNS(state.namespaces.find((ns) => ns.id === id)?.label ?? id)
 
   /** 倒序（最新在前）+ 过滤：数据量上限 1000，直接全量换算即可 */
   const filtered = useMemo(
@@ -168,25 +173,30 @@ export function LogsPanel() {
       <PanelHeader
         title={
           <span className="inline-flex items-center gap-1.5">
-            应用日志
+            {tr('应用日志')}
             {/* 有「出现过但没注册」的命名空间时提示一下 —— 日志没丢，只是 Tab 名退化成 id，
                 这是提醒开发者去 `app-log-namespaces.ts` 补一行注册（见服务端那个文件） */}
             {state.unregistered.length > 0 && (
               <IconTip
-                label={`有 ${state.unregistered.length} 个命名空间未注册（${state.unregistered.join('、')}），Tab 名暂用标识代替`}
+                label={tr('有 {count} 个命名空间未注册（{names}），Tab 名暂用标识代替', {
+                  count: state.unregistered.length,
+                  names: state.unregistered.join('、')
+                })}
               >
                 <TriangleAlert className="size-3.5 text-amber-500" />
               </IconTip>
             )}
           </span>
         }
-        description={`共 ${state.entries.length} 条 · 错误 ${errorCount} 条 · ${
-          state.status === 'live'
-            ? '实时同步中'
+        description={tr('共 {total} 条 · 错误 {errors} 条 · {status}', {
+          total: state.entries.length,
+          errors: errorCount,
+          status: state.status === 'live'
+            ? tr('实时同步中')
             : state.status === 'loading'
-              ? '加载中…'
-              : (state.error ?? '未连接')
-        }`}
+              ? tr('加载中…')
+              : (state.error ?? tr('未连接'))
+        })}
         actions={
           <>
             {/*
@@ -200,11 +210,11 @@ export function LogsPanel() {
                 variant="ghost"
                 size="sm"
                 // 窄容器下这段文案会收成图标（`PanelHeaderActionLabel`），名字得挂在按钮上
-                aria-label={isDesktop ? '打开日志目录' : '复制日志目录路径'}
+                aria-label={isDesktop ? tr('打开日志目录') : tr('复制日志目录路径')}
                 title={
                   isDesktop
-                    ? '在文件管理器中打开日志目录'
-                    : `日志目录（在服务端所在机器上）：${state.directory}`
+                    ? tr('在文件管理器中打开日志目录')
+                    : tr('日志目录（在服务端所在机器上）：{path}', { path: state.directory })
                 }
                 onClick={() => {
                   if (isDesktop) {
@@ -213,14 +223,14 @@ export function LogsPanel() {
                   }
                   // web 端没有本机文件系统：复制路径，用户自己上服务器看
                   void writeClipboard(state.directory).then(
-                    () => toast.success('日志目录路径已复制'),
-                    () => toast.error('复制失败，请手动选中')
+                    () => toast.success(tr('日志目录路径已复制')),
+                    () => toast.error(tr('复制失败，请手动选中'))
                   )
                 }}
               >
                 <FolderOpen className="size-4" />
                 <PanelHeaderActionLabel>
-                  {isDesktop ? '打开目录' : '复制路径'}
+                  {isDesktop ? tr('打开目录') : tr('复制路径')}
                 </PanelHeaderActionLabel>
               </Button>
             )}
@@ -262,7 +272,7 @@ export function LogsPanel() {
               <TabsTrigger value={ERRORS}>{tr('错误')}</TabsTrigger>
               {tabs.map((tab) => (
                 <TabsTrigger key={tab.id} value={tab.id}>
-                  {tab.label}
+                  {displayNS(tab.label)}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -285,16 +295,16 @@ export function LogsPanel() {
         {state.status === 'loading' && state.entries.length === 0 ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
-            正在加载日志…
+            {tr('正在加载日志…')}
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground">
             <ScrollText className="size-12 opacity-30" />
             <div className="text-sm">
-              {state.entries.length === 0 ? '还没有日志' : '没有匹配的日志'}
+              {state.entries.length === 0 ? tr('还没有日志') : tr('没有匹配的日志')}
             </div>
             <div className="text-xs">
-              业务事件会记录在这里
+              {tr('业务事件会记录在这里')}
             </div>
           </div>
         ) : (

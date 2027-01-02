@@ -95,7 +95,7 @@ export function SaveFileDialog({
   const load = useCallback(
     async (target: string, fallback: string): Promise<void> => {
       if (!source && !dirSource) {
-        setListingError('当前文件来源不可用')
+        setListingError(tr('当前文件来源不可用'))
         return
       }
       const ticket = ++seqRef.current
@@ -121,7 +121,7 @@ export function SaveFileDialog({
         setPathText(formatDir(result.path))
       } catch (err) {
         if (seqRef.current !== ticket) return
-        setListingError(`无法打开目录：${messageOf(err)}`)
+        setListingError(tr('无法打开目录：{reason}', { reason: messageOf(err) }))
         setPathText(formatDir(fallback))
       } finally {
         if (seqRef.current === ticket) setLoading(false)
@@ -214,7 +214,7 @@ export function SaveFileDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Save className="size-4" />
-            另存为
+            {tr('另存为')}
           </DialogTitle>
           <DialogDescription>{tr('选择保存位置并输入文件名；确认前不会写入磁盘。')}</DialogDescription>
         </DialogHeader>
@@ -256,7 +256,7 @@ export function SaveFileDialog({
                 disabled={loading || !pathText.trim()}
                 onClick={goToPath}
               >
-                前往
+                {tr('前往')}
               </Button>
             </div>
             {listingError ? <p className="text-xs text-destructive">{listingError}</p> : null}
@@ -270,7 +270,7 @@ export function SaveFileDialog({
             {loading ? (
               <div className="flex items-center justify-center gap-2 p-3 text-xs text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" />
-                正在读取…
+                {tr('正在读取…')}
               </div>
             ) : dirs.length ? (
               dirs.map((entry) => (
@@ -318,8 +318,8 @@ export function SaveFileDialog({
             {fileCollision ? (
               <p className="text-xs text-amber-600">
                 {overwriteArmed
-                  ? '再次点击保存将覆盖同名文件。'
-                  : `当前目录已有同名文件「${trimmed}」，再次点击保存可覆盖。`}
+                  ? tr('再次点击保存将覆盖同名文件。')
+                  : tr('当前目录已有同名文件「{name}」，再次点击保存可覆盖。', { name: trimmed })}
               </p>
             ) : null}
             {error ? <p className="text-xs text-destructive">{error}</p> : null}
@@ -333,14 +333,14 @@ export function SaveFileDialog({
             disabled={saving}
             onClick={() => onOpenChange(false)}
           >
-            取消
+            {tr('取消')}
           </Button>
           <Button
             onClick={() => void submit()}
             disabled={(!source && !dirSource) || invalidName || folderCollision || loading || saving}
           >
             {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
-            {fileCollision && overwriteArmed ? '覆盖保存' : '保存'}
+            {fileCollision && overwriteArmed ? tr('覆盖保存') : tr('保存')}
           </Button>
         </DialogFooter>
       </DialogContent>

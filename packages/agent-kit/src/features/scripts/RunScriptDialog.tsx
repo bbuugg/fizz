@@ -26,6 +26,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { t } from '@fizz/i18n'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -61,7 +62,9 @@ function pickId(current: string, ids: string[], preferred?: string): string {
  * Base UI 不给 `items` 时触发器里显示的是原始主机 id。
  */
 function hostOptionLabel(h: HostConfig): string {
-  return h.kind === 'local' ? `${h.name}（本地终端）` : `${h.name}（${hostSummary(h)}）`
+  return h.kind === 'local'
+    ? t('{name}（本地终端）', { name: h.name })
+    : t('{name}（{summary}）', { name: h.name, summary: hostSummary(h) })
 }
 
 export function RunScriptDialog({
@@ -151,7 +154,7 @@ export function RunScriptDialog({
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       setError(msg)
-      toast.error(`运行失败：${msg}`)
+      toast.error(tr('运行失败：{reason}', { reason: msg }))
     } finally {
       setRunning(false)
     }
@@ -163,7 +166,7 @@ export function RunScriptDialog({
         <DialogHeader>
           <DialogTitle>{tr('运行脚本')}</DialogTitle>
           <DialogDescription>
-            逐行写进所选主机的终端。
+            {tr('逐行写进所选主机的终端。')}
           </DialogDescription>
         </DialogHeader>
 
@@ -173,7 +176,7 @@ export function RunScriptDialog({
             <span className="text-xs font-medium text-foreground">{tr('脚本')}</span>
             {hasPreset ? (
               <div className="rounded-md border border-border/60 bg-secondary/40 px-3 py-1.5 text-sm text-foreground">
-                {script ? script.name : '（脚本不存在）'}
+                {script ? script.name : tr('（脚本不存在）')}
               </div>
             ) : app.scripts.length === 0 ? (
               <p className="text-xs text-muted-foreground">{tr('还没有脚本，请先在主机侧栏新建。')}</p>
@@ -202,7 +205,7 @@ export function RunScriptDialog({
             <span className="text-xs font-medium text-foreground">{tr('主机')}</span>
             {app.sshHosts.length === 0 ? (
               <div className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
-                还没有主机或终端，请先在主机侧栏用「+」添加。
+                {tr('还没有主机或终端，请先在主机侧栏用「+」添加。')}
               </div>
             ) : (
               <Select
@@ -239,11 +242,11 @@ export function RunScriptDialog({
 
         <DialogFooter>
           <Button data-dialog-dismiss="" variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
+            {tr('取消')}
           </Button>
           <Button disabled={!canRun} onClick={handleRun}>
             <Play className="size-4" />
-            连接并运行
+            {tr('连接并运行')}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -104,26 +104,26 @@ export function TrashView({
           onClick={() => setConfirm({ kind: 'empty' })}
         >
           <Trash2 className="size-3.5" />
-          清空回收站
+          {tr('清空回收站')}
         </Button>
         <ToolButton icon={<FolderDown className="size-4" />} label={tr('回到文件')} onClick={onBack} />
       </div>
 
       <BrowserSelectionBar
         count={count}
-        label={`${trash.items.length} 项已删除 · 选中 ${count}`}
+        label={tr('{deleted} 项已删除 · 选中 {selected}', { deleted: trash.items.length, selected: count })}
         actions={[
           {
             key: 'restore',
             icon: <RotateCcw className="size-3.5" />,
-            label: '还原选中项',
+            label: tr('还原选中项'),
             disabled: !count,
             onClick: () => void trash.restore(selectedItems.map((item) => item.id))
           },
           {
             key: 'delete',
             icon: <Trash2 className="size-3.5" />,
-            label: '彻底删除（不可恢复）',
+            label: tr('彻底删除（不可恢复）'),
             disabled: !count,
             danger: true,
             dividerBefore: true,
@@ -133,7 +133,7 @@ export function TrashView({
           {
             key: 'clear',
             icon: <X className="size-3.5" />,
-            label: '取消选择',
+            label: tr('取消选择'),
             disabled: !count,
             dividerBefore: true,
             onClick: trash.clearSelection
@@ -155,17 +155,17 @@ export function TrashView({
                 <span>{trash.error}</span>
                 <Button variant="outline" size="sm" onClick={() => void trash.reload()}>
                   <RefreshCw className="size-3.5" />
-                  重试
+                  {tr('重试')}
                 </Button>
               </div>
             ) : trash.loading && trash.items.length === 0 ? (
               <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
-                正在读取回收站…
+                {tr('正在读取回收站…')}
               </div>
             ) : trash.items.length === 0 ? (
               <div className="mx-4 mt-10 rounded-md border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
-                回收站是空的。
+                {tr('回收站是空的。')}
               </div>
             ) : (
               <div className="flex flex-col">
@@ -193,11 +193,11 @@ export function TrashView({
             <>
               <ContextMenuItem onSelect={() => void trash.reload()}>
                 <RefreshCw className="size-3.5" />
-                刷新
+                {tr('刷新')}
               </ContextMenuItem>
               <ContextMenuItem onSelect={trash.selectAll} disabled={!trash.items.length}>
                 <ListChecks className="size-3.5" />
-                全选
+                {tr('全选')}
               </ContextMenuItem>
               <ContextMenuSeparator />
               <ContextMenuItem
@@ -206,7 +206,7 @@ export function TrashView({
                 className="text-destructive"
               >
                 <Trash2 className="size-3.5" />
-                清空回收站
+                {tr('清空回收站')}
               </ContextMenuItem>
             </>
           )}
@@ -216,11 +216,11 @@ export function TrashView({
 
       <ConfirmDialog
         open={confirm !== null}
-        title={confirm?.kind === 'empty' ? '清空回收站？' : '彻底删除选中项？'}
+        title={confirm?.kind === 'empty' ? tr('清空回收站？') : tr('彻底删除选中项？')}
         description={
           confirm?.kind === 'empty'
-            ? '回收站里的所有东西都会被永久删除，无法恢复。'
-            : '这一步不进回收站，删掉就找不回来了。'
+            ? tr('回收站里的所有东西都会被永久删除，无法恢复。')
+            : tr('这一步不进回收站，删掉就找不回来了。')
         }
         extra={
           confirm?.kind === 'delete'
@@ -230,7 +230,7 @@ export function TrashView({
                 .join('\n')
             : undefined
         }
-        confirmText={confirm?.kind === 'empty' ? '清空' : '彻底删除'}
+        confirmText={confirm?.kind === 'empty' ? tr('清空') : tr('彻底删除')}
         onOpenChange={(open) => !open && setConfirm(null)}
         onConfirm={() => {
           if (!confirm) return
