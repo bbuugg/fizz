@@ -18,7 +18,7 @@ import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { piCompactionPolicy, piContextMeasurement, piHistory, type PiSessionState } from './pi-history'
 import { installedPiExtensions } from './pi-extensions'
 import { piTransport } from './pi-transport'
-import { sharedPiRuntime } from './pi-runtime'
+import { acquirePiRuntime } from './pi-runtime'
 import { currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
 import { limitToolConcurrency, type AgentEngine, type AgentEngineOptions, type AgentEngineResult } from './engine'
 import { guardStream, LoopGuard } from './loop-guard'
@@ -119,6 +119,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0)
     const id = opts.piModel.model || 'fizz-model'
     let transport: Awaited<ReturnType<typeof piTransport>>
+    let releaseRuntime: (() => void) | undefined
     const assistantBaseId = opts.piSession?.baseAssistantMessageId ?? opts.piSession?.assistantMessageId ?? 'assistant'
     if (opts.piSession) opts.piSession.baseAssistantMessageId = assistantBaseId
     let messages = opts.messages
@@ -130,6 +131,12 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     let compatibleSystem = opts.system
     const outputs = new Map<string, { raw: unknown; content: unknown }>()
     const calls = new Map<string, ToolCall>()
+    function toolResultOutput(item: Extract<Message, { role: 'toolResult' }>): unknown {
+      const original = outputs.get(item.toolCallId)
+      return original && isDeepStrictEqual(original.content, item.content) ? original.raw
+        : item.content.some(p => p.type === 'image') ? { type: 'tool-content', content: item.content }
+        : item.content.map(p => p.type === 'text' ? p.text : '').join('\n')
+    }
     const uniqueToolCallId = (preferred?: string): string => {
       let next = preferred && !calls.has(preferred) ? preferred : `fizz_${randomUUID()}`
       while (calls.has(next)) next = `fizz_${randomUUID()}`
@@ -231,7 +238,9 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
 
     try {
       signal.throwIfAborted()
-      const runtime = await sharedPiRuntime(opts.piModel)
+      const lease = await acquirePiRuntime(opts.piModel)
+      releaseRuntime = lease.release
+      const { runtime } = lease
       const toolDefinitions: ToolDefinition[] = []
       for (const [name, tool] of Object.entries(limited)) {
         const execute = tool.execute
@@ -305,6 +314,15 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       session.agent.finishTurn = async (turn, abortSignal) => {
         const decision = await nativeFinishTurn?.(turn, abortSignal)
         if (turn.message.stopReason === 'error' || turn.message.stopReason === 'aborted') return decision || undefined
+        // Pi 先调用 finishTurn 再发布 turn_end；必须用当前批次决定是否继续，不能晚一轮。
+        guard.recordStep(turn.toolResults.flatMap(item => {
+          const { toolName, toolCallId, isError } = item
+          const output = toolResultOutput(item)
+          return [
+            { type: 'tool-call', toolName, toolCallId, input: calls.get(toolCallId)?.arguments },
+            { type: isError ? 'tool-error' : 'tool-result', toolName, toolCallId, output, error: output }
+          ]
+        }))
         if (decision?.action === 'end' || result.steps >= opts.maxSteps) return { action: 'end' }
         if (guard.stop && opts.hasPendingSteer?.()) guard.reset()
         if (guard.stop) return { action: 'end' }
@@ -466,17 +484,11 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             return
           }
           const toolMessages: Message[] = []
-          const parts: Array<NonNullable<Parameters<LoopGuard['recordStep']>[0]>[number]> = []
           for (const item of event.toolResults) {
             history.record(item)
             const { toolName, toolCallId, isError } = item
-            const original = outputs.get(toolCallId)
-            const output = original && isDeepStrictEqual(original.content, item.content) ? original.raw
-              : item.content.some(p => p.type === 'image') ? { type: 'tool-content', content: item.content }
-              : item.content.map(p => p.type === 'text' ? p.text : '').join('\n')
+            const output = toolResultOutput(item)
             send({ type: 'tool-result', toolName, toolCallId, output, ...(isError ? { isError } : {}) })
-            parts.push({ type: 'tool-call', toolName, toolCallId, input: calls.get(toolCallId)?.arguments },
-              { type: isError ? 'tool-error' : 'tool-result', toolName, toolCallId, output, error: output })
             // SDK 的最终原生结果已经过工具/扩展处理；不能从界面 output 再反向拼回去。
             toolMessages.push(item)
           }
@@ -486,7 +498,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             fizzIndex.set(item as object, toolBase + index)
             fizzByToolCall.set(item.toolCallId, toolBase + index)
           })
-          guard.recordStep(parts)
           result.contextMeasurement = { messages, usage: result.lastStepUsage, toolMessages }
           previousStep = { durationMs: performance.now() - started, tools: timings }
         })
@@ -578,6 +589,8 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
     } catch (error) {
       result.error = error
+    } finally {
+      releaseRuntime?.()
     }
     if (stream.abortSignal.aborted) {
       result.finishReason = signal.aborted ? 'aborted' : 'stop'

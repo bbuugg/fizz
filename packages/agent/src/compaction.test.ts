@@ -9,6 +9,8 @@ import { historyAssistant } from './model-messages'
  * 4. 一轮长任务占满窗口却压不动 —— 切点只会前移到 user 边界，head 里只剩上一份摘要。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SessionManager } from '@earendil-works/pi-coding-agent'
+import type { PiSessionState } from './pi-history'
 import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
@@ -75,6 +77,57 @@ describe('compactContext 流式输出与失败降级', () => {
 
     expect(result?.text).toBe('图片摘要')
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('不可再切分的尾部仍超过窗口时不提交摘要或修改原生历史，并明确报告失败', async () => {
+    fetchMock.mockResolvedValueOnce(summaryStream(['小摘要']))
+    const active = SessionManager.inMemory()
+    active.appendMessage({ timestamp: 0, role: 'user', content: 'original branch' })
+    const original = structuredClone(active.getEntries())
+    const onSave = vi.fn()
+    const state: PiSessionState = { id: 'oversize', history: [], active, onSave }
+    const onFailure = vi.fn()
+    const result = await compactContext({
+      piModel, piWindow: 512, piSession: state,
+      messages: [
+        { timestamp: 0, role: 'user', content: 'old task' },
+        { timestamp: 0, role: 'user', content: 'current task '.repeat(1000) }
+      ], onDelta: () => undefined, onFailure
+    })
+    expect(result).toBeUndefined()
+    expect(onFailure).toHaveBeenCalledOnce()
+    expect(active.getEntries()).toEqual(original)
+    expect(onSave).not.toHaveBeenCalled()
+    expect(state.ownCompactions?.size ?? 0).toBe(0)
+  })
+
+  it('摘要与尾部各自能放进窗口但合计超限时同样拒绝提交', async () => {
+    fetchMock.mockResolvedValueOnce(summaryStream(['s'.repeat(1600)]))
+    const onFailure = vi.fn()
+    const result = await compactContext({
+      piModel, piWindow: 512,
+      messages: [
+        { timestamp: 0, role: 'user', content: 'old task' },
+        { timestamp: 0, role: 'user', content: 'tail'.repeat(150) }
+      ], onDelta: () => undefined, onFailure
+    })
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(result).toBeUndefined()
+    expect(onFailure).toHaveBeenCalledOnce()
+  })
+
+  it('提交预算包含调用方已知的系统提示词和工具固定开销', async () => {
+    fetchMock.mockResolvedValueOnce(summaryStream(['小摘要']))
+    const onFailure = vi.fn()
+    const result = await compactContext({
+      piModel, piWindow: 512, baseTokens: 400,
+      messages: [
+        { timestamp: 0, role: 'user', content: 'old task' },
+        { timestamp: 0, role: 'user', content: 'tail'.repeat(150) }
+      ], onDelta: () => undefined, onFailure
+    })
+    expect(result).toBeUndefined()
+    expect(onFailure).toHaveBeenCalledOnce()
   })
 
   it('摘要输出上限可配置，afterTokens 包含摘要框题', async () => {

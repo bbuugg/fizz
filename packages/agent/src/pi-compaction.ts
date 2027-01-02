@@ -1,12 +1,13 @@
 /** Pi 的公开切点与 compact API。不能在步骤边界调活跃 AgentSession.compact()：它会先 abort 当前轮。 */
 import { compact, convertToLlm, createAgentSession, estimateTokens, findCutPoint,
   SettingsManager, type AgentSession, type CompactionResult } from '@earendil-works/pi-coding-agent'
+import { currentPluginCallContext } from '@fizz/plugin'
 import type { CompactOptions, CompactResult, CompactSplit } from './compaction'
 import { isConversationUserMessage, projectedSummary } from './model-messages'
 import { piCompactionPolicy, piContextTokens, piHistory } from './pi-history'
 import { resources, summaryStream } from './pi-engine'
 import { piTransport } from './pi-transport'
-import { sharedPiRuntime } from './pi-runtime'
+import { acquirePiRuntime } from './pi-runtime'
 import { debugHttpFetch } from './resolve-model'
 import { interruptibleStream } from './stream-lifecycle'
 
@@ -23,7 +24,7 @@ export async function withPiCompaction(opts: CompactOptions,
   const config = opts.piModel
   const signal = opts.signal ?? new AbortController().signal
   const history = piHistory(opts.piSession, config)
-  const runtime = await sharedPiRuntime(config)
+  const { runtime, release } = await acquirePiRuntime(config)
   let session: AgentSession | undefined
   let runner = opts.piSession?.runner
   const reason = 'manual' as const
@@ -170,6 +171,17 @@ export async function withPiCompaction(opts: CompactOptions,
     } })
     if (!output || !result) throw new Error('No safe Pi compaction result')
     signal.throwIfAborted()
+    // keepRecentTokens 只是安全切点的软目标；完整工具批次 / 单条用户输入可能仍然超限。
+    // 必须在 appendMessage / appendCompaction / onSave 之前验证最终摘要 + 尾部 + 固定开销。
+    const used = output.afterTokens + Math.max(0, opts.baseTokens ?? 0)
+    if (!Number.isFinite(used) || !Number.isFinite(transport.model.contextWindow) ||
+        transport.model.contextWindow <= 0 || used > transport.model.contextWindow) {
+      const message = currentPluginCallContext()?.language === 'en'
+        ? 'Unable to compact context within the model window. The summary, retained messages and fixed overhead still exceed the budget. The original history was preserved.'
+        : '压缩后的摘要、保留消息与固定上下文开销仍超过模型窗口，已保留原始历史。'
+      opts.onFailure?.(message)
+      throw new Error('Pi compaction exceeds context window')
+    }
     const active = opts.piSession?.active
     // 当前轮的 SDK 会话可能包含调度消息或缺少插话。用已校验的真实尾部建立原生锚点，
     // 旧条目只保留在 raw branch，永远不重新执行或拼回模型请求。
@@ -200,7 +212,7 @@ export async function withPiCompaction(opts: CompactOptions,
     try {
       if (session) await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
     } finally {
-      session?.dispose()
+      try { session?.dispose() } finally { release() }
     }
   }
 }

@@ -88,7 +88,7 @@ describe('Agent 增强装配', () => {
         expect(tools).toHaveProperty('todowrite')
         expect(tools).toHaveProperty('memory')
         const work = tools.work as { parameters: ToolParameters }
-        expect(work.parameters.properties).toHaveProperty('intent')
+        expect(work.parameters).toHaveProperty('properties.intent')
       })
     } finally { await ctx.dispose() }
   })

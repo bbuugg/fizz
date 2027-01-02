@@ -17,4 +17,3 @@ describe('isContainerWorkspace', () => {
     expect(isRemoteWorkspace(containerOnly)).toBe(false)
   })
 })
-

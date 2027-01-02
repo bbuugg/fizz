@@ -13328,7 +13328,13 @@ function piHistory(state, config) {
 				const content = m.content.filter((p) => p.type !== "thinking").map((p) => p.type === "text" ? {
 					type: "text",
 					text: p.text
-				} : p);
+				} : {
+					type: "toolCall",
+					id: p.id,
+					name: p.name,
+					arguments: p.arguments,
+					...p.argumentsError !== void 0 ? { argumentsError: p.argumentsError } : {}
+				});
 				return {
 					...m,
 					content
@@ -13684,6 +13690,14 @@ var init_pi_transport = __esmMin((() => {
 * （模型目录、凭据存储与 provider 注册），不再每次请求重建一份。
 * 配置键含凭据摘要，避免把明文 key 留在内存索引里。
 */
+function trimIdleRuntimes() {
+	for (const [key, entry] of runtimes) {
+		if (runtimes.size <= MAX_SHARED_RUNTIMES) break;
+		if (entry.references) continue;
+		runtimes.delete(key);
+		entry.runtime.then((runtime) => runtime.dispose()).catch(() => void 0);
+	}
+}
 function runtimeKey(config) {
 	return createHash("sha256").update(JSON.stringify([
 		config.id ?? "",
@@ -13694,33 +13708,41 @@ function runtimeKey(config) {
 		config.apiKey ?? ""
 	])).digest("hex");
 }
-/** 同一上游配置共享一份 Pi 运行时。 */
-async function sharedPiRuntime(config) {
+/** 同一上游配置共享运行时；创建中也计入租约，LRU 不能中止活跃请求。 */
+async function acquirePiRuntime(config) {
 	const key = runtimeKey(config);
-	const hit = runtimes.get(key);
-	if (hit) {
-		runtimes.delete(key);
-		runtimes.set(key, hit);
-		return hit;
-	}
-	const created = ModelRuntime.create({
-		credentials: new InMemoryCredentialStore(),
-		modelsPath: null,
-		refreshOnCreate: false,
-		allowModelNetwork: false
-	}).catch((error) => {
-		runtimes.delete(key);
+	let entry = runtimes.get(key);
+	if (!entry) entry = {
+		references: 0,
+		runtime: ModelRuntime.create({
+			credentials: new InMemoryCredentialStore(),
+			modelsPath: null,
+			refreshOnCreate: false,
+			allowModelNetwork: false
+		})
+	};
+	const current = entry;
+	runtimes.delete(key);
+	runtimes.set(key, current);
+	current.references++;
+	trimIdleRuntimes();
+	let released = false;
+	const release = () => {
+		if (released) return;
+		released = true;
+		current.references--;
+		trimIdleRuntimes();
+	};
+	try {
+		return {
+			runtime: await current.runtime,
+			release
+		};
+	} catch (error) {
+		if (runtimes.get(key) === current) runtimes.delete(key);
+		release();
 		throw error;
-	});
-	runtimes.set(key, created);
-	while (runtimes.size > MAX_SHARED_RUNTIMES) {
-		const oldest = runtimes.entries().next().value;
-		if (!oldest) break;
-		const [oldKey, old] = oldest;
-		runtimes.delete(oldKey);
-		old.then((runtime) => runtime.dispose()).catch(() => void 0);
 	}
-	return created;
 }
 var MAX_SHARED_RUNTIMES, runtimes;
 var init_pi_runtime = __esmMin((() => {
@@ -13819,6 +13841,7 @@ function runPiEngine(opts) {
 		const limited = limitToolConcurrency(opts.tools, opts.toolCallConcurrency ?? 0);
 		const id = opts.piModel.model || "fizz-model";
 		let transport;
+		let releaseRuntime;
 		const assistantBaseId = opts.piSession?.baseAssistantMessageId ?? opts.piSession?.assistantMessageId ?? "assistant";
 		if (opts.piSession) opts.piSession.baseAssistantMessageId = assistantBaseId;
 		let messages = opts.messages;
@@ -13830,6 +13853,13 @@ function runPiEngine(opts) {
 		let compatibleSystem = opts.system;
 		const outputs = /* @__PURE__ */ new Map();
 		const calls = /* @__PURE__ */ new Map();
+		function toolResultOutput(item) {
+			const original = outputs.get(item.toolCallId);
+			return original && isDeepStrictEqual(original.content, item.content) ? original.raw : item.content.some((p) => p.type === "image") ? {
+				type: "tool-content",
+				content: item.content
+			} : item.content.map((p) => p.type === "text" ? p.text : "").join("\n");
+		}
 		const uniqueToolCallId = (preferred) => {
 			let next = preferred && !calls.has(preferred) ? preferred : `fizz_${randomUUID()}`;
 			while (calls.has(next)) next = `fizz_${randomUUID()}`;
@@ -13951,7 +13981,9 @@ function runPiEngine(opts) {
 		}
 		try {
 			signal.throwIfAborted();
-			const runtime = await sharedPiRuntime(opts.piModel);
+			const lease = await acquirePiRuntime(opts.piModel);
+			releaseRuntime = lease.release;
+			const { runtime } = lease;
 			const toolDefinitions = [];
 			for (const [name, tool] of Object.entries(limited)) {
 				const execute = tool.execute;
@@ -14044,6 +14076,22 @@ function runPiEngine(opts) {
 			session.agent.finishTurn = async (turn, abortSignal) => {
 				const decision = await nativeFinishTurn?.(turn, abortSignal);
 				if (turn.message.stopReason === "error" || turn.message.stopReason === "aborted") return decision || void 0;
+				guard.recordStep(turn.toolResults.flatMap((item) => {
+					const { toolName, toolCallId, isError } = item;
+					const output = toolResultOutput(item);
+					return [{
+						type: "tool-call",
+						toolName,
+						toolCallId,
+						input: calls.get(toolCallId)?.arguments
+					}, {
+						type: isError ? "tool-error" : "tool-result",
+						toolName,
+						toolCallId,
+						output,
+						error: output
+					}];
+				}));
 				if (decision?.action === "end" || result.steps >= opts.maxSteps) return { action: "end" };
 				if (guard.stop && opts.hasPendingSteer?.()) guard.reset();
 				if (guard.stop) return { action: "end" };
@@ -14236,33 +14284,15 @@ function runPiEngine(opts) {
 						return;
 					}
 					const toolMessages = [];
-					const parts = [];
 					for (const item of event.toolResults) {
 						history.record(item);
 						const { toolName, toolCallId, isError } = item;
-						const original = outputs.get(toolCallId);
-						const output = original && isDeepStrictEqual(original.content, item.content) ? original.raw : item.content.some((p) => p.type === "image") ? {
-							type: "tool-content",
-							content: item.content
-						} : item.content.map((p) => p.type === "text" ? p.text : "").join("\n");
 						send({
 							type: "tool-result",
 							toolName,
 							toolCallId,
-							output,
+							output: toolResultOutput(item),
 							...isError ? { isError } : {}
-						});
-						parts.push({
-							type: "tool-call",
-							toolName,
-							toolCallId,
-							input: calls.get(toolCallId)?.arguments
-						}, {
-							type: isError ? "tool-error" : "tool-result",
-							toolName,
-							toolCallId,
-							output,
-							error: output
 						});
 						toolMessages.push(item);
 					}
@@ -14272,7 +14302,6 @@ function runPiEngine(opts) {
 						fizzIndex.set(item, toolBase + index);
 						fizzByToolCall.set(item.toolCallId, toolBase + index);
 					});
-					guard.recordStep(parts);
 					result.contextMeasurement = {
 						messages,
 						usage: result.lastStepUsage,
@@ -14379,6 +14408,8 @@ function runPiEngine(opts) {
 			}
 		} catch (error) {
 			result.error = error;
+		} finally {
+			releaseRuntime?.();
 		}
 		if (stream.abortSignal.aborted) {
 			result.finishReason = signal.aborted ? "aborted" : "stop";

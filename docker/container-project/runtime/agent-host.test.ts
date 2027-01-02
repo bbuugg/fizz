@@ -68,7 +68,7 @@ const body = {
   contextWindowMax: 100_000,
   systemPrompt: '宿主提供的完整系统提示词',
   permissionMode: 'confirm',
-  history: { version: 1, timeline: [] },
+  history: encodeConversationHistory([]),
   skills: [{ path: '/workspace/.agents/skills/example/SKILL.md', name: 'example', description: '示例' }]
 }
 

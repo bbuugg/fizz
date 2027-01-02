@@ -11,7 +11,7 @@ describe('PDF reading modes distribution', () => {
     const manifest = json('../plugin.json')
     const pkg = json('../package.json')
     const lock = json('../package-lock.json')
-    expect(manifest.version).toBe('1.1.0')
+    expect(manifest.version).toBe('1.1.1')
     expect(pkg.version).toBe(manifest.version)
     expect(lock.version).toBe(manifest.version)
     expect(lock.packages[''].version).toBe(manifest.version)

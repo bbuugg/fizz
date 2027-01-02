@@ -47,7 +47,7 @@ import type { Context as PluginCtx } from '@fizz/plugin'
 import { isRemoteWorkspace } from '../../workspace'
 import { defineTool as dynamicTool } from '@fizz/plugin/tool-definition'
 import type { ToolParameters as JSONSchema7 } from '@fizz/plugin'
-import { validateToolArguments } from '@earendil-works/pi-ai'
+import { validateToolArguments, type ToolCall } from '@earendil-works/pi-ai'
 
 export const TOOL_SEARCH_NAME = 'tool_search'
 export const TOOL_CALL_NAME = 'tool_call'
@@ -159,8 +159,10 @@ const INJECTED_INTENT_DESCRIPTION =
  * `intent` 参数原样保留。
  */
 function stripInjectedIntent(schema: JSONSchema7): JSONSchema7 {
-  if (schema.type !== undefined && schema.type !== 'object') return schema
-  const properties = schema.properties
+  // Pi / TypeBox 的 TSchema 是不透明基类；读取 JSON Schema 关键字时显式收窄。
+  const json = schema as Record<string, unknown>
+  if (json.type !== undefined && json.type !== 'object') return schema
+  const properties = json.properties
   if (!properties || typeof properties !== 'object') return schema
   const intent = (properties as Record<string, unknown>).intent
   if (!intent || typeof intent !== 'object') return schema
@@ -168,12 +170,12 @@ function stripInjectedIntent(schema: JSONSchema7): JSONSchema7 {
     return schema
   }
   const { intent: _intent, ...rest } = properties as Record<string, JSONSchema7>
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((key: string) => key !== 'intent')
+  const required = Array.isArray(json.required)
+    ? json.required.filter((key: string) => key !== 'intent')
     : undefined
   return {
     ...schema,
-    properties: rest as JSONSchema7['properties'],
+    properties: rest,
     ...(required !== undefined ? { required } : {})
   }
 }
@@ -370,8 +372,8 @@ async function invokeDeferredTool(
   let args = rawArguments ?? {}
   if (rawSchema) {
     try {
-      args = validateToolArguments({ name, description: entry.description ?? '', parameters: rawSchema },
-        { type: 'toolCall', id: name, name, arguments: args as Record<string, unknown> })
+      args = validateToolArguments({ name, description: entry.description ?? '', parameters: stripInjectedIntent(rawSchema) },
+        { type: 'toolCall', id: name, name, arguments: args as ToolCall['arguments'] })
     } catch (error) {
       return `Invalid arguments for "${name}": ${error instanceof Error ? error.message : String(error)}. Expected inputSchema: ${JSON.stringify(entry.inputSchema)}`
     }

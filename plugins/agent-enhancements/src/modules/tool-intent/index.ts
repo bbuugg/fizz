@@ -85,7 +85,8 @@ export async function injectIntent(tools: Record<string, unknown>): Promise<Reco
 }
 
 async function injectOne(entry: ToolSet[string]): Promise<ToolSet[string]> {
-  const json = entry.parameters
+  // TSchema 只表达 schema 身份，关键字按 JSON 对象读取，不假定它总是 TObject。
+  const json = entry.parameters as Record<string, unknown> | undefined
   if (!json || (json.type !== undefined && json.type !== 'object')) return entry
   if (typeof json.$ref === 'string') return entry
   const properties = (json.properties ?? {}) as Record<string, JSONSchema7>

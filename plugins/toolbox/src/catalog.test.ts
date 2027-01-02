@@ -2,7 +2,7 @@
 import { readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { parsePluginPalette } from '../../../packages/contracts/src/plugin-palette'
+import { parsePluginPalette } from '../../../packages/plugin/src/plugin-palette'
 import { searchPaletteTree } from '../../../packages/agent-kit/src/shared/lib/palette-data'
 import manifest from '../plugin.json'
 import pkg from '../package.json'

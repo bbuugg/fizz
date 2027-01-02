@@ -47,13 +47,14 @@ export interface CompactResult {
   compactedThrough?: string
   beforeTokens: number
   afterTokens: number
-  /** 是否达到调用方设置的压缩尾部预算；未达到时说明不可再安全切分的尾部本身过大。 */
 }
 
 export interface CompactOptions {
   /** 模型配置；所有摘要请求都由 Pi 引擎发起。 */
   piModel: import('@fizz/workspace/model-settings').AiModelConfig
   piWindow?: number
+  /** 系统提示词与工具定义的已知固定开销；不包含在 afterTokens 中。 */
+  baseTokens?: number
   /** 活跃 SDK 会话在当前步骤边界测得的用量；手动压缩从原生历史重算。 */
   piTokens?: number
   piSession?: import('./pi-history').PiSessionState
@@ -117,4 +118,3 @@ async function compactPrepared(opts: CompactOptions, pi: import('./pi-compaction
     afterTokens
   }
 }
-

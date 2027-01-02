@@ -26,4 +26,3 @@ describe('resolveEffectiveContextWindow', () => {
     expect(resolveEffectiveContextWindow(models, 'small', -1, 200_000)).toBe(64_000)
   })
 })
-

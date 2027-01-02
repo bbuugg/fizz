@@ -152,7 +152,10 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
         }
         // 换模型/网关/会话时保留内容与工具协议，不借用上游绑定的签名或 usage 测量。
         const content: AssistantMessage['content'] = m.content.filter(p => p.type !== 'thinking').map(p =>
-          p.type === 'text' ? { type: 'text' as const, text: p.text } : p)
+          p.type === 'text' ? { type: 'text' as const, text: p.text } : {
+            type: 'toolCall' as const, id: p.id, name: p.name, arguments: p.arguments,
+            ...(p.argumentsError !== undefined ? { argumentsError: p.argumentsError } : {})
+          })
         return { ...m, content }
       })
     },

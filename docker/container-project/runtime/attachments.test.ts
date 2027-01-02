@@ -14,7 +14,7 @@ if (start < 0 || end < 0) throw new Error('容器运行时缺少消息转换模�
 // 这里提供最小运行壳并执行自身 init，仍然执行的是入库 bundle 里的真实转换代码。
 const bundlePrelude = `var __defProp = Object.defineProperty;
 var __esmMin = (fn) => { let done = false, res; return () => { if (!done) { done = true; res = fn(); } return res; }; };
-var init_quote_pointer = () => {}, init_types$1 = () => {}, init_src$2 = () => {}, init_pi_turn_state = () => {}, init_step_context = () => {};
+var init_quote_pointer = () => {}, init_native_history = () => {}, init_browser_types = () => {}, init_step_context = () => {};
 `
 const conversion = runInNewContext(
   `${bundlePrelude}${bundle.slice(start, end)}\nif (typeof init_model_messages === 'function') init_model_messages();\n;({ attachmentParts, createInlineBudget })`,

@@ -85,7 +85,7 @@ export async function POST(request: Request) {
         ...(workspace ? { workspace: { path: workspace.path, name: workspace.name, remote: !!workspace.remote } } : {})
       }, () => compactContext({
         signal: request.signal,
-        piModel: withModelApiStyle(modelConfig), piWindow: contextWindow,
+        piModel: withModelApiStyle(modelConfig), piWindow: contextWindow, baseTokens,
         piSession: { id: conversation.id, assistantMessageId, history: conversation.messages, extensionDir: serverPiExtensionDir(),
           onSave: state => { nativeHistory = state } },
         messages,

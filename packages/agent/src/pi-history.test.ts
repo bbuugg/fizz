@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import { NATIVE_HISTORY, type NativeHistory } from '@fizz/workspace/native-history'
-import { toModelMessageGroups } from './model-messages'
-import { piHistory } from './pi-history'
+import { bindNativeSource, toModelMessageGroups } from './model-messages'
+import { piHistory, type PiSessionState } from './pi-history'
+import type { AssistantMessage } from '@earendil-works/pi-ai'
 
 const native: NativeHistory = {
   session: 's',
@@ -64,5 +65,41 @@ describe('pi history seeding', () => {
     second.seed(prior, prior)
     expect(second.manager.getBranch().filter(entry => entry.type === 'message').map(entry => entry.id))
       .toEqual(entries.map(entry => entry.id))
+  })
+})
+
+// 防回归：同名模型更换 endpoint 后不能携带 Gemini 的工具签名；同 endpoint 原生往返必须无损。
+describe('endpoint-private tool signatures', () => {
+  function signedHistory() {
+    const config = { id: 'gateway', kind: 'google', baseURL: 'https://old.invalid', model: 'gemini' }
+    const state: PiSessionState = { id: 'conversation', assistantMessageId: 'a', history: [] }
+    const source = structuredClone(native.messages[0]!.message) as AssistantMessage
+    source.content = [
+      { type: 'thinking', thinking: 'private reasoning', thinkingSignature: 'thinking-signature' },
+      { type: 'text', text: 'Calling tool', textSignature: 'text-signature' },
+      { type: 'toolCall', id: 'call', name: 'read', arguments: { path: 'x' }, thoughtSignature: 'tool-signature', namespace: 'old-provider' }
+    ]
+    const recorder = piHistory(state, config)
+    recorder.record(source)
+    const saved = state.pending!.a!
+    bindNativeSource(source, saved, saved.messages[0]!)
+    return { source, state, config }
+  }
+
+  it('更换网关时剔除所有私有签名与 namespace，保留原生工具协议', () => {
+    const { source, state, config } = signedHistory()
+    const restored = piHistory(state, { ...config, baseURL: 'https://new.invalid' })
+      .restore([structuredClone(source)], [source])[0] as AssistantMessage
+    expect(restored.content).toEqual([
+      { type: 'text', text: 'Calling tool' },
+      { type: 'toolCall', id: 'call', name: 'read', arguments: { path: 'x' } }
+    ])
+    expect(source.content).toContainEqual(expect.objectContaining({ thoughtSignature: 'tool-signature' }))
+  })
+
+  it('同会话同网关保留上游签名与 namespace', () => {
+    const { source, state, config } = signedHistory()
+    const restored = piHistory(state, config).restore([structuredClone(source)], [source])[0]
+    expect(restored).toEqual(source)
   })
 })

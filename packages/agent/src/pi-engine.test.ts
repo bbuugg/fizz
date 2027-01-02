@@ -7,6 +7,8 @@ import { defineTool as tool } from '@fizz/plugin'
 import { z } from 'zod'
 import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { runPiEngine } from './pi-engine'
+import { LoopGuard } from './loop-guard'
+import { DEFAULT_LOOP_GUARD } from '@fizz/workspace/prefs'
 import { runAgent } from './agent'
 import { currentPluginCallContext, withPluginCallContext } from '@fizz/plugin'
 import { assistantSliceId } from '@fizz/workspace/message-parts'
@@ -171,6 +173,23 @@ describe('Pi SDK', () => {
     expect(streamed.length).toBeLessThan(text.length)
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('工具循环达到阈值的当前步骤就停止，不多发一次模型请求或工具调用', async () => {
+    const { options, execute } = fixture()
+    let requests = 0
+    fetchMock.mockImplementation(async () => toolCalls([{ id: `call-${++requests}`, name: 'read', args: '{"file":"x"}' }]))
+    const engine = runPiEngine({ ...options, maxSteps: 5,
+      loopGuard: new LoopGuard({ ...DEFAULT_LOOP_GUARD, warn: 1, stop: 2 }) })
+    const events = []
+    for await (const event of engine.events) events.push(event)
+    const result = await engine.done
+    expect(result.error).toBeUndefined()
+    expect(result.loopStop).toMatchObject({ stopReason: 'tool-loop', loop: { count: 2 } })
+    expect(result.steps).toBe(2)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(events.filter(event => event.type === 'tool-result')).toHaveLength(2)
   })
 
   it('不限重试不因 Pi 设置的 JSON 序列化回落到默认三次', async () => {

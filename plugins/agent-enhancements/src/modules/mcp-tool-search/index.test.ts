@@ -1,6 +1,6 @@
 // 防止 MCP 工具渐进加载被改坏：阈值开关、deferLoading 保留、检索返回 schema、
 // tool_call 分发与边界、提示词函数段、与 tool-intent 的叠加。
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createAppContext,
   HooksService,
@@ -304,6 +304,40 @@ describe('mcp-tool-search 插件', () => {
     expect(result.tools[0]?.inputSchema?.required).toEqual(['url'])
   })
 
+  it('tool-intent 注入字段不进入延迟工具的业务参数校验，仍校验并转换业务字段', async () => {
+    const execute = vi.fn(async (input: unknown) => input)
+    const { tools } = await mount({
+      config: { minTools: 1 },
+      beforePlugin: ctx => { ctx.tools.decorate(injectIntent) },
+      mcp: { browser__navigate: fakeTool('Open a URL', 'playwright', {
+        schema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] }, execute
+      }) }
+    })
+    expect(await runTool(tools, TOOL_CALL_NAME, {
+      intent: '打开页面', name: 'browser__navigate', arguments: { count: '2' }
+    })).toEqual({ count: 2 })
+    expect(execute).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledWith({ count: 2 }, undefined)
+    expect(await runTool(tools, TOOL_CALL_NAME, { name: 'browser__navigate', arguments: {} }))
+      .toContain('Invalid arguments')
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  it('业务 schema 自带的 intent 仍是必填参数，不当作宿主注入字段剔除', async () => {
+    const execute = vi.fn(async (input: unknown) => input)
+    const { tools } = await mount({
+      config: { minTools: 1 },
+      beforePlugin: ctx => { ctx.tools.decorate(injectIntent) },
+      mcp: { native_intent: fakeTool('Tool with native intent', 'server', {
+        schema: { type: 'object', properties: { intent: { type: 'string', description: 'Business intent' } }, required: ['intent'] }, execute
+      }) }
+    })
+    expect(await runTool(tools, TOOL_CALL_NAME, { name: 'native_intent', arguments: {} })).toContain('Invalid arguments')
+    expect(execute).not.toHaveBeenCalled()
+    expect(await runTool(tools, TOOL_CALL_NAME, { name: 'native_intent', arguments: { intent: 'business' } }))
+      .toEqual({ intent: 'business' })
+  })
+
   it('wrapToolsWithHooks 保留 deferLoading 与常驻工具，tool_call 仍能分发', async () => {
     const { ctx, tools } = await mount({
       config: { minTools: 2 },
@@ -366,7 +400,7 @@ describe('mcp-tool-search 插件', () => {
     expect((active.tools.b as { deferLoading?: boolean }).deferLoading).toBe(true)
     expect((active.tools.c as { deferLoading?: boolean }).deferLoading).toBe(true)
     expect(active.catalog.map((entry) => entry.name)).toEqual(['a', 'b', 'c'])
-    expect(active.catalog[0]?.inputSchema?.properties).toHaveProperty('x')
+    expect(active.catalog[0]?.inputSchema).toHaveProperty('properties.x')
     expect(Object.keys(active.deferred).sort()).toEqual(['a', 'b', 'c'])
   })
 

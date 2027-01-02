@@ -10,9 +10,28 @@ import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { AiModelConfig } from '@fizz/workspace/model-settings'
 
-/** 最多保留的运行时数量；超出按最近最少使用淘汰并释放。 */
+/** 缓存目标上限；活跃租约可暂时超出，释放后只淘汰空闲项。 */
 const MAX_SHARED_RUNTIMES = 8
-const runtimes = new Map<string, Promise<ModelRuntime>>()
+interface RuntimeEntry {
+  runtime: Promise<ModelRuntime>
+  references: number
+}
+const runtimes = new Map<string, RuntimeEntry>()
+
+function trimIdleRuntimes(): void {
+  for (const [key, entry] of runtimes) {
+    if (runtimes.size <= MAX_SHARED_RUNTIMES) break
+    if (entry.references) continue
+    runtimes.delete(key)
+    void entry.runtime.then(runtime => runtime.dispose()).catch(() => undefined)
+  }
+}
+
+export interface PiRuntimeLease {
+  runtime: ModelRuntime
+  /** 幂等；必须在会话 / 请求结束后于 finally 中释放。 */
+  release(): void
+}
 
 function runtimeKey(config: AiModelConfig): string {
   return createHash('sha256').update(JSON.stringify([
@@ -21,36 +40,40 @@ function runtimeKey(config: AiModelConfig): string {
   ])).digest('hex')
 }
 
-/** 同一上游配置共享一份 Pi 运行时。 */
-export async function sharedPiRuntime(config: AiModelConfig): Promise<ModelRuntime> {
+/** 同一上游配置共享运行时；创建中也计入租约，LRU 不能中止活跃请求。 */
+export async function acquirePiRuntime(config: AiModelConfig): Promise<PiRuntimeLease> {
   const key = runtimeKey(config)
-  const hit = runtimes.get(key)
-  if (hit) {
-    runtimes.delete(key)
-    runtimes.set(key, hit)
-    return hit
+  let entry = runtimes.get(key)
+  if (!entry) {
+    entry = { references: 0, runtime: ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(), modelsPath: null,
+      refreshOnCreate: false, allowModelNetwork: false
+    }) }
   }
-  const created = ModelRuntime.create({
-    credentials: new InMemoryCredentialStore(), modelsPath: null,
-    refreshOnCreate: false, allowModelNetwork: false
-  }).catch(error => {
-    runtimes.delete(key)
+  const current = entry
+  runtimes.delete(key)
+  runtimes.set(key, current)
+  current.references++
+  trimIdleRuntimes()
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    current.references--
+    trimIdleRuntimes()
+  }
+  try {
+    return { runtime: await current.runtime, release }
+  } catch (error) {
+    if (runtimes.get(key) === current) runtimes.delete(key)
+    release()
     throw error
-  })
-  runtimes.set(key, created)
-  while (runtimes.size > MAX_SHARED_RUNTIMES) {
-    const oldest = runtimes.entries().next().value
-    if (!oldest) break
-    const [oldKey, old] = oldest
-    runtimes.delete(oldKey)
-    void old.then(runtime => runtime.dispose()).catch(() => undefined)
   }
-  return created
 }
 
-/** 测试清理用：释放全部共享运行时。 */
+/** 测试清理用：强制释放全部共享运行时，不应用于活跃业务会话。 */
 export async function disposeSharedPiRuntimes(): Promise<void> {
   const pending = [...runtimes.values()]
   runtimes.clear()
-  await Promise.allSettled(pending.map(async runtime => (await runtime).dispose()))
+  await Promise.allSettled(pending.map(async entry => (await entry.runtime).dispose()))
 }

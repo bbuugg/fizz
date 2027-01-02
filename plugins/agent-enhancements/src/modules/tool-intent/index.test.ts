@@ -38,7 +38,7 @@ describe('工具意图插件', () => {
       write: objectTool({ path: { type: 'string' }, content: { type: 'string' } }, ['path'])
     })
     const schema = tools.write as WorkspaceTool
-    const json = schema.parameters
+    const json = schema.parameters as { properties: Record<string, unknown>; required: string[] }
     expect(Object.keys(json.properties ?? {})[0]).toBe(TOOL_INTENT_FIELD)
     expect(json.required?.[0]).toBe(TOOL_INTENT_FIELD)
     expect(Object.keys(json.properties ?? {})).toEqual([TOOL_INTENT_FIELD, 'path', 'content'])
