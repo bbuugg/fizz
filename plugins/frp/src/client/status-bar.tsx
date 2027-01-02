@@ -1,86 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { PluginClientRenderContext } from '@fizz/plugin-sdk/client'
 import type { RpcClient } from '@fizz/plugin-sdk/rpc'
 import { Button } from '@fizz/ui/button'
 import { Popover, PopoverContent, PopoverPanelHeader, PopoverTrigger } from '@fizz/ui/popover'
 import { Loader2, Play, RefreshCw, RotateCcw, Settings, Square } from 'lucide-react'
-import type { Methods, StatusInfo } from '../shared/types'
-import { statusBarState } from './status-bar-state'
-
-type Control = 'start' | 'stop' | 'restart'
+import { ROLES, type Methods } from '../shared/types'
+import { processControlState, statusBarState } from './status-bar-state'
+import { useFrpStatus } from './use-status'
 
 export function StatusBar({ rpc, i18n, notify, openPluginSettings }: PluginClientRenderContext) {
   const t = i18n.t
   const call = rpc as RpcClient<Methods>
   const [open, setOpen] = useState(false)
-  const [status, setStatus] = useState<StatusInfo | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const mounted = useRef(false)
-  const controlling = useRef(false)
-  const sequence = useRef(0)
-  const generation = useRef(0)
-
-  const reload = useCallback(async () => {
-    if (!mounted.current || controlling.current) return
-    const owner = generation.current
-    const seq = ++sequence.current
-    setRefreshing(true)
-    try {
-      const next = await call('status')
-      if (mounted.current && owner === generation.current && seq === sequence.current) { setStatus(next); setError(null) }
-    } catch (err) {
-      if (mounted.current && owner === generation.current && seq === sequence.current) setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (mounted.current && owner === generation.current && seq === sequence.current) setRefreshing(false)
-    }
-  }, [call])
-
-  useEffect(() => {
-    mounted.current = true
-    const owner = ++generation.current
-    controlling.current = false
-    setBusy(false)
-    // 旧工作区快照不能给新连接放行快捷操作。
-    setStatus(null)
-    setError(null)
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const poll = async () => {
-      await reload()
-      // 上次查询结束后再计时，慢连接不会堆叠轮询。
-      if (!disposed) timer = setTimeout(() => void poll(), 10_000)
-    }
-    void poll()
-    return () => { disposed = true; mounted.current = false; generation.current = owner + 1; clearTimeout(timer) }
-  }, [reload])
-
+  const onControlError = useCallback((err: unknown) => notify.error(t(err instanceof Error ? err.message : String(err))), [notify, t])
+  const { status, error, busy: processBusy, refreshing, reload, control } = useFrpStatus(call, onControlError)
+  const busy = processBusy.frpc || processBusy.frps
   const view = statusBarState(status, busy, error !== null)
-  const control = async (method: Control) => {
-    const allowed = view[method]
-    if (controlling.current || !allowed) return
-    controlling.current = true
-    const owner = generation.current
-    const seq = ++sequence.current
-    setBusy(true)
-    setRefreshing(false)
-    try {
-      const next = await call(method)
-      // 操作前发出的轮询不能用旧状态覆盖此处的结果。
-      if (mounted.current && owner === generation.current && seq === sequence.current) { setStatus(next); setError(null) }
-    } catch (err) {
-      if (mounted.current && owner === generation.current) notify.error(t(err instanceof Error ? err.message : String(err)))
-    } finally {
-      if (mounted.current && owner === generation.current) {
-        controlling.current = false
-        setBusy(false)
-        void reload()
-      }
-    }
-  }
   const label = t(view.label)
-  const detailError = error || status?.lastError
   const summary = `FRP · ${label}`
   const openSettings = () => { setOpen(false); openPluginSettings() }
 
@@ -105,18 +41,25 @@ export function StatusBar({ rpc, i18n, notify, openPluginSettings }: PluginClien
           </>
         } />
         <div className="space-y-2 border-t border-border/60 px-3 py-3">
-          <p className="text-sm font-medium text-foreground" role="status">{label}{status && !error ? ` · ${status.role}` : ''}</p>
-          {status && !error && <>
-            <p className="break-all font-mono text-xs text-muted-foreground">{status.endpoint}</p>
-            {status.role === 'frpc' && <p className="text-xs text-muted-foreground">{t('已配置 {count} 条映射', { count: status.proxies.length })}</p>}
-          </>}
+          {error && <p role="alert" className="break-words text-xs text-destructive">{t(error)}</p>}
+          {ROLES.map(role => {
+            const selected = status?.[role]
+            const state = processControlState(selected ?? null, !!status?.installing, processBusy[role], !!error)
+            return <div key={role} className="space-y-2">
+              <p className="text-sm font-medium text-foreground" role="status">{role} · {t(state.label)}</p>
+              {selected && !error && <>
+                <p className="break-all font-mono text-xs text-muted-foreground">{selected.endpoint}</p>
+                {role === 'frpc' && <p className="text-xs text-muted-foreground">{t('已配置 {count} 条映射', { count: selected.proxies.length })}</p>}
+                {selected.lastError && <p role="alert" className="break-words text-xs text-destructive">{t(selected.lastError)}</p>}
+              </>}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <Button variant="outline" size="sm" aria-label={`${t('启动')} ${role}`} disabled={!state.start} onClick={() => void control(role, 'start')}><Play aria-hidden className="size-3.5" />{t('启动')}</Button>
+                <Button variant="outline" size="sm" aria-label={`${t('停止')} ${role}`} disabled={!state.stop} onClick={() => void control(role, 'stop')}><Square aria-hidden className="size-3.5" />{t('停止')}</Button>
+                <Button variant="outline" size="sm" aria-label={`${t('重启')} ${role}`} disabled={!state.restart} onClick={() => void control(role, 'restart')}><RotateCcw aria-hidden className="size-3.5" />{t('重启')}</Button>
+              </div>
+            </div>
+          })}
           <p className="text-xs text-muted-foreground">{t('运行中仅表示本插件进程存活，不代表隧道已连通；请结合日志检查。')}</p>
-          {detailError && <p role="alert" className="break-words text-xs text-destructive">{t(detailError)}</p>}
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Button variant="outline" size="sm" disabled={!view.start} onClick={() => void control('start')}><Play aria-hidden className="size-3.5" />{t('启动')}</Button>
-            <Button variant="outline" size="sm" disabled={!view.stop} onClick={() => void control('stop')}><Square aria-hidden className="size-3.5" />{t('停止')}</Button>
-            <Button variant="outline" size="sm" disabled={!view.restart} onClick={() => void control('restart')}><RotateCcw aria-hidden className="size-3.5" />{t('重启')}</Button>
-          </div>
           <Button variant="ghost" size="sm" className="w-full" onClick={openSettings}><Settings aria-hidden className="size-3.5" />{t('打开面板与设置')}</Button>
         </div>
       </PopoverContent>

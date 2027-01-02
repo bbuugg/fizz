@@ -4,11 +4,11 @@ import { constants } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
-import type { Role, StatusInfo } from '../shared/types'
+import type { Role, RoleStatus } from '../shared/types'
 
 export const RELEASES_URL = 'https://github.com/fatedier/frp/releases/latest'
 const exec = promisify(execFile)
-export interface BinaryLocation { path: string; source: NonNullable<StatusInfo['binarySource']> }
+export interface BinaryLocation { path: string; source: NonNullable<RoleStatus['binarySource']> }
 export interface ReleaseInfo {
   version: string
   asset: string | null
