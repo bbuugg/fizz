@@ -153,10 +153,13 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
     const read: Promise<GitWorkbenchResult> = api.gitWorkbench(workspaceId, { view: 'log', ...filter }, repo)
     void read.then(value => {
       if (request.current !== version) return
-      if ('commits' in value) { setCommits(value.commits ?? []); setHasMore(!!value.hasMore) }
-    }).catch(err => { if (request.current === version) setError(String(err)) }).finally(() => {
+      if ('commits' in value) { loadedKeyRef.current = listKey; setCommits(value.commits ?? []); setHasMore(!!value.hasMore) }
+    }).catch(err => {
       if (request.current !== version) return
-      loadedKeyRef.current = listKey
+      // 同一查询刷新失败保留已有列表不叠加错误；首次加载或切换筛选失败才显示错误
+      if (!silent) { setCommits([]); setHasMore(false); setError(String(err)) }
+    }).finally(() => {
+      if (request.current !== version) return
       setLoading(false)
     })
     return () => { request.current++ }
@@ -171,7 +174,7 @@ export function GitHistorySection({ api, workspaceId, repo, visible, refreshed, 
     try {
       const value = await api.gitWorkbench(workspaceId, { view: 'log', ...filter, skip: commits.length }, repo)
       if (version === request.current) { setCommits(old => [...old, ...(value.commits ?? []).filter(commit => !old.some(item => item.hash === commit.hash))]); setHasMore(!!value.hasMore) }
-    } catch (err) { if (version === request.current) setError(String(err)) }
+    } catch (err) { if (version === request.current) toast.error(t('加载更多提交失败：{error}', { error: err instanceof Error ? err.message : String(err) })) }
     finally { if (version === request.current) setLoadingMore(false) }
   }
   function chooseCommit(commit: GitCommit) {

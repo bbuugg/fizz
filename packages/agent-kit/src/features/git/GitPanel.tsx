@@ -275,7 +275,6 @@ function RepositoryPicker(props: GitPanelProps) {
   const app: AgentApp = { ...props.app, gitAction: (id, input) => props.app.gitAction(id, input, repo) }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {error && <div role="status" className="px-2 pt-2 text-xs text-destructive">{error}</div>}
       <div className="min-h-0 flex-1">
         <GitWorkbench app={app} workspaceId={workspaceId} repo={repo} repos={repos.some(name => name !== '.') ? repos : undefined} selectedRepo={selected} onSelectRepo={setSelected} onRescan={() => setScan(n => n + 1)} tabKey={props.tabKey} visible={visible} reloadNonce={reloadNonce} onInsertSnippet={props.onInsertSnippet}>
           {(slot, sections) => <RepositoryPanel {...props} {...slot} embedded app={app} repo={repo} drafts={drafts.current} rescan={() => setScan(n => n + 1)} sections={sections} />}

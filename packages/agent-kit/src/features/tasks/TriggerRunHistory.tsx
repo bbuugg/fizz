@@ -64,6 +64,7 @@ function History({ api, workspaceId, triggerId }: { api: AgentApi; workspaceId: 
     let alive = true
     let timer: ReturnType<typeof setTimeout>
     setLoading(true)
+    setError('')
     const refresh = async (): Promise<void> => {
       try {
         if (pagedRef.current) return // 用户翻到旧页时不把现场强行刷新回首页。
@@ -117,8 +118,9 @@ function History({ api, workspaceId, triggerId }: { api: AgentApi; workspaceId: 
       </div>
     </div>
     <p className="break-all text-xs leading-5 text-muted-foreground">{t('历史保存在工作区 .fizz/trigger-runs/，不会自动删除。每次日志最多 10 MiB；磁盘写入跟不上时也会停止保存后续输出。输出可能包含敏感信息，请谨慎分享。')}</p>
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {runs.length === 0 && <p className="text-xs text-muted-foreground">{loading ? t('加载中…') : t('暂无运行记录（只记录启用历史保存后的运行）')}</p>}
+    {/* 已有列表时轮询失败静默保留，等待下次刷新恢复；只有空列表才把错误当主状态显示 */}
+    {error && runs.length === 0 && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    {runs.length === 0 && !error && <p className="text-xs text-muted-foreground">{loading ? t('加载中…') : t('暂无运行记录（只记录启用历史保存后的运行）')}</p>}
     <div className="divide-y divide-border">
       {runs.map(run => <div key={run.id} className="space-y-2 py-2">
         <div className="flex items-start gap-2">

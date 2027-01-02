@@ -72,14 +72,18 @@ export function GitImageDiffView({ path, source, fill, hideHeader, headerStart, 
   const loadedIdentity = useRef('')
   useEffect(() => {
     let disposed = false
-    if (loadedIdentity.current !== identity) { setData(undefined); setZoom(undefined); setError('') }
+    const identityChanged = loadedIdentity.current !== identity
+    if (identityChanged) { setData(undefined); setZoom(undefined); setError('') }
     void apiRef.current.gitWorkbench(workspaceId, { view: 'image', path, from, to, staged }, repo).then(result => {
       if (disposed) return
       if (!result.imageDiff) throw new Error(t('图片读取失败'))
       loadedIdentity.current = identity
       setData(previous => sameImageDiff(previous, result.imageDiff!) ? previous : result.imageDiff)
       setError('')
-    }).catch(error => { if (!disposed) setError(t(error instanceof Error ? error.message : String(error))) })
+    }).catch(error => {
+      // 同一目标刷新失败保留旧图不叠加错误；首次/切换目标失败才显示错误
+      if (!disposed && identityChanged) setError(t(error instanceof Error ? error.message : String(error)))
+    })
     return () => { disposed = true }
   }, [workspaceId, repo, path, from, to, staged, refreshKey, retry, identity, t])
   const before = t('修改前')

@@ -133,24 +133,20 @@ export function ManageWorktreesPage({
     }
   }
 
-  const shownError = error ?? app.error
   const available = (entries ?? []).filter((entry) => !entry.workspaceId)
   /** 首次扫描（还没有任何结果）：清单区显示「正在读取」；之后的重扫保留旧清单 */
   const firstScan = loading && entries === null
   /** 首次扫描就失败：错误直接占住清单区（不再在下面多挂一行，免得又是一次高度变化） */
-  const boxError = entries === null && !loading ? shownError : null
+  const boxError = entries === null && !loading ? error : null
 
   if (pendingRemove) {
     return (
-      <>
-        <WorkspaceRemovePage
-          workspace={pendingRemove}
-          onBusyChange={onBusyChange}
-          onCancel={() => setPendingRemove(null)}
-          onConfirm={(target, options) => remove(target, options)}
-        />
-        {shownError && <p role="alert" className="text-xs text-destructive">{shownError}</p>}
-      </>
+      <WorkspaceRemovePage
+        workspace={pendingRemove}
+        onBusyChange={onBusyChange}
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={(target, options) => remove(target, options)}
+      />
     )
   }
 
@@ -315,9 +311,6 @@ export function ManageWorktreesPage({
               </Empty>
             )}
           </div>
-
-          {/* 首次扫描失败时错误已经占住清单区（见 boxError），这里只挂「清单还在、重扫失败」那种 */}
-          {!boxError && shownError && <p className="text-xs text-destructive">{shownError}</p>}
         </div>
 
     </WorkspaceSettingsPage>

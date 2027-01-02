@@ -98,8 +98,6 @@ export function NewWorktreePage({
     }
   }
 
-  const shownError = error ?? app.error
-
   return (
     <WorkspaceSettingsPage
       busy={busy}
@@ -165,7 +163,7 @@ export function NewWorktreePage({
             </Select>
           </div>
 
-          {shownError && <p className="text-xs text-destructive">{shownError}</p>}
+          {error && <p className="text-xs text-destructive">{error}</p>}
         </div>
 
     </WorkspaceSettingsPage>

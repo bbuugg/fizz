@@ -101,7 +101,9 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
   const wrap = useWordWrap() === 'on'
   const singleGutter = useDiffSingleGutter()
   const request = useRef(0)
-  const loadedRef = useRef(false)
+  /** 当前已成功加载的提交 identity：刷新同一提交时静默更新，失败保留旧内容不叠加错误 */
+  const loadedIdentity = useRef('')
+  const identity = `${workspaceId}\0${repo ?? ''}\0${from}\0${commit.hash}`
   /** 每个文件上次拉 diff 的内容指纹与完整版本，刷新时用来判断是否静默更新 */
   const diffVersions = useRef(new Map<string, { content: string; version: string }>())
   useEffect(() => {
@@ -110,16 +112,20 @@ export function GitCommitDetail({ api, workspaceId, repo, commit, from, onFromCh
     if (!api) return
     const version = ++request.current
     // 刷新同一提交时静默更新文件列表，不切成「正在加载…」
-    const silent = loadedRef.current
+    const silent = loadedIdentity.current === identity
     setError('')
     if (!silent) { setFiles([]); setTruncated(false); setLoading(true) }
     void api.gitWorkbench(workspaceId, { view: 'compare', from, to: commit.hash }, repo).then(value => {
       if (request.current !== version) return
-      loadedRef.current = true
+      loadedIdentity.current = identity
       setFiles(value.files ?? []); setTruncated(!!value.truncated)
-    }).catch(err => { if (request.current === version) setError(String(err)) }).finally(() => { if (request.current === version) setLoading(false) })
+    }).catch(err => {
+      if (request.current !== version) return
+      // 已有当前提交内容时刷新失败保持静默；首次/切换目标失败才显示错误
+      if (!silent) setError(String(err))
+    }).finally(() => { if (request.current === version) setLoading(false) })
     return () => { request.current++ }
-  }, [apiReady, workspaceId, repo, commit.hash, from, refreshed])
+  }, [apiReady, workspaceId, repo, commit.hash, from, refreshed, identity])
   useEffect(() => {
     if (!apiReady || openPaths.size === 0) return
     const api = apiRef.current

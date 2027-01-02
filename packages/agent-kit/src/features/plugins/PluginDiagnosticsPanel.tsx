@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, ChevronDown, Copy, FileText, LoaderCircle, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
 import type { PluginDiagnostics, PluginLogEntry } from '@fizz/contracts'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
@@ -55,7 +56,11 @@ function DiagnosticsBody({ api, pluginId, copy }: Props) {
       const data = await api.pluginDiagnostics(pluginId, action)
       if (ticket === sequence.current) setSnapshot(data)
     } catch {
-      if (ticket === sequence.current) setFailed(true)
+      if (ticket === sequence.current) {
+        setFailed(true)
+        // 已有日志时刷新失败保留旧日志不叠加错误；清空是用户动作，失败用 toast 反馈
+        if (action === 'clear') toast.error(tr('日志请求失败，请重试'))
+      }
     } finally {
       if (ticket === sequence.current) setBusy(false)
     }
@@ -77,6 +82,7 @@ function DiagnosticsBody({ api, pluginId, copy }: Props) {
     .map(line => ({ line, text: format(line) }))
     .filter(row => row.text.toLowerCase().includes(needle))
   const last = snapshot?.lastError
+  const failedWithoutSnapshot = failed && !snapshot
 
   return (
     <div className="min-w-0 space-y-4 border-t border-border/60 p-3.5 text-xs" aria-busy={busy}>
@@ -141,7 +147,7 @@ function DiagnosticsBody({ api, pluginId, copy }: Props) {
           className="pl-8" aria-label={tr('搜索日志')} placeholder={tr('搜索日志')} />
       </div>
 
-      {failed && (
+      {failedWithoutSnapshot && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 p-3">
           <AlertCircle aria-hidden className="size-4 shrink-0 text-destructive" />
           <span className="flex-1 text-destructive">{tr('日志请求失败，请重试')}</span>
@@ -170,7 +176,7 @@ function DiagnosticsBody({ api, pluginId, copy }: Props) {
             </li>
           ))}
         </ol>
-      ) : !failed && (
+      ) : !failedWithoutSnapshot && (
         <div role="status" className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/60 p-4 text-muted-foreground">
           <FileText aria-hidden className="size-5" />
           <p>{snapshot?.entries.length ? tr('没有匹配的日志') : tr('暂无运行日志')}</p>
