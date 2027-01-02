@@ -50,6 +50,8 @@ export function useHeightTransition<T extends HTMLElement>(
   const lastHeight = React.useRef<number | null>(null)
   const timer = React.useRef<number | null>(null)
   const locked = React.useRef<{ overflow: string } | null>(null)
+  /** 过渡期间临时裁切溢出前记下的行内 overflow，结束后原样恢复 */
+  const clipped = React.useRef<string | null>(null)
   const disconnect = React.useRef<(() => void) | null>(null)
 
   // 每次渲染都跑：内容变没变只有量了才知道（高度是算出来的，props 上看不出来）
@@ -64,6 +66,10 @@ export function useHeightTransition<T extends HTMLElement>(
       if (timer.current !== null) {
         window.clearTimeout(timer.current)
         timer.current = null
+      }
+      if (clipped.current !== null) {
+        el.style.overflow = clipped.current
+        clipped.current = null
       }
       if (locked.current) {
         el.style.overflow = locked.current.overflow
@@ -80,7 +86,10 @@ export function useHeightTransition<T extends HTMLElement>(
       const height = timer.current !== null
         ? el.offsetHeight
         : (lastHeight.current ?? el.offsetHeight)
-      locked.current = { overflow: el.style.overflow }
+      // 高度过渡中已临时改成 clip，锁存原始值才能在重新打开时恢复滚动。
+      const overflow = clipped.current !== null ? clipped.current : el.style.overflow
+      clipped.current = null
+      locked.current = { overflow }
       if (timer.current !== null) {
         window.clearTimeout(timer.current)
         timer.current = null
@@ -96,6 +105,7 @@ export function useHeightTransition<T extends HTMLElement>(
     if (locked.current) {
       el.style.overflow = locked.current.overflow
       locked.current = null
+      clipped.current = null
       el.style.height = ''
       el.style.transition = ''
       lastHeight.current = el.offsetHeight
@@ -120,6 +130,10 @@ export function useHeightTransition<T extends HTMLElement>(
       }
       el.style.height = ''
       el.style.transition = ''
+      if (clipped.current !== null) {
+        el.style.overflow = clipped.current
+        clipped.current = null
+      }
       if (timer.current !== null) {
         window.clearTimeout(timer.current)
         timer.current = null
@@ -135,6 +149,9 @@ export function useHeightTransition<T extends HTMLElement>(
       return
     }
 
+    // 动画期间外壳高度小于内容高度：临时裁切溢出，避免 overflow-y-auto 闪出滚动条。
+    if (clipped.current === null) clipped.current = el.style.overflow
+    el.style.overflow = 'clip'
     el.style.height = `${from}px`
     void el.offsetHeight
     el.style.transition = `height ${duration}ms cubic-bezier(0.32, 0.72, 0, 1)`
@@ -152,12 +169,13 @@ export function useHeightTransition<T extends HTMLElement>(
       window.clearTimeout(timer.current)
       timer.current = null
     }
-    if (ref.current && locked.current) {
+    if (ref.current && (locked.current || clipped.current !== null)) {
       ref.current.style.height = ''
       ref.current.style.transition = ''
-      ref.current.style.overflow = locked.current.overflow
+      ref.current.style.overflow = locked.current?.overflow ?? clipped.current ?? ''
     }
     locked.current = null
+    clipped.current = null
     ref.current = el
     // 挂载时元素可能还藏在 `display: none` 的标签页里（读成 0）：不能把 0 记成基准，
     // 否则第一次切到这颗标签会从 0 动画长出来。

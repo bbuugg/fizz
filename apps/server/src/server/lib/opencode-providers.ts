@@ -59,6 +59,8 @@ export function buildOpencodeProviders(
 ): Record<string, unknown> {
   const providers: Record<string, unknown> = {}
   for (const [index, config] of models.entries()) {
+    // OAuth 凭据不能（也不该）同步进容器 opencode 配置；容器链路不承接 OAuth 配置
+    if (config.authMode === 'oauth') continue
     const modelIds = (config.models ?? [])
       .map((m) => (typeof m?.id === 'string' ? m.id.trim() : ''))
       .filter(Boolean)

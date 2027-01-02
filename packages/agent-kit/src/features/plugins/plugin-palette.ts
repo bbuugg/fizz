@@ -13,7 +13,12 @@ import { paletteItemKey } from '@fizz/agent-kit/shared/lib/palette-data'
 import { getPluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'
 import { openPluginTab } from '@fizz/agent-kit/shared/lib/tool-tabs'
 
-type PluginContext = Pick<AgentPaletteContext, 'app'> & { registry: PaletteRegistry<AgentPaletteContext>; onOpenChange: (open: boolean) => void }
+type PluginContext = Pick<AgentPaletteContext, 'app'> & {
+  registry: PaletteRegistry<AgentPaletteContext>
+  onOpenChange: (open: boolean) => void
+  /** 可选：由宿主接管插件条目执行（桌面悬浮面板把它转发给主窗口执行） */
+  executePluginItem?: (view: PluginPaletteProviderView, item: PaletteResultItem) => Promise<void>
+}
 /** 动态数据与稳定模块声明分离，不随 token 流反复注册。 */
 export function usePluginPaletteContext(context: PluginContext): Pick<AgentPaletteContext, 'pluginProviders' | 'executePluginItem'> {
   const t = useT()
@@ -26,7 +31,7 @@ export function usePluginPaletteContext(context: PluginContext): Pick<AgentPalet
   const executing = useRef(new Set<string>())
   const disposed = useRef(false)
   useEffect(() => { disposed.current = false; return () => { disposed.current = true } }, [])
-  const executePluginItem = async (view: PluginPaletteProviderView, item: PaletteResultItem): Promise<void> => {
+  const runPluginItem = async (view: PluginPaletteProviderView, item: PaletteResultItem): Promise<void> => {
     const key = paletteItemKey(paletteProviderKey(view), item.path)
     if (executing.current.has(key)) return
     executing.current.add(key)
@@ -62,7 +67,13 @@ export function usePluginPaletteContext(context: PluginContext): Pick<AgentPalet
     } catch (error) { toast.error(error instanceof Error ? error.message : t('命令执行失败')) }
     finally { executing.current.delete(key) }
   }
-  return { pluginProviders, executePluginItem }
+  return {
+    pluginProviders,
+    executePluginItem: (view, item) => {
+      const delegate = latest.current.executePluginItem
+      return delegate ? delegate(view, item) : runPluginItem(view, item)
+    }
+  }
 }
 export const pluginPaletteModule: AgentPaletteModule = {
   id: 'plugins',

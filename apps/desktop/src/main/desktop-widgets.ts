@@ -7,6 +7,78 @@ import { WINDOW_IPC, type WidgetEvent, type WidgetRequest } from '../shared/wind
 
 type Pref = { enabled: boolean; bounds?: Rectangle; pinned?: boolean; pass?: WidgetState['pass'] }
 type Live = { win: BrowserWindow; pass: WidgetState['pass']; ready: boolean; startup?: NodeJS.Timeout; hit: number; ignored: boolean }
+
+/**
+ * 宿主内置辅助窗口（host window）规格。
+ *
+ * 插件挂件窗口由 `widget` 面的同步清单驱动、每个面可多开；宿主内置窗口（如桌面悬浮
+ * 命令面板）是固定单例、由宿主代码控制显隐。两类窗口共用同一套桌面窗口管理器：
+ * 创建参数、preload 隔离、崩溃/加载失败回收、多屏 refit、退出清理都走同一份实现，
+ * 不各写一套 BrowserWindow 生命周期。
+ */
+export interface HostWindowSpec {
+  /** 窗口标识（唯一） */
+  key: string
+  /** 传给 preload 的启动参数（如 `--fizz-launcher`） */
+  args: string[]
+  width: number
+  height: number
+  transparent: boolean
+  alwaysOnTop: boolean
+  resizable: boolean
+  movable?: boolean
+  minimizable?: boolean
+  maximizable?: boolean
+  /** 每次显示前按所在显示器工作区计算位置；不传则居中 */
+  place?: (workArea: Rectangle) => Rectangle
+  /** 失焦自动隐藏（悬浮命令面板用） */
+  hideOnBlur?: boolean
+  /** 系统关闭是否放行（真正退出时返回 true）；不传 = 直接放行 */
+  allowSystemClose?: () => boolean
+  /** 显示后（已定位、show、focus、置顶）回调 */
+  onShown?: (win: BrowserWindow) => void
+  /** 启动超时 / 渲染崩溃 / 加载失败后回调（窗口已被销毁，下次 show 会重建） */
+  onFailed?: (reason: string) => void
+}
+
+export interface HostWindowHandle {
+  ensure(): boolean
+  show(): boolean
+  hide(): void
+  destroy(): void
+  isVisible(): boolean
+  window(): BrowserWindow | null
+}
+
+export interface DesktopWindowManager {
+  /** 注册宿主内置辅助窗口（由同一管理器负责生命周期） */
+  registerHostWindow(spec: HostWindowSpec): HostWindowHandle
+  /** 销毁所有窗口（主窗口关闭 / 退出时由管理器自己调用） */
+  shutdown(): void
+}
+
+interface HostEntry {
+  spec: HostWindowSpec
+  win: BrowserWindow | null
+  startup?: NodeJS.Timeout
+}
+
+interface ManagedWindowOptions {
+  args: string[]
+  bounds: Rectangle
+  transparent: boolean
+  alwaysOnTop: boolean
+  resizable: boolean
+  hasShadow?: boolean
+  minWidth?: number
+  minHeight?: number
+  maxWidth?: number
+  maxHeight?: number
+  movable?: boolean
+  minimizable?: boolean
+  maximizable?: boolean
+  fullscreenable?: boolean
+}
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(v)))
 
 /** 主进程只处理 DIP，显示器可有负原点。恢复、换屏、缩放和键盘移动共用边界。 */
@@ -35,13 +107,150 @@ function readPrefs(path: string) {
   return prefs
 }
 
-export function registerDesktopWidgets(owner: () => BrowserWindow | null, preferences: () => Electron.WebPreferences, load: (win: BrowserWindow) => void) {
+export function registerDesktopWidgets(owner: () => BrowserWindow | null, preferences: () => Electron.WebPreferences, load: (win: BrowserWindow) => void): DesktopWindowManager {
   const file = join(app.getPath('userData'), 'desktop-widgets.json')
   const prefs = readPrefs(file)
   const live = new Map<string, Live>(), failed = new Set<string>()
+  const hostWindows = new Map<string, HostEntry>()
   let specs = new Map<string, WidgetSpec>(), status: WidgetStatus = 'idle'
   let parent: BrowserWindow | null = null
   let saveTimer: NodeJS.Timeout | undefined, poll: NodeJS.Timeout | undefined
+
+  /** 所有辅助窗口（插件挂件 + 宿主内置窗口）共用同一套创建参数与 preload 隔离 */
+  function createManagedWindow(o: ManagedWindowOptions): BrowserWindow {
+    const win = new BrowserWindow({
+      ...o.bounds,
+      show: false,
+      frame: false,
+      skipTaskbar: true,
+      transparent: o.transparent,
+      hasShadow: o.hasShadow ?? !o.transparent,
+      backgroundColor: o.transparent ? '#00000000' : '#ffffff',
+      alwaysOnTop: o.alwaysOnTop,
+      resizable: o.resizable,
+      fullscreenable: o.fullscreenable ?? false,
+      maximizable: o.maximizable ?? false,
+      ...(o.minWidth !== undefined ? { minWidth: o.minWidth } : {}),
+      ...(o.minHeight !== undefined ? { minHeight: o.minHeight } : {}),
+      ...(o.maxWidth !== undefined ? { maxWidth: o.maxWidth } : {}),
+      ...(o.maxHeight !== undefined ? { maxHeight: o.maxHeight } : {}),
+      ...(o.movable !== undefined ? { movable: o.movable } : {}),
+      ...(o.minimizable !== undefined ? { minimizable: o.minimizable } : {}),
+      webPreferences: { ...preferences(), webviewTag: false, additionalArguments: o.args }
+    })
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    return win
+  }
+
+  /** 绑定主窗口生命周期：主窗口真正关闭 / 整页导航 / 渲染器崩溃时回收所有辅助窗口 */
+  function attachOwner(): void {
+    const current = owner()
+    if (!current || parent === current) return
+    parent = current
+    parent.once('closed', () => { shutdown(); parent = null })
+    parent.webContents.on('did-start-navigation', info => { if (info.isMainFrame && !info.isSameDocument) shutdown() })
+    parent.webContents.on('render-process-gone', shutdown)
+  }
+
+  function hostBounds(spec: HostWindowSpec, area?: Rectangle): Rectangle {
+    const target = area ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    if (spec.place) return spec.place(target)
+    const width = Math.min(spec.width, target.width)
+    const height = Math.min(spec.height, target.height)
+    return {
+      x: Math.round(target.x + (target.width - width) / 2),
+      y: Math.round(target.y + (target.height - height) / 2),
+      width,
+      height
+    }
+  }
+
+  function destroyHost(entry: HostEntry): void {
+    clearTimeout(entry.startup)
+    entry.startup = undefined
+    const win = entry.win
+    entry.win = null
+    if (win && !win.isDestroyed()) win.destroy()
+  }
+
+  function registerHostWindow(spec: HostWindowSpec): HostWindowHandle {
+    if (hostWindows.has(spec.key)) throw new Error(`宿主窗口已注册：${spec.key}`)
+    const entry: HostEntry = { spec, win: null }
+    hostWindows.set(spec.key, entry)
+    const ensure = (): BrowserWindow | null => {
+      if (entry.win && !entry.win.isDestroyed()) return entry.win
+      attachOwner()
+      const win = createManagedWindow({
+        args: spec.args,
+        bounds: hostBounds(spec),
+        transparent: spec.transparent,
+        alwaysOnTop: spec.alwaysOnTop,
+        resizable: spec.resizable,
+        movable: spec.movable,
+        minimizable: spec.minimizable,
+        maximizable: spec.maximizable,
+        fullscreenable: false
+      })
+      entry.win = win
+      const fail = (reason: string): void => {
+        if (entry.win !== win) return
+        clearTimeout(entry.startup)
+        entry.startup = undefined
+        entry.win = null
+        if (!win.isDestroyed()) win.destroy()
+        spec.onFailed?.(reason)
+      }
+      entry.startup = setTimeout(() => fail('启动超时'), 20000)
+      win.webContents.once('did-finish-load', () => { clearTimeout(entry.startup); entry.startup = undefined })
+      win.webContents.once('render-process-gone', () => fail('渲染进程崩溃'))
+      win.webContents.on('did-fail-load', (_e, _code, _desc, _url, isMain) => { if (isMain) fail('页面加载失败') })
+      win.once('closed', () => {
+        clearTimeout(entry.startup)
+        entry.startup = undefined
+        if (entry.win === win) entry.win = null
+      })
+      if (spec.hideOnBlur) {
+        win.on('blur', () => { if (!win.isDestroyed() && win.isVisible()) win.hide() })
+      }
+      if (spec.allowSystemClose) {
+        win.on('close', (event) => {
+          if (spec.allowSystemClose?.()) return
+          event.preventDefault()
+          win.hide()
+        })
+      }
+      load(win)
+      return win
+    }
+    return {
+      ensure: () => !!ensure(),
+      show: () => {
+        const win = ensure()
+        if (!win) return false
+        win.setBounds(hostBounds(spec))
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+        win.moveTop()
+        spec.onShown?.(win)
+        return true
+      },
+      hide: () => {
+        const win = entry.win
+        if (win && !win.isDestroyed() && win.isVisible()) win.hide()
+      },
+      destroy: () => destroyHost(entry),
+      isVisible: () => {
+        const win = entry.win
+        return !!win && !win.isDestroyed() && win.isVisible()
+      },
+      window: () => {
+        const win = entry.win
+        return win && !win.isDestroyed() ? win : null
+      }
+    }
+  }
   function save() {
     clearTimeout(saveTimer)
     try {
@@ -105,12 +314,18 @@ export function registerDesktopWidgets(owner: () => BrowserWindow | null, prefer
     try {
       const area = screen.getDisplayMatching(pref.bounds ?? parent.getBounds()).workArea
       const transparent = opts?.transparent !== false
-      const win = new BrowserWindow({
-        ...fitWidget(area, spec, pref.bounds, live.size), show: false, frame: false, skipTaskbar: true,
-        transparent, hasShadow: !transparent, backgroundColor: transparent ? '#00000000' : '#ffffff',
-        alwaysOnTop: pref.pinned ?? opts?.alwaysOnTop === true, fullscreenable: false, maximizable: false,
-        resizable: opts?.resizable !== false, minWidth: 64, minHeight: 64, maxWidth: 4096, maxHeight: 4096,
-        webPreferences: { ...preferences(), webviewTag: false, additionalArguments: [`--fizz-widget=${encodeURIComponent(key)}`] }
+      const win = createManagedWindow({
+        args: [`--fizz-widget=${encodeURIComponent(key)}`],
+        bounds: fitWidget(area, spec, pref.bounds, live.size),
+        transparent,
+        alwaysOnTop: pref.pinned ?? opts?.alwaysOnTop === true,
+        resizable: opts?.resizable !== false,
+        minWidth: 64,
+        minHeight: 64,
+        maxWidth: 4096,
+        maxHeight: 4096,
+        fullscreenable: false,
+        maximizable: false
       })
       pref.bounds = win.getBounds()
       const item: Live = { win, pass: pref.pass ?? opts?.clickThrough ?? 'never', ready: false, hit: 0, ignored: false }
@@ -121,8 +336,6 @@ export function registerDesktopWidgets(owner: () => BrowserWindow | null, prefer
         clearTimeout(item.startup)
         if (live.get(key) === item) disable(key)
       })
-      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-      win.webContents.on('will-navigate', event => event.preventDefault())
       win.webContents.once('render-process-gone', crash)
       win.webContents.on('did-fail-load', (_e, _code, _msg, _url, main) => { if (main) crash() })
       const remember = () => {
@@ -141,11 +354,18 @@ export function registerDesktopWidgets(owner: () => BrowserWindow | null, prefer
       const rect = item.win.getBounds()
       item.win.setBounds(fitWidget(screen.getDisplayMatching(rect).workArea, specs.get(key)!, rect))
     }
+    for (const entry of hostWindows.values()) {
+      const win = entry.win
+      if (!win || win.isDestroyed() || !win.isVisible()) continue
+      const area = screen.getDisplayMatching(win.getBounds()).workArea
+      win.setBounds(hostBounds(entry.spec, area))
+    }
   }
   screen.on('display-removed', refit)
   screen.on('display-metrics-changed', refit)
   function shutdown() {
     for (const key of live.keys()) stop(key)
+    for (const entry of hostWindows.values()) destroyHost(entry)
     specs.clear(); failed.clear(); save()
   }
   app.on('before-quit', shutdown)
@@ -219,12 +439,7 @@ export function registerDesktopWidgets(owner: () => BrowserWindow | null, prefer
       return
     }
     if (request.type === 'sync') {
-      if (parent !== owner()) {
-        parent = owner()
-        parent?.once('closed', () => { shutdown(); parent = null })
-        parent?.webContents.on('did-start-navigation', info => { if (info.isMainFrame && !info.isSameDocument) shutdown() })
-        parent?.webContents.on('render-process-gone', shutdown)
-      }
+      attachOwner()
       if (!Array.isArray(request.specs) || request.specs.some(s => !s || typeof s.key !== 'string' || typeof s.rev !== 'string')) return
       if (request.specs.some(s => s.key.includes('#'))) return
       const next = new Map(request.specs.map(spec => [spec.key, spec]))
@@ -284,4 +499,6 @@ export function registerDesktopWidgets(owner: () => BrowserWindow | null, prefer
     }
     save(); publish()
   })
+
+  return { registerHostWindow, shutdown }
 }

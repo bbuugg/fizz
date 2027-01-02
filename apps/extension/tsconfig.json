@@ -35,6 +35,8 @@
       "@fizz/agent-kit/features/settings/SettingsTabContent": ["../../packages/agent-kit/src/features/settings/SettingsTabContent.tsx"],
       "@fizz/agent-kit/features/settings/DesktopSettingsPanel": ["../../packages/agent-kit/src/features/settings/DesktopSettingsPanel.tsx"],
       "@fizz/agent-kit/features/settings/MobileSettingsPanel": ["../../packages/agent-kit/src/features/settings/MobileSettingsPanel.tsx"],
+      "@fizz/agent-kit/features/settings/ModelOAuthLoginPanel": ["../../packages/agent-kit/src/features/settings/ModelOAuthLoginPanel.tsx"],
+      "@fizz/agent-kit/features/settings/useModelOAuth": ["../../packages/agent-kit/src/features/settings/useModelOAuth.ts"],
       "@fizz/agent-kit/features/settings/*": ["../mobile/src/features/settings/*"],
       "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"],
       "@fizz/agent-kit": ["../../packages/agent-kit/src/index.ts"],

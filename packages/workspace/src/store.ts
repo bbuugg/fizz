@@ -139,6 +139,13 @@ export interface StoredMcpOAuth {
   needsReauth?: boolean
 }
 
+/** 落盘的某个模型厂商 OAuth 凭据（凭据字段是 SecretBox 密文，绝不回传前端）。 */
+export interface StoredModelOAuth {
+  /** 加密后的 OAuthCredential JSON */
+  credential: string
+  updatedAt: number
+}
+
 /** 落盘的数据形状（和桌面端的 electron-store 不同：这里是**服务端自己的**一份） */
 export interface CoreData {
   /** 多智能体编排：Run / Task / Dispatch / Message。新增空数组，旧数据缺省为空。 */
@@ -148,6 +155,12 @@ export interface CoreData {
   orchestrationMessages?: OrchestrationMessage[]
   version: number
   models: AiModelConfig[]
+  /**
+   * 模型厂商的 OAuth 凭据（按 Pi provider id；凭据加密）。
+   *
+   * 新增字段，旧数据文件缺了按空表处理（不触发 DATA_VERSION 迁移）。
+   */
+  modelOAuth?: Record<string, StoredModelOAuth>
   /** 外部 ACP agent 配置（backend === 'acp' 的会话用） */
   acpAgents: AcpAgentConfig[]
   /** 仅保存预设覆盖与用户新增配置；env 全部为 SecretBox 密文。 */
@@ -294,6 +307,7 @@ function emptyData(): CoreData {
   return {
     version: DATA_VERSION,
     models: [],
+    modelOAuth: {},
     acpAgents: [],
     mcpServers: [],
     mcpOAuth: {},
@@ -338,6 +352,22 @@ function arrayOr<T>(value: unknown): T[] {
  * 归一化 MCP OAuth 存储：只保留形状正确的字段（密文 / 明文待办），坏条目丢弃。
  * 新增字段，旧数据文件缺了按空表处理（不触发 DATA_VERSION 迁移）。
  */
+/** 归一化模型 OAuth 凭据表：只留字段形状正确的密文条目。 */
+function normalizeModelOAuth(value: unknown): Record<string, StoredModelOAuth> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Record<string, StoredModelOAuth> = {}
+  for (const [providerId, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const record = raw as Record<string, unknown>
+    if (typeof record.credential !== 'string' || !record.credential) continue
+    out[providerId] = {
+      credential: record.credential,
+      updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0
+    }
+  }
+  return out
+}
+
 function normalizeMcpOAuth(value: unknown): Record<string, StoredMcpOAuth> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const out: Record<string, StoredMcpOAuth> = {}
@@ -575,6 +605,8 @@ export class JsonStore {
               return { ...m, models, model: models[0]?.id ?? '' }
             })
           : [],
+        // 模型厂商 OAuth 凭据：新增字段，旧数据文件缺了按空表
+        modelOAuth: normalizeModelOAuth(raw.modelOAuth),
         // 旧数据文件没有 ACP 字段：读进来时补齐（否则新功能在旧数据上直接崩）
         acpAgents: Array.isArray(raw.acpAgents) ? raw.acpAgents : [],
         cliAgents: arrayOr(raw.cliAgents),

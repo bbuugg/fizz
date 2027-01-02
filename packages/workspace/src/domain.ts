@@ -64,6 +64,14 @@ import { pickContainer } from './container-carry'
 import { acpAgentKey } from '@fizz/acp/identity'
 import { applyTransferPayload, buildTransferPayload, type TransferSnapshot } from './transfer'
 import { normalizeModelEntries } from './model-entries'
+import {
+  MODEL_OAUTH_PROVIDERS,
+  findModelOAuthProvider,
+  normalizeModelOAuthCredential,
+  type ModelOAuthCredential,
+  type ModelOAuthCredentialStore,
+  type ModelOAuthProviderStatus
+} from './model-oauth'
 export { normalizeModelEntries }
 
 function normalizePositiveWindow(value: unknown): number | undefined {
@@ -72,16 +80,17 @@ function normalizePositiveWindow(value: unknown): number | undefined {
   return normalized > 0 ? normalized : undefined
 }
 
-/** 客户端可见的模型视图：抹掉明文密钥 */
-function toView(model: AiModelConfig): ModelView {
-  const { apiKey: _secret, models: rawModels, ...rest } = model
+/** 客户端可见的模型视图：抹掉明文密钥与运行时凭据读写口 */
+function toView(model: AiModelConfig, oauthSignedIn?: boolean): ModelView {
+  const { apiKey: _secret, oauthStore: _oauthStore, models: rawModels, ...rest } = model
   const models = normalizeModelEntries(rawModels)
   return {
     ...rest,
     models,
     // 派生字段：清单第一项（对话用哪个由 resolveModelConfig 覆盖成选中项）
     model: models[0]?.id ?? '',
-    hasApiKey: !!_secret
+    hasApiKey: !!_secret,
+    ...(model.authMode === 'oauth' ? { oauthSignedIn: Boolean(oauthSignedIn) } : {})
   }
 }
 
@@ -444,6 +453,10 @@ export class AgentDomain {
   private summaryCache = new WeakMap<AgentConversation, ConversationSummary>()
   /** 插件注册的模型配置（内存态，随插件刷新整体替换） */
   private externalModels: PluginModelEntry[] = []
+  /** OAuth 凭据读写口（单例，供 Pi 运行时刷新后写回） */
+  private oauthCredentialStore?: ModelOAuthCredentialStore
+  /** 同一厂商的凭据写入串行链：Pi 刷新令牌时不允许并发双刷 */
+  private oauthChains = new Map<string, Promise<void>>()
 
   // 以前这里会 `ensureTasksWorkspace()` 补建内置「任务」工作区（不绑目录的「仅对话」模式）。
   // 该模式已移除 —— 会话必须挂在真实目录上，所以不再有需要自动补建的东西。
@@ -486,7 +499,11 @@ export class AgentDomain {
   }
 
   listModels(): ModelView[] {
-    const stored = this.store.snapshot().models.map((m) => toView(m))
+    const data = this.store.snapshot()
+    const oauth = data.modelOAuth ?? {}
+    const stored = data.models.map((m) =>
+      toView(m, m.oauthProvider ? Boolean(oauth[m.oauthProvider]?.credential) : false)
+    )
     const external = this.externalModels.map((m) => ({
       ...toView(m),
       readOnly: true,
@@ -495,6 +512,112 @@ export class AgentDomain {
       pluginId: m.pluginId
     }))
     return [...stored, ...external]
+  }
+
+  // ---------- 模型 OAuth 凭据 ----------
+
+  /** 当前已存凭据的厂商（不解密，只判是否存在密文） */
+  private hasModelOAuthCredential(providerId: string): boolean {
+    if (!providerId) return false
+    return Boolean(this.store.snapshot().modelOAuth?.[providerId]?.credential)
+  }
+
+  /** 读出并解密某厂商的 OAuth 凭据；密文损坏 / 形状不合法当未登录 */
+  private readModelOAuthCredential(providerId: string): ModelOAuthCredential | undefined {
+    const cipher = this.store.snapshot().modelOAuth?.[providerId]?.credential
+    if (!cipher) return undefined
+    try {
+      const plain = this.store.decryptSecret(cipher)
+      if (!plain) return undefined
+      return normalizeModelOAuthCredential(JSON.parse(plain))
+    } catch {
+      return undefined
+    }
+  }
+
+  private writeModelOAuthCredential(providerId: string, credential: ModelOAuthCredential): void {
+    const cipher = this.store.encryptSecret(JSON.stringify(credential))
+    if (!cipher) return
+    this.store.mutate((d) => {
+      d.modelOAuth ??= {}
+      d.modelOAuth[providerId] = { credential: cipher, updatedAt: Date.now() }
+    })
+  }
+
+  private removeModelOAuthCredential(providerId: string): void {
+    if (!this.store.snapshot().modelOAuth?.[providerId]) return
+    this.store.mutate((d) => {
+      if (d.modelOAuth) delete d.modelOAuth[providerId]
+    })
+  }
+
+  /** 保存 OAuth 登录结果（供服务端登录流程调用） */
+  saveModelOAuthCredential(providerId: string, credential: unknown): void {
+    if (!findModelOAuthProvider(providerId)) {
+      throw new Error(`不支持的 OAuth 厂商：${providerId}`)
+    }
+    const normalized = normalizeModelOAuthCredential(credential)
+    if (!normalized) throw new Error('OAuth 登录返回的凭据不完整')
+    this.writeModelOAuthCredential(providerId, normalized)
+  }
+
+  /** 退出登录：删掉该厂商的 OAuth 凭据 */
+  revokeModelOAuthCredential(providerId: string): void {
+    if (!findModelOAuthProvider(providerId)) {
+      throw new Error(`不支持的 OAuth 厂商：${providerId}`)
+    }
+    this.removeModelOAuthCredential(providerId)
+  }
+
+  /** 各内置 OAuth 厂商的登录状态（设置页展示用） */
+  listModelOAuthProviders(): ModelOAuthProviderStatus[] {
+    return MODEL_OAUTH_PROVIDERS.map((provider) => ({
+      ...provider,
+      signedIn: this.hasModelOAuthCredential(provider.id)
+    }))
+  }
+
+  /**
+   * 给 Pi 运行时用的凭据读写口。
+   *
+   * `modify` 同厂商串行（跨并发请求不双刷）；写盘统一走 SecretBox 加密。
+   */
+  modelOAuthCredentialStore(): ModelOAuthCredentialStore {
+    if (this.oauthCredentialStore) return this.oauthCredentialStore
+    this.oauthCredentialStore = {
+      read: async (providerId) => this.readModelOAuthCredential(providerId),
+      modify: (providerId, update) => {
+        const previous = this.oauthChains.get(providerId) ?? Promise.resolve()
+        const run = previous.then(async () => {
+          const current = this.readModelOAuthCredential(providerId)
+          const next = await update(current)
+          // undefined = 保持原值（与 Pi CredentialStore 同语义）
+          if (next === undefined) return current
+          const normalized = normalizeModelOAuthCredential(next)
+          if (!normalized) throw new Error('OAuth 凭据形状不合法')
+          this.writeModelOAuthCredential(providerId, normalized)
+          return normalized
+        })
+        const tail = run.then(
+          () => undefined,
+          () => undefined
+        )
+        this.oauthChains.set(providerId, tail)
+        void tail.then(() => {
+          if (this.oauthChains.get(providerId) === tail) this.oauthChains.delete(providerId)
+        })
+        return run
+      },
+      delete: async (providerId) => {
+        await (this.oauthChains.get(providerId) ?? Promise.resolve())
+        this.removeModelOAuthCredential(providerId)
+      },
+      list: async () =>
+        Object.entries(this.store.snapshot().modelOAuth ?? {})
+          .filter(([, record]) => Boolean(record.credential))
+          .map(([providerId]) => ({ providerId, type: 'oauth' as const }))
+    }
+    return this.oauthCredentialStore
   }
 
   /**
@@ -525,6 +648,26 @@ export class AgentDomain {
     if (!models.some((entry) => entry.id === modelId)) {
       throw new Error(`模型配置「${target.name}」下没有「${modelId}」这个模型（可能已被删），请重新选择`)
     }
+    if (target.authMode === 'oauth') {
+      const provider = findModelOAuthProvider(target.oauthProvider)
+      if (!provider) {
+        throw new Error(
+          `模型配置「${target.name}」指定的 OAuth 厂商不受支持：${target.oauthProvider ?? '未设置'}`
+        )
+      }
+      if (!this.hasModelOAuthCredential(provider.id)) {
+        throw new Error(
+          `模型配置「${target.name}」尚未登录 ${provider.label}：请到设置 →「模型」里编辑配置并完成 OAuth 登录`
+        )
+      }
+      return {
+        ...target,
+        models,
+        model: modelId,
+        apiKey: undefined,
+        oauthStore: this.modelOAuthCredentialStore()
+      }
+    }
     // 上游 resolveModel 需要明文 key 才能构造 provider
     return { ...target, models, model: modelId, apiKey }
   }
@@ -547,20 +690,41 @@ export class AgentDomain {
      */
     const models = normalizeModelEntries(input.models)
 
+    if (
+      input.authMode !== undefined &&
+      input.authMode !== 'apiKey' &&
+      input.authMode !== 'oauth'
+    ) {
+      throw new Error('authMode 只能是 apiKey 或 oauth')
+    }
+    const authMode = input.authMode ?? prev?.authMode ?? 'apiKey'
+    const previousOAuthProvider = prev?.authMode === 'oauth' ? prev.oauthProvider : undefined
+    const oauthCandidate = (input.oauthProvider ?? prev?.oauthProvider ?? '').trim()
+    const oauthProvider = authMode === 'oauth' ? findModelOAuthProvider(oauthCandidate) : undefined
+    if (authMode === 'oauth' && !oauthProvider) {
+      throw new Error(`请选择支持的 OAuth 厂商（不支持「${oauthCandidate || '空'}」）`)
+    }
+
     const model: AiModelConfig = {
       id: prev?.id ?? newId(),
       // 名字：用户填的 > 第一个模型 id > 原来的名字 > 兜底（空清单时不能让 name 变成 undefined）
       name: (input.name ?? '').trim() || models[0]?.id || prev?.name || '未命名模型',
-      kind: input.kind,
+      kind: oauthProvider ? oauthProvider.kind : input.kind,
+      ...(oauthProvider ? { authMode: 'oauth' as const, oauthProvider: oauthProvider.id } : {}),
       models,
       // 实现细节：provider 构造需要 model 字段，取清单第一项；无「默认」语义
       //（对话用哪个模型由会话显式绑定，见 resolveModelConfig）
       model: models[0]?.id ?? '',
-      apiKey: input.apiKey ? this.store.encryptSecret(input.apiKey)! : prev?.apiKey,
+      // OAuth 配置不用 apiKey / baseURL / apiStyle：切过来时一并清掉，避免旧字段被误用
+      ...(oauthProvider
+        ? {}
+        : {
+            apiKey: input.apiKey ? this.store.encryptSecret(input.apiKey)! : prev?.apiKey,
+            ...(input.baseURL ? { baseURL: input.baseURL } : {}),
+            ...(input.apiStyle ? { apiStyle: input.apiStyle } : {})
+          }),
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
-      ...(input.baseURL ? { baseURL: input.baseURL } : {}),
-      ...(input.apiStyle ? { apiStyle: input.apiStyle } : {}),
       ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
       ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
       ...(input.contextMessages !== undefined ? { contextMessages: input.contextMessages } : {})
@@ -568,8 +732,18 @@ export class AgentDomain {
 
     this.store.mutate((d) => {
       d.models = prev ? d.models.map((m) => (m.id === model.id ? model : m)) : [...d.models, model]
+      // 改厂商 / 切回 API Key 后，旧厂商若已没有配置引用就清掉凭据
+      if (previousOAuthProvider && previousOAuthProvider !== oauthProvider?.id) {
+        const stillUsed = d.models.some(
+          (m) => m.authMode === 'oauth' && m.oauthProvider === previousOAuthProvider
+        )
+        if (!stillUsed && d.modelOAuth) delete d.modelOAuth[previousOAuthProvider]
+      }
     })
-    return toView(model)
+    return toView(
+      model,
+      oauthProvider ? this.hasModelOAuthCredential(oauthProvider.id) : false
+    )
   }
 
   deleteModel(id: string): void {
@@ -577,7 +751,15 @@ export class AgentDomain {
       throw new Error('这份模型配置由插件注册，不能从这里删除（停用 / 卸载插件即可）')
     }
     this.store.mutate((d) => {
+      const removed = d.models.find((m) => m.id === id)
       d.models = d.models.filter((m) => m.id !== id)
+      // 最后一份引用该 OAuth 厂商的配置被删掉时，一并清掉对应凭据
+      if (removed?.authMode === 'oauth' && removed.oauthProvider) {
+        const stillUsed = d.models.some(
+          (m) => m.authMode === 'oauth' && m.oauthProvider === removed.oauthProvider
+        )
+        if (!stillUsed && d.modelOAuth) delete d.modelOAuth[removed.oauthProvider]
+      }
     })
   }
 

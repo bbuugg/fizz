@@ -1083,6 +1083,8 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       permissionMode,
       // 命令沙箱：显式开启时 run_command 才经平台沙箱执行（默认 off，见 CommandSandboxMode）
       sandboxMode: prefs.sandboxMode,
+      // run_command 使用的 shell（设置 → AI → 通用；只作用于本地工作区）
+      commandShell: prefs.commandShell,
       ...(backend === 'builtin' && reasoningEffort ? { reasoningEffort } : {}),
       // 运行中活取权限档：用户在整轮中途切档时闸门立刻按新档裁决（改档端点改的就是 run 上这个字段）
       getPermissionMode: () => {
@@ -1139,6 +1141,7 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
                   const shell = await spawnBackgroundShell(command, cwd, {
                     signal,
                     onOutput: (stream, chunk) => write(stream, chunk),
+                    shell: prefs.commandShell,
                     ...(backgroundSandbox ? { sandbox: backgroundSandbox } : {})
                   })
                   const exit = await shell.done

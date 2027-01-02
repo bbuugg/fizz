@@ -227,6 +227,8 @@ export function createRemoteBackend(hostId: string, rawRoot: string): WorkspaceB
     // 执行目录也必须落在工作区内：`resolveInsidePosix` 对绝对路径同样做越界检查
     const cwd = await checked(opts.cwd || base)
     const { sandbox: policy, ...rest } = opts
+    // shell 只对本地命令执行有意义：远端永远是远端主机的 POSIX shell
+    delete rest.shell
     if (!policy) return remoteExecService.exec(hostId, command, { ...rest, cwd })
 
     /**

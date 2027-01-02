@@ -24,7 +24,8 @@
 import { spawn } from 'node:child_process'
 import { defineTool as tool, type ToolSet } from '@fizz/plugin'
 import { z } from 'zod'
-import { gitBashPath } from '@fizz/workspace/shells'
+import { resolveAgentShell } from '@fizz/workspace/shells'
+import type { AgentCommandShell } from '@fizz/workspace/prefs'
 import { buildReadSkillTool, type AgentSkill } from '@fizz/skills'
 import type { WorkspaceBackend, WorkspaceExecResult, WorkspaceSearchFile } from '@fizz/workspace/workspace'
 import type { CommandSandboxMode } from '@fizz/workspace/model-settings'
@@ -152,6 +153,11 @@ export interface AgentToolOptions {
    * 与权限档正交：权限档决定「要不要问」，它决定「批准之后能写哪」。
    */
   sandboxMode?: CommandSandboxMode
+  /**
+   * `run_command` 用哪个 shell（设置 → AI → 通用里的「执行命令的 Shell」）。
+   * 缺省 `auto` = 沿用原来的平台自动判定；Windows 沙箱下选 `gitbash` 会被强制回落 PowerShell。
+   */
+  commandShell?: AgentCommandShell
   requestConfirm?: (req: {
     toolCallId: string
     toolName: string
@@ -396,10 +402,13 @@ export async function spawnBackgroundShell(
     signal?: AbortSignal
     /** 命令沙箱策略（同 `AgentToolOptions.sandboxMode`）；不传 = 不隔离 */
     sandbox?: SandboxPolicy
+    /** 命令用哪个 shell（同 `AgentToolOptions.commandShell`）；不传 = 自动判定 */
+    shell?: AgentCommandShell
   } = {}
 ): Promise<BackgroundShellHandle> {
   const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, {
-    sandboxed: opts.sandbox !== undefined
+    sandboxed: opts.sandbox !== undefined,
+    ...(opts.shell ? { shell: opts.shell } : {})
   })
   /**
    * 沙箱与前台同一条口径：包完整 argv，拿不到后端就抛（调用方把任务标失败，
@@ -565,19 +574,28 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
   /**
    * 沙箱开着的 Windows 用不了 Git Bash（MSYS2 在限制性令牌下起不来，后端已换成 PowerShell）。
    * 提示词必须跟着换，否则模型照旧写 `ls | grep` 然后一条条失败。
+   *
+   * 实际 shell 走 `resolveAgentShell`（与执行层同一份判定）：用户显式选了 PowerShell /
+   * CMD 时这里也要如实描述，不能还用「检测到没检测到 Git Bash」来猜。
    */
   const winSandboxShell = isWin && backend.kind === 'local' && sandboxPolicy !== undefined
-  const bashPath = isWin && !winSandboxShell ? gitBashPath() : null
+  const resolvedShell = resolveAgentShell(opts.commandShell ?? 'auto', { sandboxed: winSandboxShell })
   const shellNote =
     backend.kind === 'remote'
       ? 'Commands run in a POSIX shell (bash/sh) on the remote Linux host: ls / grep / sed / find / cat, pipes, and Unix syntax are available; paths are absolute paths on that host.'
-      : isWin
-        ? bashPath
+      : resolvedShell.kind === 'powershell'
+        ? winSandboxShell
+          ? 'Commands run in PowerShell (the Windows file sandbox forces PowerShell): use Get-ChildItem / Get-Content / Select-String / Copy-Item and pipes; do not use ls / grep / sed / awk / cat, `&&`, or `2>/dev/null`; chain steps with `;` and write paths as C:/xxx.'
+          : 'Commands run in PowerShell: use Get-ChildItem / Get-Content / Select-String / Copy-Item and pipes; do not use ls / grep / sed / awk / cat, `&&`, or `2>/dev/null`; chain steps with `;` and write paths as C:/xxx.'
+        : resolvedShell.kind === 'gitbash'
           ? 'Commands run in Git Bash (POSIX): you can use ls / grep / sed / find / cat, pipes, and Unix syntax. For Windows paths prefer C:/xxx or /c/xxx.'
-          : winSandboxShell
-            ? 'Commands run in PowerShell (Git Bash cannot start inside the file sandbox, so PowerShell is the only option): use Get-ChildItem / Get-Content / Select-String / Copy-Item and pipes; do not use ls / grep / sed / awk / cat, `&&`, or `2>/dev/null`; chain steps with `;` and write paths as C:/xxx.'
-            : 'Commands run in PowerShell (Git Bash not detected).'
-        : 'Commands run in bash.'
+          : resolvedShell.kind === 'cmd'
+            ? 'Commands run in CMD (Windows Command Prompt): use dir / type / findstr / copy / del and pipes; do not use ls / grep / sed / awk / cat or PowerShell cmdlets; chain steps with `&&` or `&`; write paths as C:/xxx or C:\\xxx.'
+            : resolvedShell.kind === 'wsl'
+              ? 'Commands run in WSL (Linux environment): use POSIX syntax (ls / grep / sed / cat, pipes, `&&`). The working directory is translated from the Windows workspace path, so prefer workspace-relative paths.'
+              : resolvedShell.kind === 'nu'
+                ? 'Commands run in Nushell: use Nushell syntax and pipelines; POSIX commands / utilities may be unavailable.'
+                : 'Commands run in a POSIX shell (bash/sh/zsh/fish): ls / grep / sed / find / cat, pipes, and Unix syntax are available.'
 
   /**
    * 沙箱提示：模型不会自己意识到「批准了也不等于能写系统目录」。不说清的话，
@@ -1142,6 +1160,7 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
             managed = await startManagedCommand(command, execDir, {
               signal: ctrl.signal,
               ...(callSandbox ? { sandbox: callSandbox } : {}),
+              ...(opts.commandShell ? { shell: opts.commandShell } : {}),
               onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk)
             })
             const started = managed
@@ -1183,7 +1202,8 @@ export function buildAgentTools(root: string, opts: AgentToolOptions): ToolSet {
             timeoutMs: t,
             signal: ctrl.signal,
             onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk),
-            ...(callSandbox ? { sandbox: callSandbox } : {})
+            ...(callSandbox ? { sandbox: callSandbox } : {}),
+            ...(opts.commandShell ? { shell: opts.commandShell } : {})
           })
           return await formatShellOutput(backend, command, result, t)
         } finally {

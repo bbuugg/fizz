@@ -41,8 +41,22 @@ function emit(next: RunScriptRequest): void {
   for (const listener of listeners) listener()
 }
 
+/**
+ * 悬浮面板把「运行脚本」请求转给主窗口的接管点（主窗口外没有 `ScriptRunHost`）。
+ * 传 null 恢复：直接在本窗口弹窗（默认行为）。
+ */
+let openerOverride: ((scriptId?: string) => void) | null = null
+
+export function setRunScriptDialogOpener(opener: ((scriptId?: string) => void) | null): void {
+  openerOverride = opener
+}
+
 /** 打开「运行脚本」对话框（`scriptId` 传了就把这个脚本预选上） */
 export function openRunScriptDialog(scriptId?: string): void {
+  if (openerOverride) {
+    openerOverride(scriptId)
+    return
+  }
   emit({ open: true, scriptId, seq: state.seq + 1 })
 }
 

@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import { modelOAuthCredentialStoreFor } from './model-oauth'
 
 /** 缓存目标上限；活跃租约可暂时超出，释放后只淘汰空闲项。 */
 const MAX_SHARED_RUNTIMES = 8
@@ -36,7 +37,8 @@ export interface PiRuntimeLease {
 function runtimeKey(config: AiModelConfig): string {
   return createHash('sha256').update(JSON.stringify([
     config.id ?? '', config.kind, config.baseURL ?? '', config.model,
-    config.apiStyle ?? '', config.apiKey ?? ''
+    config.apiStyle ?? '', config.apiKey ?? '',
+    config.authMode ?? 'apiKey', config.oauthProvider ?? ''
   ])).digest('hex')
 }
 
@@ -46,7 +48,8 @@ export async function acquirePiRuntime(config: AiModelConfig): Promise<PiRuntime
   let entry = runtimes.get(key)
   if (!entry) {
     entry = { references: 0, runtime: ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(), modelsPath: null,
+      credentials: modelOAuthCredentialStoreFor(config) ?? new InMemoryCredentialStore(),
+      modelsPath: null,
       refreshOnCreate: false, allowModelNetwork: false
     }) }
   }

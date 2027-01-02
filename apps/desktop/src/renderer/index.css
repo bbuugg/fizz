@@ -22,6 +22,20 @@ body,
   height: 100%;
 }
 
+/* 悬浮命令面板（透明小窗）：画布透明，去掉命令面板对话框遮罩的整窗模糊 / 压暗 —— 留白
+   直接透出桌面，只有中间的玻璃卡片可见；点击留白仍落到遮罩上（点击即关闭）。 */
+html[data-fizz-launcher],
+html[data-fizz-launcher] body,
+html[data-fizz-launcher] #root {
+  background: transparent !important;
+}
+
+html[data-fizz-launcher] [data-slot='dialog-overlay'] {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 /* 自定义标题栏：拖拽区域（窗口控制按钮等交互元素需用 app-no-drag 排除） */
 @utility app-drag {
   -webkit-app-region: drag;

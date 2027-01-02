@@ -220,6 +220,24 @@ export interface AgentCapabilities {
   webview: boolean
 }
 
+/** 桌面悬浮命令面板的设置与注册状态（desktop 宿主实现，其他宿主不提供） */
+export interface DesktopLauncherSettings {
+  enabled: boolean
+  /** Electron accelerator 风格，如 `Alt+Space` */
+  accelerator: string
+  /** 当前快捷键是否已在系统注册成功 */
+  registered: boolean
+  /** 注册失败原因（被其它应用占用 / 格式无效等） */
+  error?: string
+  /** 默认快捷键（供设置页「恢复默认」） */
+  defaultAccelerator: string
+}
+
+export interface DesktopLauncherUpdate {
+  enabled?: boolean
+  accelerator?: string
+}
+
 export interface AgentHost {
   /**
    * 能力位（见 `AgentCapabilities`）。
@@ -273,6 +291,16 @@ export interface AgentHost {
    */
   loadCloseToTray?(): boolean
   saveCloseToTray?(enabled: boolean): void
+  /**
+   * 桌面悬浮命令面板（全局快捷键唤出搜索窗）：开关与全局快捷键。
+   *
+   * 真值在主进程（全局快捷键要在渲染端加载前就注册），这里只是读写桥。
+   * 没实现（web / mobile）= 宿主没有这个能力，设置页不显示这一块。
+   */
+  loadDesktopLauncher?(): DesktopLauncherSettings
+  saveDesktopLauncher?(input: DesktopLauncherUpdate): Promise<DesktopLauncherSettings>
+  /** 录制新快捷键期间临时挂起已注册的全局热键，避免按键被系统直接截走 */
+  setDesktopLauncherCapture?(capturing: boolean): Promise<void>
   /*
     ⚠️ 这里原先有 `openSettingsWindow?(tab)`：desktop 实现 = 设置开独立窗口，没实现 =
     退回应用内弹窗。

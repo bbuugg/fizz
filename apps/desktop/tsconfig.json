@@ -31,7 +31,9 @@
       "@fizz/server/container-projects/lifecycle": [
         "../../apps/server/src/server/container-projects/lifecycle.ts"
       ],
-      "@fizz/server": ["../../apps/server/src/app.ts"]
+      "@fizz/server": ["../../apps/server/src/app.ts"],
+      /* 仅类型引用：悬浮命令面板的 IPC 协议（启动器与主窗口共用一份联合类型，运行时已擦除） */
+      "@fizz/agent-kit/*": ["../../packages/agent-kit/src/*"]
     }
   },
   "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "src/host/**/*", "vite.main.mts", "vite.preload.mts", "package.test.ts"]

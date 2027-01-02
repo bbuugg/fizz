@@ -67,7 +67,7 @@ import { assertEngineSucceeded } from './engine'
 import { LoopGuard } from './loop-guard'
 import { normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
-import type { LoopGuardSettings } from '@fizz/workspace/prefs'
+import type { AgentCommandShell, LoopGuardSettings } from '@fizz/workspace/prefs'
 import { agentLog } from './log'
 import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/workspace/turn-limits'
 import { resolveModelSettings, withModelApiStyle } from '@fizz/workspace/model-settings'
@@ -147,6 +147,11 @@ export interface RunAgentOptions {
    * 只作用于本地工作区。
    */
   sandboxMode?: CommandSandboxMode
+  /**
+   * `run_command` 用哪个 shell（设置 → AI → 通用，`fizz.web.commandShell`）。
+   * 缺省 = 自动判定；只作用于本地工作区。
+   */
+  commandShell?: AgentCommandShell
   /**
    * 装配这一轮的静态部分（系统提示词 + 工具集）。
    *
@@ -487,6 +492,8 @@ export interface AgentAssemblyDeps {
   getPermissionMode?: () => AiPermissionMode
   /** 命令沙箱开关（见 `RunAgentOptions.sandboxMode`） */
   sandboxMode?: CommandSandboxMode
+  /** `run_command` 用哪个 shell（见 `RunAgentOptions.commandShell`） */
+  commandShell?: AgentCommandShell
   requestConfirm?: (req: AgentConfirmInput) => Promise<boolean>
   /** 流事件出口：工具输出增量经它直出（不与入参增量的缓冲混用） */
   onEvent?: (event: AgentStreamEvent) => void
@@ -583,6 +590,8 @@ export function assembleStandard(deps: AgentAssemblyDeps): AgentAssembly {
         ...(deps.getPermissionMode ? { getPermissionMode: deps.getPermissionMode } : {}),
         // 命令沙箱开关（不传 = 不隔离）
         ...(deps.sandboxMode ? { sandboxMode: deps.sandboxMode } : {}),
+        // 命令用哪个 shell（不传 = 自动判定）
+        ...(deps.commandShell ? { commandShell: deps.commandShell } : {}),
         // exactOptionalPropertyTypes 下不能传 undefined，条件展开
         ...(deps.requestConfirm ? { requestConfirm: deps.requestConfirm } : {}),
         // 单条命令停止 + 实时输出：三个回调成组注入（缺 commandStops = 都不注入）
@@ -1165,6 +1174,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
     ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
     ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
     ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
+    ...(opts.commandShell ? { commandShell: opts.commandShell } : {}),
     ...(opts.requestConfirm
       ? {
           // 审批卡标题：工具层只报 toolCallId，标题由插件 `tool:annotate` 那一路算好后在这里补。
@@ -1312,6 +1322,7 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
               ...(opts.permissionMode ? { permissionMode: opts.permissionMode } : {}),
               ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
               ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
+              ...(opts.commandShell ? { commandShell: opts.commandShell } : {}),
               ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
               ...(opts.skills ? { skills: opts.skills } : {}),
               ...(subagentCaps?.model

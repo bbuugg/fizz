@@ -10,6 +10,8 @@ import {
   WINDOW_IPC,
   type AppUpdateStatus,
   type DesktopAppInfo,
+  type DesktopLauncherSettings,
+  type DesktopLauncherUpdate,
   type DesktopThemeMode,
   type DesktopWindowBridge,
   type IdeInfo,
@@ -34,9 +36,30 @@ const displayPicker: DisplayPickerBridge = {
     ipcRenderer.invoke(DISPLAY_PICKER_IPC.respond, requestId, sourceId, options)
 }
 const widgetArg = process.argv.find(arg => arg.startsWith('--fizz-widget='))
-if (!widgetArg) contextBridge.exposeInMainWorld('fizzDisplayPicker', displayPicker)
+const launcherArg = process.argv.includes('--fizz-launcher')
+if (!widgetArg && !launcherArg) contextBridge.exposeInMainWorld('fizzDisplayPicker', displayPicker)
 const windowBridge: DesktopWindowBridge = {
   widgetKey: widgetArg ? decodeURIComponent(widgetArg.slice('--fizz-widget='.length)) : null,
+  launcher: launcherArg,
+  launcherHide: () => ipcRenderer.send(WINDOW_IPC.launcherHide),
+  launcherCommand: command => ipcRenderer.send(WINDOW_IPC.launcherCommand, command),
+  launcherVisible: () => ipcRenderer.invoke(WINDOW_IPC.launcherVisible) as Promise<boolean>,
+  loadDesktopLauncher: () =>
+    ipcRenderer.sendSync(WINDOW_IPC.launcherLoadPrefs) as DesktopLauncherSettings,
+  saveDesktopLauncher: (input: DesktopLauncherUpdate) =>
+    ipcRenderer.invoke(WINDOW_IPC.launcherSavePrefs, input) as Promise<DesktopLauncherSettings>,
+  setLauncherCapture: (capturing: boolean) =>
+    ipcRenderer.invoke(WINDOW_IPC.launcherCapture, capturing) as Promise<void>,
+  onLauncherShown(cb) {
+    const listener = (): void => cb()
+    ipcRenderer.on(WINDOW_IPC.launcherShown, listener)
+    return () => ipcRenderer.off(WINDOW_IPC.launcherShown, listener)
+  },
+  onLauncherCommand(cb) {
+    const listener = (_e: unknown, command: Parameters<typeof cb>[0]): void => cb(command)
+    ipcRenderer.on(WINDOW_IPC.launcherExecute, listener)
+    return () => ipcRenderer.off(WINDOW_IPC.launcherExecute, listener)
+  },
   widgetInfo: () => ipcRenderer.invoke(WINDOW_IPC.widgetInfo),
   widgetRequest: request => ipcRenderer.send(WINDOW_IPC.widget, request),
   onWidget(cb) {
@@ -101,8 +124,16 @@ const windowBridge: DesktopWindowBridge = {
   }
 }
 
-// 挂件窗口不暴露退出、更新、远程访问及主窗口控制等桌面管理接口。
+// 挂件窗口 / 悬浮命令面板都只暴露自己那一小块能力，不拿主窗口管理接口。
+const launcherBridge = {
+  widgetKey: null,
+  launcher: true,
+  launcherHide: windowBridge.launcherHide,
+  launcherCommand: windowBridge.launcherCommand,
+  launcherVisible: windowBridge.launcherVisible,
+  onLauncherShown: windowBridge.onLauncherShown
+}
 contextBridge.exposeInMainWorld('fizzWindow', widgetArg ? {
   widgetKey: windowBridge.widgetKey, widgetRequest: windowBridge.widgetRequest,
   widgetInfo: windowBridge.widgetInfo, onWidget: windowBridge.onWidget
-} : windowBridge)
+} : launcherArg ? launcherBridge : windowBridge)

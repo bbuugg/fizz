@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process'
 import type { WorkspaceExecResult, WorkspaceExecReason } from '@fizz/workspace/workspace'
 import type { SandboxPolicy } from '@fizz/workspace/workspace'
+import type { AgentCommandShell } from '@fizz/workspace/prefs'
 import { createAnsiStripper } from './ansi'
 import { createOutputDecoder } from './output-decoder'
 import { killChild, MAX_CMD_CAPTURE, resolveShellSpawn } from './backend'
@@ -39,12 +40,15 @@ export async function startManagedCommand(
   opts: {
     signal?: AbortSignal
     sandbox?: SandboxPolicy
+    /** 用户选的 shell（`fizz.web.commandShell`）；不传 = 自动判定 */
+    shell?: AgentCommandShell
     onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void
     maxBytes?: number
   } = {}
 ): Promise<ManagedCommandHandle> {
   const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, {
-    sandboxed: opts.sandbox !== undefined
+    sandboxed: opts.sandbox !== undefined,
+    ...(opts.shell ? { shell: opts.shell } : {})
   })
   const maxBytes = opts.maxBytes ?? MAX_CMD_CAPTURE
   const startedAt = Date.now()

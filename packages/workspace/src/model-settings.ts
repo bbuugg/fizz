@@ -1,4 +1,5 @@
 /** 模型配置与 AI 偏好类型：设置页 / 服务端 / 内置 agent 共用一份归一化口径。 */
+import type { ModelAuthMode, ModelOAuthCredentialStore } from './model-oauth'
 
 export type AiProviderKind =
   | 'openai'
@@ -67,10 +68,20 @@ export interface AiModelConfig {
   id: string
   name: string
   kind: AiProviderKind
+  /** 认证方式；缺省（含旧数据）按 apiKey。OAuth 模式下 apiKey / baseURL 不使用 */
+  authMode?: ModelAuthMode
+  /** OAuth 厂商（Pi 内置 provider id，见 MODEL_OAUTH_PROVIDERS）；仅 authMode === 'oauth' */
+  oauthProvider?: string
   apiKey?: string
   /** 是否已保存 apiKey（脱敏展示用） */
   hasApiKey?: boolean
   baseURL?: string
+  /**
+   * 仅由 `AgentDomain.resolveModelConfig` 注入的运行时凭据读写口（不落盘、不进 ModelView）。
+   *
+   * OAuth 配置发给模型时由 Pi 运行时经它读写 / 刷新加密凭据；持久化层永远见不到它。
+   */
+  oauthStore?: ModelOAuthCredentialStore
   /**
    * 这份配置下**可选的模型清单**（同一网关 + 同一 key 下的多个模型共用一个配置，
    * 不必为每个模型抄一份 baseURL / apiKey）。顺序即展示顺序。

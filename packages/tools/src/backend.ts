@@ -11,7 +11,8 @@
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { commandShellPath, gitBashPath } from '@fizz/workspace/shells'
+import { resolveAgentShell } from '@fizz/workspace/shells'
+import type { AgentCommandShell } from '@fizz/workspace/prefs'
 import { createIgnoreChecker, globToRegExp, relPathOf, resolveInside, type WorkspaceBackend, type WorkspaceDirEntry, type WorkspaceExecOptions, type WorkspaceExecResult, type WorkspaceFindOptions, type WorkspaceSearchFile, type WorkspaceSearchOptions, type WorkspaceStat, type SandboxPolicy } from '@fizz/workspace/workspace'
 import { createAnsiStripper } from './ansi'
 import { createOutputDecoder } from './output-decoder'
@@ -90,6 +91,8 @@ export interface ShellSpawnOptions {
    * （MSYS2 在限制性令牌下起不来，见函数体内的注释）。
    */
   sandboxed?: boolean
+  /** 用户选的 shell（`fizz.web.commandShell`）；不传 / `auto` = 原来的自动判定 */
+  shell?: AgentCommandShell
 }
 
 /**
@@ -116,24 +119,33 @@ export function resolveShellSpawn(
    * （cygheap 改自己令牌的 DefaultDacl 被拒 → `couldn't create signal pipe, Win32 error 5`），
    * cmd / pwsh 同沙箱正常。不换 shell 的话沙箱开着时一条命令都跑不了。
    */
-  const noMsys = options.sandboxed === true
-  const bashPath = isWin && !noMsys ? gitBashPath() : null
-  const useBash = !isWin || Boolean(bashPath)
-  const shellCmd = isWin ? (bashPath ?? commandShellPath({ noMsys })) : '/bin/bash'
-  const shellArgs = isWin
-    ? useBash
-      ? ['-lc', command]
-      : [
+  const resolved = resolveAgentShell(options.shell ?? 'auto', { sandboxed: options.sandboxed === true })
+  const shellCmd = resolved.command
+  const shellArgs =
+    resolved.kind === 'powershell'
+      ? [
           '-NoLogo',
           '-NoProfile',
           '-NonInteractive',
           '-Command',
           `[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;${command}`
         ]
-    : ['-lc', command]
+      : resolved.kind === 'cmd'
+        ? ['/d', '/s', '/c', command]
+        : resolved.kind === 'nu'
+          ? ['-c', command]
+          : resolved.kind === 'wsl'
+            ? ['-e', 'bash', '-lc', command]
+            : resolved.kind === 'fish'
+              ? ['-l', '-c', command]
+              : resolved.kind === 'csh'
+                ? ['-c', command]
+                : ['-lc', command]
   // Agent 前台和后台命令都没有交互终端，不让 Git 等待凭据输入。
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-  if (isWin && useBash) env.PATH = `${join(dirname(bashPath!), '..', 'usr', 'bin')};${process.env.PATH ?? ''}`
+  if (resolved.kind === 'gitbash') {
+    env.PATH = `${join(dirname(shellCmd), '..', 'usr', 'bin')};${process.env.PATH ?? ''}`
+  }
   return { shellCmd, shellArgs, env, isWin }
 }
 
@@ -141,7 +153,8 @@ export function resolveShellSpawn(
 async function localExec(command: string, cwd: string, opts: WorkspaceExecOptions): Promise<WorkspaceExecResult> {
   if (opts.signal?.aborted) return { stdout: '', stderr: '', exitCode: null, reason: 'aborted', truncated: false }
   const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, {
-    sandboxed: opts.sandbox !== undefined
+    sandboxed: opts.sandbox !== undefined,
+    ...(opts.shell ? { shell: opts.shell } : {})
   })
   const timeoutMs = opts.timeoutMs ?? 120_000
   const maxBytes = opts.maxBytes ?? MAX_CMD_CAPTURE

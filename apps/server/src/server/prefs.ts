@@ -15,7 +15,7 @@
  * ⚠️ 这里只读、不写：写入只有 `POST /api/prefs` 一条路（`domain.savePrefs`）。
  */
 import type { AiPermissionMode, CommandSandboxMode } from '@fizz/workspace/model-settings'
-import { readLoopGuard, type LoopGuardSettings } from '@fizz/workspace/prefs'
+import { readLoopGuard, type AgentCommandShell, type LoopGuardSettings } from '@fizz/workspace/prefs'
 import { domain } from './state'
 
 /** 服务端执行语义相关的偏好（已归一化：数字一定在合法区间、枚举一定在集合内） */
@@ -23,6 +23,8 @@ export interface ServerAgentPrefs {
   permissionMode: AiPermissionMode
   /** 命令沙箱：off / workspace-write（没有可用后端的平台由工具层 fail closed） */
   sandboxMode: CommandSandboxMode
+  /** `run_command` 用哪个 shell（auto = 平台自动判定） */
+  commandShell: AgentCommandShell
   /** 审批超时（毫秒）；0 = 一直等 */
   confirmTimeoutMs: number
   /** 超时转后台的命令硬上限（毫秒） */
@@ -43,6 +45,7 @@ export function agentPrefs(): ServerAgentPrefs {
   return {
     permissionMode: prefs['fizz.web.permissionMode'] as AiPermissionMode,
     sandboxMode: prefs['fizz.web.sandboxMode'] as CommandSandboxMode,
+    commandShell: prefs['fizz.web.commandShell'] as AgentCommandShell,
     // 前端存的是**分钟**（设置页的输入单位），这里换成毫秒给 confirm-gate
     confirmTimeoutMs: Number(prefs['fizz.web.confirmTimeout']) * 60_000,
     backgroundHardTimeoutMs: Number(prefs['fizz.web.backgroundHardTimeout']) * 60_000,

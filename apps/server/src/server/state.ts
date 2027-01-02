@@ -20,6 +20,7 @@ import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import type { AskFollowupAnswer } from '@fizz/agent/types'
 import type { ServerEvent, SshHostKeyCheckEvent } from '@fizz/agent/event-types'
 import type { TerminalAgentStatus } from '@fizz/workspace/terminal-agent'
+import { ModelOAuthLoginManager, resolveBuiltinOAuthAuth } from '@fizz/agent/model-oauth'
 import type { ChatRun } from './chat-run'
 import { recoverInterruptedWorkers } from './orchestration-state'
 import { configureAuthSecurity } from '../lib/auth-security'
@@ -47,6 +48,8 @@ interface FizzState {
   eventBus: EventEmitter
   store: JsonStore
   domain: AgentDomain
+  /** 模型厂商 OAuth 登录会话（交互式流程，内存态） */
+  modelOAuthLogins: ModelOAuthLoginManager
   triggerDomain: TriggerDomain
   /**
    * 对话 run 注册表（见 `chat-run.ts`：那里的 Map 不能是模块级 ——
@@ -270,6 +273,12 @@ async function getState(): Promise<FizzState> {
     await store.flushCore()
   }
   const domain = new AgentDomain(store)
+  const modelOAuthLogins = new ModelOAuthLoginManager({
+    resolveOAuth: resolveBuiltinOAuthAuth,
+    saveCredential: async (providerId, credential) => {
+      domain.saveModelOAuthCredential(providerId, credential)
+    }
+  })
   // 队列会话数据跨服务进程持久化；重启后旧的运行轮次已不存在，待发送消息保留但暂停，
   // 由用户在会话页显式恢复，避免首次打开时把它们当作自然收尾后的下一条自动发送。
   domain.pausePendingConversationQueues()
@@ -358,6 +367,7 @@ async function getState(): Promise<FizzState> {
     acpTranscripts: new Map(),
     store,
     domain,
+    modelOAuthLogins,
     triggerDomain,
     token,
     pendingConfirms,
@@ -446,6 +456,13 @@ export const STORE_KEYS = [
 
 export const store = _state.store
 export const domain = _state.domain
+_state.modelOAuthLogins ??= new ModelOAuthLoginManager({
+  resolveOAuth: resolveBuiltinOAuthAuth,
+  saveCredential: async (providerId, credential) => {
+    _state.domain.saveModelOAuthCredential(providerId, credential)
+  }
+})
+export const modelOAuthLogins = _state.modelOAuthLogins
 export const triggerDomain = _state.triggerDomain
 
 /** 容器回连宿主机的事件回传用的固定 token（随机生成，见上方 `token`） */

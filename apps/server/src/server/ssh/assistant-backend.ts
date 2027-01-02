@@ -47,11 +47,15 @@ export function createAssistantBackend(hostId: string, cwd: string): WorkspaceBa
       })
       return files.map((file) => posix.resolve(base, file))
     },
-    exec: (command, opts = {}) => remoteExecService.exec(hostId, command, {
-      ...opts,
-      cwd: resolve(opts.cwd ?? ''),
-      waitForCleanup: true
-    })
+    exec: (command, opts = {}) => {
+      const rest = { ...opts }
+      delete rest.shell
+      return remoteExecService.exec(hostId, command, {
+        ...rest,
+        cwd: resolve(opts.cwd ?? ''),
+        waitForCleanup: true
+      })
+    }
   }
 }
 

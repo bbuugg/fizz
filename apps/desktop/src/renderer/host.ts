@@ -807,6 +807,10 @@ export const desktopHost: AgentHost = {
   saveCloseToTray: (enabled) => {
     void window.fizzWindow.setCloseToTray(enabled)
   },
+  /** 桌面悬浮命令面板：偏好与全局快捷键真值都在主进程，这里只做透传 */
+  loadDesktopLauncher: () => window.fizzWindow.loadDesktopLauncher(),
+  saveDesktopLauncher: (input) => window.fizzWindow.saveDesktopLauncher(input),
+  setDesktopLauncherCapture: (capturing) => window.fizzWindow.setLauncherCapture(capturing),
   /** 系统通知：主进程做前台判定（在前台时不弹，改由渲染端发应用内 toast），点通知拉回主窗口 */
   notify: (notice) => window.fizzWindow.notify(notice),
   /**

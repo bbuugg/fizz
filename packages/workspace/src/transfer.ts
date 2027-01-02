@@ -28,6 +28,7 @@
  * 而不是留一个指不到东西的 id。
  */
 import type { AiApiStyle, AiModelConfig, AiModelEntry, AiProviderKind } from './model-settings'
+import { findModelOAuthProvider } from './model-oauth'
 import type { HostConfig, HostGroup, SshAuthType, SshCharset } from './host-types'
 import type { ScriptEntry, ScriptGroup } from './script-types'
 import type { TransferKind, TransferPayload } from './transfer-types'
@@ -76,6 +77,8 @@ export interface ModelTransferSource {
   id: string
   name: string
   kind: AiProviderKind
+  authMode?: 'apiKey' | 'oauth'
+  oauthProvider?: string
   models: AiModelEntry[]
   baseURL?: string
   apiStyle?: AiApiStyle
@@ -163,6 +166,7 @@ function modelOut(m: ModelTransferSource): Record<string, unknown> {
     id: m.id,
     name: m.name,
     kind: m.kind,
+    ...(m.authMode === 'oauth' ? { authMode: 'oauth', oauthProvider: m.oauthProvider } : {}),
     models: m.models,
     ...(m.baseURL ? { baseURL: m.baseURL } : {}),
     ...(m.apiStyle ? { apiStyle: m.apiStyle } : {}),
@@ -316,10 +320,26 @@ function pickModelItem(raw: unknown): AiModelConfig | null {
   if (!isRecord(raw)) return null
   const id = str(raw.id)
   if (!id) return null
-  const kind = raw.kind as AiProviderKind
-  if (!AI_PROVIDER_KINDS.includes(kind)) return null
   const models = normalizeModelEntries(raw.models)
   const now = Date.now()
+  const oauth = raw.authMode === 'oauth'
+  if (oauth) {
+    const provider = findModelOAuthProvider(str(raw.oauthProvider))
+    if (!provider) return null
+    return {
+      id,
+      name: str(raw.name) ?? models[0]?.id ?? '未命名模型',
+      kind: provider.kind,
+      authMode: 'oauth',
+      oauthProvider: provider.id,
+      models,
+      model: models[0]?.id ?? '',
+      createdAt: num(raw.createdAt, now),
+      updatedAt: num(raw.updatedAt, now)
+    }
+  }
+  const kind = raw.kind as AiProviderKind
+  if (!AI_PROVIDER_KINDS.includes(kind)) return null
   const item: AiModelConfig = {
     id,
     name: str(raw.name) ?? models[0]?.id ?? '未命名模型',
@@ -475,7 +495,7 @@ function applyModels(payload: TransferPayload, data: CoreData): TransferPatch {
       models[idx] = {
         ...item,
         createdAt: prev.createdAt,
-        ...(prev.apiKey ? { apiKey: prev.apiKey } : {})
+        ...(prev.apiKey && !item.oauthProvider ? { apiKey: prev.apiKey } : {})
       }
       updated++
     } else {
