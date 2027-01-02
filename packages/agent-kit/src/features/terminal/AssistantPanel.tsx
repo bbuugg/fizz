@@ -295,7 +295,7 @@ export function AssistantPanel({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label="切换助手会话"
+              aria-label={tr('切换助手会话')}
               title={`终端助手 · ${activeTitle}`}
               className="flex min-w-0 max-w-56 items-center gap-1 rounded-md px-1.5 py-1 text-left text-sm text-foreground transition-colors hover:bg-accent/60 data-popup-open:bg-accent/60"
             >
@@ -316,7 +316,7 @@ export function AssistantPanel({
                   {assistantConversationTitle(item.messages)}
                 </span>
                 {item.streaming && (
-                  <span className="shrink-0 text-[10px] text-muted-foreground">进行中</span>
+                  <span className="shrink-0 text-[10px] text-muted-foreground">{tr('进行中')}</span>
                 )}
                 <span className="shrink-0 text-[10px] text-muted-foreground">
                   {shortTime(item.updatedAt)}
@@ -331,8 +331,8 @@ export function AssistantPanel({
           <Button
             size="icon-sm"
             variant="ghost"
-            title="新建会话"
-            aria-label="新建会话"
+            title={tr('新建会话')}
+            aria-label={tr('新建会话')}
             onClick={() => newAssistantSession()}
           >
             <Plus className="size-4 text-muted-foreground" />
@@ -342,7 +342,7 @@ export function AssistantPanel({
             size="icon-sm"
             variant="ghost"
             title={hasMessages ? '删除这段会话' : '还没有对话内容'}
-            aria-label="删除这段会话"
+            aria-label={tr('删除这段会话')}
             disabled={!hasMessages}
             onClick={() => setConfirmDelete(true)}
           >
@@ -352,8 +352,8 @@ export function AssistantPanel({
             <Button
               size="icon-sm"
               variant="ghost"
-              title="收起助手面板"
-              aria-label="收起助手面板"
+              title={tr('收起助手面板')}
+              aria-label={tr('收起助手面板')}
               onClick={closePanel}
             >
               <PanelRight className="size-4 text-muted-foreground" />
@@ -364,19 +364,19 @@ export function AssistantPanel({
 
       <ConfirmDeleteDialog
         open={confirmDelete}
-        title="删除这段会话？"
+        title={tr('删除这段会话？')}
         // 说清「丢什么、怎么办」：助手历史只有本地一份，删了没有回收站；想留就新建一段
         description={
           // 用字符串表达式拼，而不是把中文散在 JSX 行间：换行会被折叠成一个空格，
           // 「删除后 无法恢复」里多出那个空格很扎眼
           <>
             {'这段对话会从本地存档里删除，助手历史只有本地一份，删除后'}
-            <span className="font-medium text-foreground">无法恢复</span>
+            <span className="font-medium text-foreground">{tr('无法恢复')}</span>
             {'。只想开一段新的，点标题栏的「+」。'}
             {streaming && '正在生成的那一轮也会被停止。'}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={tr('删除')}
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => {
           setConfirmDelete(false)

@@ -26,6 +26,7 @@
  * 两类数据的显示名很短，各写一份的代价远小于为了省几个字去拆包。
  */
 import { useEffect, useState } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { toast } from 'sonner'
 import { FileDown, FileUp, FolderOpen } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
@@ -88,6 +89,7 @@ export function DataTransferDialog({
   mode: TransferMode
   onClose: () => void
 }) {
+  const tr = useT()
   /** 勾选的类型 */
   const [selected, setSelected] = useState<TransferKind[]>(ALL_KINDS)
   /** 导出形态；`json` 只允许勾一类（服务端也会拒） */
@@ -227,7 +229,7 @@ export function DataTransferDialog({
                     <Label htmlFor="transfer-format-zip" className="text-sm font-normal">
                       压缩包（zip）
                     </Label>
-                    <span className="ml-auto text-xs text-muted-foreground">可一次带走多类</span>
+                    <span className="ml-auto text-xs text-muted-foreground">{tr('可一次带走多类')}</span>
                   </div>
                   <div className="flex min-h-9 items-center gap-2">
                     <RadioGroupItem
@@ -283,7 +285,7 @@ export function DataTransferDialog({
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-4">
-              <p className="text-sm text-muted-foreground">选择之前导出的 zip 数据包，或单个 JSON</p>
+              <p className="text-sm text-muted-foreground">{tr('选择之前导出的 zip 数据包，或单个 JSON')}</p>
               <Button variant="outline" disabled={busy} onClick={() => void handlePick()}>
                 <FolderOpen className="size-3.5" />
                 选择数据包…

@@ -8,6 +8,7 @@
  * 删不掉，toast 提示后照常删本地 —— 不把用户卡死在一个删不掉的会话上）。
  */
 import { useState } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { toast } from 'sonner'
 import { Loader2, Trash2 } from 'lucide-react'
 import type { ConversationSummary } from '@fizz/workspace'
@@ -44,6 +45,7 @@ export function DeleteConversationDialog({
    */
   onConfirm: (conversation: ConversationSummary) => Promise<boolean>
 }) {
+  const tr = useT()
   const acpBound = !!(
     conversation &&
     conversation.backend === 'acp' &&
@@ -94,7 +96,7 @@ export function DeleteConversationDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>删除会话？</DialogTitle>
+          <DialogTitle>{tr('删除会话？')}</DialogTitle>
           <DialogDescription>
             「{conversationTitle(conversation?.title)}」将被删除
             {conversation?.backend === 'acp' ? '（历史保存在 agent 侧）' : '，该操作不可撤销'}。
@@ -109,7 +111,7 @@ export function DeleteConversationDialog({
               className="mt-0.5"
             />
             <span className="min-w-0 flex-1">
-              <span className="block font-medium">同时删除 ACP agent 侧的会话</span>
+              <span className="block font-medium">{tr('同时删除 ACP agent 侧的会话')}</span>
               <span className="block text-xs text-muted-foreground">
                 历史在 agent 侧，勾选后一并删除
               </span>

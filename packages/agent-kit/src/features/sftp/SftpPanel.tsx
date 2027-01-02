@@ -12,6 +12,7 @@
  * （`sftp:<hostId>`）变化时重新初始化。
  */
 import { useMemo, useRef, useState } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { ArrowRightLeft, Copy, FolderSearch } from 'lucide-react'
 import { ContextMenuItem } from '@fizz/ui/context-menu'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
@@ -27,6 +28,7 @@ import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePre
 import type { SshHostConfig } from '@fizz/workspace/host-types'
 
 export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element {
+  const tr = useT()
   const { app } = useAppContext()
   /** 最新 api 的 ref（`app` 每次渲染都是新对象，绝不进依赖数组） */
   const apiRef = useRef(app.api)
@@ -79,7 +81,7 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
         toolbarExtra={
           <ToolButton
             icon={<FolderSearch className="size-4" />}
-            label="跳转路径"
+            label={tr('跳转路径')}
             onClick={() => setJumpOpen(true)}
           />
         }
@@ -115,9 +117,9 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
               }到指定目录`
             : undefined
         }
-        label="目标目录"
+        label={tr('目标目录')}
         defaultValue={targetDir}
-        confirmText="确定"
+        confirmText={tr('确定')}
         onOpenChange={(open) => !open && setTargetOp(null)}
         onSubmit={(value) => {
           if (!targetOp) return
@@ -131,11 +133,11 @@ export function SftpPanel({ host }: { host: SshHostConfig }): React.JSX.Element 
 
       <NameDialog
         open={jumpOpen}
-        title="跳转路径"
-        description="输入远端绝对路径，如 /var/www"
-        label="路径"
+        title={tr('跳转路径')}
+        description={tr('输入远端绝对路径，如 /var/www')}
+        label={tr('路径')}
         defaultValue={browser.path}
-        confirmText="跳转"
+        confirmText={tr('跳转')}
         onOpenChange={setJumpOpen}
         onSubmit={(value) => void browser.navigateTo(value)}
       />

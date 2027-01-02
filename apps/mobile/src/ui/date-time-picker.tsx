@@ -29,6 +29,7 @@
 import * as React from "react"
 import { Calendar as CalendarIcon } from "lucide-react"
 import { zhCN } from "react-day-picker/locale"
+import { useT } from "@fizz/agent-kit/shared/lib/language"
 import { cn } from "cn"
 import { Button } from "./button"
 import { Calendar } from "./calendar"
@@ -64,13 +65,15 @@ export interface DateTimePickerProps {
 export function DateTimePicker({
   value,
   onChange,
-  placeholder = "选择日期与时间",
+  placeholder,
   id,
   disabled,
   className,
   minuteStep = 5,
   locale = zhCN
 }: DateTimePickerProps) {
+  const tr = useT()
+  const placeholderText = placeholder ?? tr('选择日期与时间')
   const [open, setOpen] = React.useState(false)
   /** 两列的滚动容器：打开时把选中项滚到可视范围内 */
   const hourRef = React.useRef<HTMLDivElement>(null)
@@ -131,7 +134,7 @@ export function DateTimePicker({
           )}
         >
           <CalendarIcon className="mr-2 size-4 shrink-0" />
-          {selected ? formatDateTime(selected) : placeholder}
+          {selected ? formatDateTime(selected) : placeholderText}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto gap-0 p-0">
@@ -158,7 +161,7 @@ export function DateTimePicker({
                 // 两列都能独立滚动；`overscroll-contain` 防止滚到底把整个弹层 / 页面带动
                 className="w-12 overflow-y-auto overscroll-contain"
                 role="listbox"
-                aria-label={key === "hour" ? "小时" : "分钟"}
+                aria-label={key === "hour" ? tr('小时') : tr('分钟')}
               >
                 {values.map((amount) => {
                   const active =
@@ -200,7 +203,7 @@ export function DateTimePicker({
                 setOpen(false)
               }}
             >
-              清除
+              {tr('清除')}
             </Button>
           </div>
         )}

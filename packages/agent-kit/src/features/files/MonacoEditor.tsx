@@ -590,8 +590,8 @@ const MonacoEditor = ({
               onValueChange={handleLanguageChange}
             >
               <SelectTrigger
-                title="语言"
-                aria-label="语言"
+                title={tr('语言')}
+                aria-label={tr('语言')}
                 className="h-7! min-w-24 gap-1 border-none! bg-transparent px-1.5! py-0! text-xs! font-medium text-foreground shadow-none! outline-none hover:bg-foreground/5 dark:bg-transparent dark:hover:bg-foreground/5 [&_svg]:size-4!"
               >
                 <SelectValue />
@@ -617,8 +617,8 @@ const MonacoEditor = ({
           {showLineNumbersToggle && (
             <button
               type="button"
-              title="切换行号"
-              aria-label="切换行号"
+              title={tr('切换行号')}
+              aria-label={tr('切换行号')}
               className={cn(toolBtn, !showLineNumbers && 'opacity-40')}
               onClick={toggleLineNumbers}
             >
@@ -628,8 +628,8 @@ const MonacoEditor = ({
           {showWordWrapToggle && (
             <button
               type="button"
-              title="切换自动换行（Alt+Z）"
-              aria-label="切换自动换行"
+              title={tr('切换自动换行（Alt+Z）')}
+              aria-label={tr('切换自动换行')}
               className={cn(toolBtn, wordWrap === 'off' && 'opacity-40')}
               onClick={toggleWordWrap}
             >
@@ -643,7 +643,7 @@ const MonacoEditor = ({
           {actions}
 
           {!readOnly && mounted && (
-            <button type="button" title="格式化" aria-label="格式化" className={toolBtn} onClick={handleFormat}>
+            <button type="button" title={tr('格式化')} aria-label={tr('格式化')} className={toolBtn} onClick={handleFormat}>
               <Code className="size-4" />
             </button>
           )}
@@ -651,8 +651,8 @@ const MonacoEditor = ({
           {showCopyButton && (
             <button
               type="button"
-              title="复制"
-              aria-label="复制"
+              title={tr('复制')}
+              aria-label={tr('复制')}
               disabled={!value}
               className={toolBtn}
               onClick={handleCopy}
@@ -663,8 +663,8 @@ const MonacoEditor = ({
           {showDownloadButton && (
             <button
               type="button"
-              title="下载"
-              aria-label="下载"
+              title={tr('下载')}
+              aria-label={tr('下载')}
               disabled={!value}
               className={toolBtn}
               onClick={onDownload}

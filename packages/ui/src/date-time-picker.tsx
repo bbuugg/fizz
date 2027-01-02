@@ -1,4 +1,6 @@
 "use client"
+import { getLanguage, subscribeLanguage, t } from '@fizz/i18n'
+import { useSyncExternalStore } from 'react'
 
 /**
  * 日期 + 时间选择器（**24 小时制**）：日历选日，右侧两列滚动选「时 / 分」。
@@ -64,13 +66,15 @@ export interface DateTimePickerProps {
 export function DateTimePicker({
   value,
   onChange,
-  placeholder = "选择日期与时间",
+  placeholder,
   id,
   disabled,
   className,
   minuteStep = 5,
   locale = zhCN
 }: DateTimePickerProps) {
+  useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage)
+  const placeholderText = placeholder ?? t('选择日期与时间')
   const [open, setOpen] = React.useState(false)
   /** 两列的滚动容器：打开时把选中项滚到可视范围内 */
   const hourRef = React.useRef<HTMLDivElement>(null)
@@ -131,7 +135,7 @@ export function DateTimePicker({
           )}
         >
           <CalendarIcon className="mr-2 size-4 shrink-0" />
-          {selected ? formatDateTime(selected) : placeholder}
+          {selected ? formatDateTime(selected) : placeholderText}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto gap-0 p-0">
@@ -158,7 +162,7 @@ export function DateTimePicker({
                 // 两列都能独立滚动；`overscroll-contain` 防止滚到底把整个弹层 / 页面带动
                 className="w-12 overflow-y-auto overscroll-contain"
                 role="listbox"
-                aria-label={key === "hour" ? "小时" : "分钟"}
+                aria-label={key === "hour" ? t('小时') : t('分钟')}
               >
                 {values.map((amount) => {
                   const active =
@@ -200,7 +204,7 @@ export function DateTimePicker({
                 setOpen(false)
               }}
             >
-              清除
+              {t('清除')}
             </Button>
           </div>
         )}

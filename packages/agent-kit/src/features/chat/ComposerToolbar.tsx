@@ -30,6 +30,7 @@ import { CollaborationPicker } from '@fizz/agent-kit/features/chat/Collaboration
 import { composerToolbarState } from '@fizz/agent-kit/features/chat/session-backend'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { Globe, Plug } from 'lucide-react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { ReactNode } from 'react'
 
 /**
@@ -81,11 +82,12 @@ export function ComposerToolbarPlaceholder({
   browser?: boolean
   mcp?: boolean
 }) {
+  const tr = useT()
   if (!browser && !mcp) return null
   return (
     <div
       className="flex flex-wrap items-center gap-1.5"
-      title="外部 Agent 自带工具，浏览器 / MCP 开关对它不生效"
+      title={tr('外部 Agent 自带工具，浏览器 / MCP 开关对它不生效')}
       aria-hidden
     >
       {browser && (
@@ -112,6 +114,7 @@ export function ComposerToolbarPlaceholder({
  * 并把改动落回会话。
  */
 function BrowserToggle({ app }: { app: AgentApp }) {
+  const tr = useT()
   return (
     <BrowserPicker
       // 会话没设过时 `agentAppFrom` 已经兜成常量默认（关 + bundled），这里不会有 null

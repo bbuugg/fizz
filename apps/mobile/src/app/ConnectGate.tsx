@@ -66,6 +66,7 @@ import { loadServerUrl, saveServerUrl } from '@/server-url'
 import { useMobileRuntimeMode } from '@/runtime/mode-context'
 import { restoreRemoteConnection } from '@/runtime/remote-connection'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { LoginHeaderActions } from '@fizz/agent-kit/shared/components/LoginHeaderActions'
 
 /** 登录失败时服务端回的机器可读原因（见 apps/server 的 login 路由） */
 type LoginErrorCode = 'captcha' | 'credentials' | 'rate-limited'
@@ -182,7 +183,7 @@ export function ConnectGate({
     const raw = String(new FormData(form).get('serverUrl') ?? '').trim()
     if (!raw) {
       if (mustFillServerBase()) {
-        setLocalError('请输入服务地址，例如 http://192.168.1.5:7801')
+        setLocalError(t('请输入服务地址，例如 http://192.168.1.5:7801'))
         return null
       }
       return {}
@@ -191,11 +192,11 @@ export function ConnectGate({
     try {
       const url = new URL(base as string)
       if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-        setLocalError('服务地址只支持 http:// 或 https://')
+        setLocalError(t('服务地址只支持 http:// 或 https://'))
         return null
       }
     } catch {
-      setLocalError('服务地址格式不正确，例如 http://192.168.1.5:7801')
+      setLocalError(t('服务地址格式不正确，例如 http://192.168.1.5:7801'))
       return null
     }
     return { base }
@@ -213,7 +214,7 @@ export function ConnectGate({
     if (busyRef.current) return
     const password = readPassword()
     if (password === null || !password) {
-      setLocalError('请输入密码')
+      setLocalError(t('请输入密码'))
       return
     }
     busyRef.current = true
@@ -233,7 +234,7 @@ export function ConnectGate({
         const body = (await res.json().catch(() => null)) as
           | { error?: string; code?: LoginErrorCode }
           | null
-        setLocalError(body?.error ?? '登录失败')
+        setLocalError(body?.error ?? t('登录失败'))
         return
       }
       const result = (await res.json()) as LoginResult
@@ -247,7 +248,7 @@ export function ConnectGate({
       // serverBase 随连接一起落盘 —— 后续 API / SSE / WS 全靠它才不会打到页面自己的 origin
       await onConnect({ token, ...(base ? { serverBase: base } : {}) })
     } catch {
-      setLocalError('连不上服务端：请确认服务端已启动')
+      setLocalError(t('连不上服务端：请确认服务端已启动'))
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -281,11 +282,11 @@ export function ConnectGate({
           return
         }
         if (!readPassword()) {
-          setLocalError('请输入密码')
+          setLocalError(t('请输入密码'))
           return
         }
       } catch {
-        setLocalError('连不上服务端：请确认服务端已启动')
+        setLocalError(t('连不上服务端：请确认服务端已启动'))
         return
       } finally {
         busyRef.current = false
@@ -350,6 +351,11 @@ export function ConnectGate({
         <div className="absolute -bottom-28 -left-16 size-72 rounded-full bg-rose-400/10 blur-[110px]" />
       </div>
 
+      {/* 顶栏右侧：语言 + 亮暗切换（登录页未连服务端，语言落本机偏好） */}
+      <header className="relative z-10 flex items-center justify-end px-3 pt-2">
+        <LoginHeaderActions />
+      </header>
+
       {/* 主体：一列到底，没有卡片容器 */}
       <div className="relative mx-auto flex w-full max-w-sm flex-1 animate-in flex-col justify-center px-6 py-10 fade-in slide-in-from-bottom-2 [animation-duration:500ms]">
         {/* 品牌区：logo 背后一团同色柔光，代替卡片的「托底」。验证码步骤只留 logo */}
@@ -360,8 +366,8 @@ export function ConnectGate({
           </div>
           {!pending && (
             <>
-              <h1 className="mt-6 text-2xl font-semibold tracking-tight">登录 Fizz</h1>
-              <p className="mt-1.5 text-sm text-muted-foreground">自托管的 AI Agent 工作台</p>
+              <h1 className="mt-6 text-2xl font-semibold tracking-tight">{t('登录 Fizz')}</h1>
+              <p className="mt-1.5 text-sm text-muted-foreground">{t('自托管的 AI Agent 工作台')}</p>
             </>
           )}
         </div>
@@ -380,7 +386,7 @@ export function ConnectGate({
         >
           <div className="space-y-1.5">
             <label htmlFor="serverUrl" className="text-sm font-medium">
-              服务地址
+              {t('服务地址')}
             </label>
             <Input
               id="serverUrl"
@@ -397,13 +403,13 @@ export function ConnectGate({
               className={fieldClass}
             />
             <p className="text-xs leading-relaxed text-muted-foreground">
-              填服务端根地址（带 http:// 或 https://），保存后下次自动带出。
+              {t('填服务端根地址（带 http:// 或 https://），保存后下次自动带出。')}
             </p>
           </div>
 
           <div className="space-y-1.5">
             <label htmlFor="password" className="text-sm font-medium">
-              密码
+              {t('密码')}
             </label>
             <div className="relative">
               <Input
@@ -411,7 +417,7 @@ export function ConnectGate({
                 name="password"
                 type={showPassword ? 'text' : 'password'}
                 variant="muted"
-                placeholder="输入密码"
+                placeholder={t('输入密码')}
                 className={`${fieldClass} pr-11`}
                 autoComplete="current-password"
                 autoFocus
@@ -421,7 +427,7 @@ export function ConnectGate({
                 variant="ghost"
                 size="icon-sm"
                 className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                aria-label={t(showPassword ? '隐藏密码' : '显示密码')}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((v) => !v)}
               >
@@ -459,7 +465,7 @@ export function ConnectGate({
 
       {/* 页脚：一行小字，给整屏一个收口（没有卡片时最容易「飘」） */}
       <p className="relative px-6 pb-6 text-center text-xs text-muted-foreground">
-        自托管 · 数据只留在你自己的服务器
+        {t('自托管 · 数据只留在你自己的服务器')}
       </p>
 
       {/* 验证码弹窗（portal）：不渲染在内容列里，避免 overflow / 层叠上下文干扰 */}

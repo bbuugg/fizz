@@ -6,6 +6,7 @@
  * 彻底删除 / 清空，硬塞进通用浏览器只会让共享层到处长分支。
  */
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { FolderDown, ListChecks, Loader2, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
@@ -42,6 +43,7 @@ export function TrashView({
   trash: TrashController
   onBack: () => void
 }): React.JSX.Element {
+  const tr = useT()
   const [confirm, setConfirm] = useState<ConfirmState>(null)
   const [menuTarget, setMenuTarget] = useState<FmTrashItem | null>(null)
 
@@ -84,15 +86,15 @@ export function TrashView({
   return (
     <div className="@container/file-browser flex h-full min-h-0 flex-col bg-background">
       <div className="flex flex-wrap shrink-0 items-center gap-1 px-2 py-1.5 @2xl/file-browser:flex-nowrap">
-        <span className="shrink-0 text-xs font-medium text-muted-foreground">回收站</span>
+        <span className="shrink-0 text-xs font-medium text-muted-foreground">{tr('回收站')}</span>
         <ToolButton
           icon={<RefreshCw className={cn('size-4', trash.loading && 'animate-spin')} />}
-          label="刷新"
+          label={tr('刷新')}
           onClick={() => void trash.reload()}
         />
         <div className="mx-0 flex basis-full min-w-24 flex-1 items-center gap-1.5 overflow-x-auto rounded-md bg-secondary/60 px-2 py-1 @2xl/file-browser:basis-auto @2xl/file-browser:mx-1">
           <Trash2 className="size-3.5 shrink-0 text-amber-500" />
-          <span className="text-xs font-medium">回收站</span>
+          <span className="text-xs font-medium">{tr('回收站')}</span>
         </div>
         <Button
           variant="ghost"
@@ -104,7 +106,7 @@ export function TrashView({
           <Trash2 className="size-3.5" />
           清空回收站
         </Button>
-        <ToolButton icon={<FolderDown className="size-4" />} label="回到文件" onClick={onBack} />
+        <ToolButton icon={<FolderDown className="size-4" />} label={tr('回到文件')} onClick={onBack} />
       </div>
 
       <BrowserSelectionBar

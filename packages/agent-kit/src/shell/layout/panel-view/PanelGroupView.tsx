@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useDrop } from 'react-dnd'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { registerPanelBody } from '../panel-bodies'
 import {
   groupZoneOf, PANEL_TAB_TYPE, useDndRef,
@@ -14,6 +15,7 @@ import { PanelGroupHeader } from './PanelGroupHeader'
 import { useGroupActions } from './group-actions'
 
 export function PanelGroupView({ groupId, edges }: { groupId: string; edges: PaneEdges }) {
+  const tr = useT()
   const state = usePanelState()
   const group = state.groups[groupId]
   const focused = state.activeGroupId === groupId
@@ -84,7 +86,7 @@ export function PanelGroupView({ groupId, edges }: { groupId: string; edges: Pan
       <div ref={bodySetRef} data-panel-body={groupId} className="relative min-h-0 flex-1">
         {group.tabIds.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-sm text-muted-foreground">
-            <span>没有打开的标签</span>
+            <span>{tr('没有打开的标签')}</span>
           </div>
         )}
         {groupZone && (

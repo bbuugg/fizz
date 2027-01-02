@@ -88,6 +88,7 @@ function ProjectAvatar({
   running: boolean
   unseen?: boolean
 }) {
+  const tr = useT()
   const avatar = (
     <span
       className={cn(
@@ -135,7 +136,7 @@ function ProjectAvatar({
       ) : null}
       {unseen && (
         <span
-          aria-label="未查看"
+          aria-label={tr('未查看')}
           role="img"
           className="absolute -top-0.5 -right-0.5 z-20 size-2.5 rounded-full border-2 border-background bg-destructive"
         />

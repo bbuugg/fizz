@@ -29,6 +29,7 @@ import type { ContainerEnvId } from '@fizz/workspace/container-types'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { limitsError } from '@fizz/agent-kit/features/projects/container-limits'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 export function NewContainerProjectDialog({
   app,
@@ -42,6 +43,7 @@ export function NewContainerProjectDialog({
   /** 创建成功，带上新项目（调用方据此选中它） */
   onCreated: (workspace: AgentWorkspace) => void
 }) {
+  const tr = useT()
   const [name, setName] = useState('')
   const [image, setImage] = useState<ContainerEnvId>(CONTAINER_ENV_IMAGES[0].id)
   const [gitUrl, setGitUrl] = useState('')
@@ -93,7 +95,7 @@ export function NewContainerProjectDialog({
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>新建容器型项目</DialogTitle>
+          <DialogTitle>{tr('新建容器型项目')}</DialogTitle>
           <DialogDescription>
             项目目录由服务端在固定位置生成（不可自定义）。
           </DialogDescription>
@@ -101,13 +103,13 @@ export function NewContainerProjectDialog({
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="container-project-name">名称（可选）</Label>
+            <Label htmlFor="container-project-name">{tr('名称（可选）')}</Label>
             <Input
               variant="muted"
               id="container-project-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="缺省用自动生成的目录名"
+              placeholder={tr('缺省用自动生成的目录名')}
               autoFocus
               disabled={busy}
               onKeyDown={(e) => {
@@ -117,7 +119,7 @@ export function NewContainerProjectDialog({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <Label>运行环境</Label>
+            <Label>{tr('运行环境')}</Label>
             <Select
               value={image}
               items={Object.fromEntries(CONTAINER_ENV_IMAGES.map((img) => [img.id, img.label]))}
@@ -149,14 +151,14 @@ export function NewContainerProjectDialog({
           */}
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="container-project-memory">内存上限（MB，可选）</Label>
+              <Label htmlFor="container-project-memory">{tr('内存上限（MB，可选）')}</Label>
               {/* 不传 min/max：0 也算合法（= 不限制），边界由 `limitsError` 说人话 */}
               <NumberField
                 variant="muted"
                 id="container-project-memory"
                 step={64}
                 value={memory}
-                placeholder="不限制"
+                placeholder={tr('不限制')}
                 disabled={busy}
                 onValueChange={setMemory}
               />
@@ -169,7 +171,7 @@ export function NewContainerProjectDialog({
                 integer={false}
                 step={0.1}
                 value={cpus}
-                placeholder="不限制"
+                placeholder={tr('不限制')}
                 disabled={busy}
                 onValueChange={setCpus}
               />
@@ -184,7 +186,7 @@ export function NewContainerProjectDialog({
               id="container-project-git"
               value={gitUrl}
               onChange={(e) => setGitUrl(e.target.value)}
-              placeholder="创建后在服务端克隆到项目目录里"
+              placeholder={tr('创建后在服务端克隆到项目目录里')}
               disabled={busy}
             />
           </div>

@@ -11,6 +11,7 @@
  * 会话、流程两处复用同一套交互（见 `features/chat/AgentSidebar.tsx`）。
  */
 import type { ReactNode } from 'react'
+import { t } from '@fizz/i18n'
 import { Check, Trash2 } from 'lucide-react'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
@@ -20,7 +21,7 @@ export function InlineDeleteButton({
   onArm,
   onConfirm,
   title,
-  label = '删除',
+  label = t('删除'),
   className
 }: {
   /** 是否已进入「二次确认」态（由调用方按 id 维护） */

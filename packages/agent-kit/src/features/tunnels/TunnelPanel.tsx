@@ -25,6 +25,7 @@
  * 所以点下去那一帧就有反馈，不必等下一帧推送。
  */
 import { useEffect, useMemo, useState } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   Loader2,
   MoveLeft,
@@ -121,6 +122,7 @@ function isLoopback(host: string): boolean {
 }
 
 export function TunnelPanel({ tabKey }: { tabKey: string }) {
+  const tr = useT()
   const { app } = useAppContext()
 
   /** 服务端所在机器的显示名：桌面端就是本机，web 就是当前访问的域名（页面由那台 server 提供） */
@@ -201,23 +203,23 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
     <div className="flex h-full min-h-0 flex-col">
       {/* 头部：版式见 `PanelHeader`（与定时任务 / 脚本 / 日志同一套：左标题右按钮） */}
       <PanelHeader
-        title="SSH 隧道"
+        title={tr('SSH 隧道')}
         description={`监听端口开在 ${serverLabel}（服务端所在机器）上，不是当前浏览器这台`}
         actions={
           <>
             <Button
               variant="ghost"
               size="sm"
-              aria-label="刷新"
+              aria-label={tr('刷新')}
               disabled={refreshing}
               onClick={() => void refresh()}
             >
               <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
-              <PanelHeaderActionLabel>刷新</PanelHeaderActionLabel>
+              <PanelHeaderActionLabel>{tr('刷新')}</PanelHeaderActionLabel>
             </Button>
             <Button
               size="sm"
-              aria-label="新建隧道"
+              aria-label={tr('新建隧道')}
               onClick={() => {
                 setEditing(null)
                 setPresetHostId(sshHosts[0]?.id ?? '')
@@ -225,7 +227,7 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
               }}
             >
               <Plus className="size-4" />
-              <PanelHeaderActionLabel>新建隧道</PanelHeaderActionLabel>
+              <PanelHeaderActionLabel>{tr('新建隧道')}</PanelHeaderActionLabel>
             </Button>
           </>
         }
@@ -256,7 +258,7 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
           */
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
             <MoveRight className="size-8 opacity-40" />
-            <div className="text-sm font-medium">还没有隧道</div>
+            <div className="text-sm font-medium">{tr('还没有隧道')}</div>
             <p className="max-w-xs text-xs leading-5 text-muted-foreground">
               {sshHosts.length === 0
                 ? '先在「主机」里添加一台 SSH 主机，再回来配隧道。'
@@ -308,11 +310,11 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
 
                     <div className="flex shrink-0 items-center gap-1">
                       {status === 'running' || status === 'starting' ? (
-                        <IconTip label="停止">
+                        <IconTip label={tr('停止')}>
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            aria-label="停止"
+                            aria-label={tr('停止')}
                             disabled={busy}
                             onClick={() => void stop(tunnel)}
                           >
@@ -320,11 +322,11 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
                           </Button>
                         </IconTip>
                       ) : (
-                        <IconTip label="启动">
+                        <IconTip label={tr('启动')}>
                           <Button
                             variant="ghost"
                             size="icon-sm"
-                            aria-label="启动"
+                            aria-label={tr('启动')}
                             disabled={busy}
                             onClick={() => void start(tunnel)}
                           >
@@ -332,11 +334,11 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
                           </Button>
                         </IconTip>
                       )}
-                      <IconTip label="编辑">
+                      <IconTip label={tr('编辑')}>
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          aria-label="编辑"
+                          aria-label={tr('编辑')}
                           onClick={() => {
                             setEditing(tunnel)
                             setPresetHostId(tunnel.hostId)
@@ -346,11 +348,11 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
                           <Pencil className="size-3.5" />
                         </Button>
                       </IconTip>
-                      <IconTip label="删除">
+                      <IconTip label={tr('删除')}>
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          aria-label="删除"
+                          aria-label={tr('删除')}
                           onClick={() => setDeleteTarget(tunnel)}
                         >
                           <Trash2 className="size-3.5" />
@@ -377,7 +379,7 @@ export function TunnelPanel({ tabKey }: { tabKey: string }) {
 
       <ConfirmDeleteDialog
         open={deleteTarget !== null}
-        title="删除隧道？"
+        title={tr('删除隧道？')}
         description={
           deleteTarget
             ? `「${tunnelName(deleteTarget)}」的配置会被删除${
@@ -457,6 +459,7 @@ function TunnelDialog({
   presetHostId: string
   serverLabel: string
 }) {
+  const tr = useT()
   const [hostId, setHostId] = useState('')
   const [type, setType] = useState<SshTunnelType>('local')
   const [bindHost, setBindHost] = useState('127.0.0.1')
@@ -580,14 +583,14 @@ function TunnelDialog({
 
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="tunnel-host">主机</Label>
+              <Label htmlFor="tunnel-host">{tr('主机')}</Label>
               <Select
                 value={hostId}
                 items={Object.fromEntries(hosts.map((host) => [host.id, host.name]))}
                 onValueChange={setHostId}
               >
                 <SelectTrigger variant="muted" id="tunnel-host" className="w-full">
-                  <SelectValue placeholder="选择承载隧道的 SSH 主机" />
+                  <SelectValue placeholder={tr('选择承载隧道的 SSH 主机')} />
                 </SelectTrigger>
                 <SelectContent>
                   {hosts.map((host) => (
@@ -600,7 +603,7 @@ function TunnelDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label>类型</Label>
+              <Label>{tr('类型')}</Label>
               {/* 三类转发字段完全不同（-D 没有目标地址），用 Tab 一眼看清当前是哪一类 ——
                   与「添加主机」的「本地终端 / SSH」「密码 / 私钥」同一个做法（`HostDialog`）。 */}
               <Tabs
@@ -620,7 +623,7 @@ function TunnelDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="tunnel-bind">监听地址与端口</Label>
+              <Label htmlFor="tunnel-bind">{tr('监听地址与端口')}</Label>
               <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
                 <Input
                   variant="muted"
@@ -646,7 +649,7 @@ function TunnelDialog({
 
             {!isDynamic && (
               <div className="space-y-1.5">
-                <Label htmlFor="tunnel-target">目标地址与端口</Label>
+                <Label htmlFor="tunnel-target">{tr('目标地址与端口')}</Label>
                 <div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-2">
                   <Input
                     variant="muted"
@@ -659,7 +662,7 @@ function TunnelDialog({
                     variant="muted"
                     value={targetPort}
                     inputMode="numeric"
-                    placeholder="端口"
+                    placeholder={tr('端口')}
                     onChange={(e) => setTargetPort(e.target.value)}
                   />
                 </div>
@@ -670,19 +673,19 @@ function TunnelDialog({
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="tunnel-label">备注（可选）</Label>
+              <Label htmlFor="tunnel-label">{tr('备注（可选）')}</Label>
               <Input
                 variant="muted"
                 id="tunnel-label"
                 value={label}
-                placeholder="例如：内网 PostgreSQL"
+                placeholder={tr('例如：内网 PostgreSQL')}
                 onChange={(e) => setLabel(e.target.value)}
               />
             </div>
 
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <Label htmlFor="tunnel-auto">服务启动后自动拉起</Label>
+                <Label htmlFor="tunnel-auto">{tr('服务启动后自动拉起')}</Label>
                 <p className="text-xs leading-5 text-muted-foreground">
                   服务端启动时自动连上并开始监听。
                 </p>
@@ -717,7 +720,7 @@ function TunnelDialog({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogCancel>{tr('取消')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 const input = buildInput()

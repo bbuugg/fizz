@@ -207,7 +207,7 @@ export function ContainerSettingsForm({
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="container-memory-limit">内存上限（MB）</Label>
+              <Label htmlFor="container-memory-limit">{tr('内存上限（MB）')}</Label>
               {/*
                 不传 min/max：这里 0 也算合法（= 不限制），边界由 `limitsError` 说人话。
                 传 min 会把 0 标红，跟底下的提示自相矛盾。
@@ -217,7 +217,7 @@ export function ContainerSettingsForm({
                 id="container-memory-limit"
                 step={64}
                 value={memory}
-                placeholder="不限制"
+                placeholder={tr('不限制')}
                 disabled={busy !== null}
                 onValueChange={setMemory}
               />
@@ -230,7 +230,7 @@ export function ContainerSettingsForm({
                 integer={false}
                 step={0.1}
                 value={cpus}
-                placeholder="不限制"
+                placeholder={tr('不限制')}
                 disabled={busy !== null}
                 onValueChange={setCpus}
               />
@@ -247,14 +247,14 @@ export function ContainerSettingsForm({
           )}
 
           <div className="flex flex-col gap-1.5 border-t pt-3">
-            <Label htmlFor="container-preview-key">预览 key</Label>
+            <Label htmlFor="container-preview-key">{tr('预览 key')}</Label>
             <div className="flex items-center gap-2">
               <Input
                 variant="muted"
                 id="container-preview-key"
                 value={previewKey}
                 readOnly
-                placeholder="还没有预览 key"
+                placeholder={tr('还没有预览 key')}
                 className="font-mono text-xs"
                 onFocus={(e) => e.currentTarget.select()}
               />
@@ -265,7 +265,7 @@ export function ContainerSettingsForm({
                 disabled={!previewKey}
                 onClick={copyKey}
                 aria-label={tr('复制预览 key')}
-                title="复制预览 key"
+                title={tr('复制预览 key')}
               >
                 <Copy className="size-3.5" />
               </Button>
@@ -275,7 +275,7 @@ export function ContainerSettingsForm({
                 size="sm"
                 disabled={busy !== null || regenerating}
                 onClick={regenerateKey}
-                title="换一个 key：已经拿到旧链接的人立刻打不开"
+                title={tr('换一个 key：已经拿到旧链接的人立刻打不开')}
               >
                 {regenerating ? (
                   <Loader2 className="size-3.5 animate-spin" />
@@ -286,7 +286,7 @@ export function ContainerSettingsForm({
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              <span className="font-medium">未对外发布</span>时，公网访问预览要带上它（应用内预览会自动带）；
+              <span className="font-medium">{tr('未对外发布')}</span>时，公网访问预览要带上它（应用内预览会自动带）；
               对外发布后不再校验。把带 key 的链接发给别人 = 私密分享。
             </p>
           </div>

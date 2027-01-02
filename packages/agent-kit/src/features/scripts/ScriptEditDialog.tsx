@@ -36,6 +36,7 @@ import {
 } from '@fizz/ui/dialog'
 import MonacoEditor from '@fizz/agent-kit/features/files/MonacoEditor'
 import { useConfirm } from '@fizz/agent-kit/shared/components/ConfirmProvider'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { ScriptEntry } from '@fizz/workspace/script-types'
 
@@ -57,6 +58,7 @@ export function ScriptEditDialog({
   /** 落盘成功之后（关窗之前）调一次：调用方用它展开新建脚本所在的分组 */
   onSaved?: () => void
 }) {
+  const tr = useT()
   const confirm = useConfirm()
 
   /**
@@ -180,12 +182,12 @@ export function ScriptEditDialog({
             `data-dialog-scroll`：滚动条贴弹窗右沿，且没条时右侧也留满 16px（见 styles.css）。 */}
         <div data-dialog-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           <div>
-            <div className="mb-1 text-xs text-muted-foreground">名称</div>
+            <div className="mb-1 text-xs text-muted-foreground">{tr('名称')}</div>
             <Input
               variant="muted"
               autoFocus
               value={name}
-              placeholder="脚本名称，如：重启服务"
+              placeholder={tr('脚本名称，如：重启服务')}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void save()
@@ -193,16 +195,16 @@ export function ScriptEditDialog({
             />
           </div>
           <div>
-            <div className="mb-1 text-xs text-muted-foreground">描述（可选）</div>
+            <div className="mb-1 text-xs text-muted-foreground">{tr('描述（可选）')}</div>
             <Input
               variant="muted"
               value={description}
-              placeholder="一句话说明它做什么"
+              placeholder={tr('一句话说明它做什么')}
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
           <div>
-            <div className="mb-1 text-xs text-muted-foreground">命令</div>
+            <div className="mb-1 text-xs text-muted-foreground">{tr('命令')}</div>
             {/*
               固定高度而不是 `flex-1`：对话框本身是 `max-h` 封顶，编辑器用 `flex-1` 时
               高度会随内容 / 视口跳，Monaco 每次都要重新 layout。

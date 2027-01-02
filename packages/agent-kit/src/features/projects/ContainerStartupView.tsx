@@ -28,6 +28,7 @@
  * 会把普通项目的对话标签也顶成容器卡片。普通项目逐字不变（`container` 字段缺省 = 直接放行）。
  */
 import { useState, type ReactNode } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Box, Check, ChevronDown, Loader2, Play, RefreshCw, Square } from 'lucide-react'
 import type { AgentWorkspace } from '@fizz/workspace/workspace-types'
 import type { ContainerProjectsSnapshot, ContainerProjectState } from '@fizz/workspace/container-types'
@@ -110,6 +111,7 @@ export function ContainerStartupView({
    */
   onRetry?: () => Promise<void> | void
 }) {
+  const tr = useT()
   const [logOpen, setLogOpen] = useState(false)
   /**
    * 本地「哪个请求还在飞」，**按动作分开**记，且一律在 Promise 落地（`finally`）才解除。
@@ -241,7 +243,7 @@ export function ContainerStartupView({
         {!pending && (
           <dl className="flex flex-col divide-y divide-border/60 overflow-hidden rounded-lg border border-border/60 bg-muted/30">
             <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
-              <dt className="w-16 shrink-0 text-muted-foreground">状态</dt>
+              <dt className="w-16 shrink-0 text-muted-foreground">{tr('状态')}</dt>
               {/*
                 失败结论染红（`text-destructive`），别的一律 `foreground/80`。
                 「原因」那行仍是灰色：它是给人搜报错用的原始长文本，整段染红只会糊成一片。
@@ -253,7 +255,7 @@ export function ContainerStartupView({
               </dd>
             </div>
             <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
-              <dt className="w-16 shrink-0 text-muted-foreground">镜像</dt>
+              <dt className="w-16 shrink-0 text-muted-foreground">{tr('镜像')}</dt>
               <dd
                 className="min-w-0 flex-1 font-mono break-all text-foreground/80"
               >
@@ -262,7 +264,7 @@ export function ContainerStartupView({
             </div>
             {dockerDown && reason && (
               <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
-                <dt className="w-16 shrink-0 text-muted-foreground">原因</dt>
+                <dt className="w-16 shrink-0 text-muted-foreground">{tr('原因')}</dt>
                 <dd
                   className="min-w-0 flex-1 font-mono break-words text-foreground/80"
                 >
@@ -272,7 +274,7 @@ export function ContainerStartupView({
             )}
             {project?.pendingRestart && (
               <div className="flex gap-3 px-3 py-1.5 text-[0.6875rem] leading-5">
-                <dt className="w-16 shrink-0 text-muted-foreground">待生效</dt>
+                <dt className="w-16 shrink-0 text-muted-foreground">{tr('待生效')}</dt>
                 <dd className="min-w-0 flex-1 text-foreground/80">
                   改过镜像或资源限额，下次启动时按新配置重建
                 </dd>
@@ -296,7 +298,7 @@ export function ContainerStartupView({
               <ol className="flex flex-col gap-1.5 rounded-lg border border-border/60 p-3">
                 <li className="flex items-center gap-2 text-xs text-muted-foreground">
                   <Loader2 className="size-3.5 shrink-0 animate-spin" />
-                  <span className="text-foreground">停止容器（docker stop，通常几秒）</span>
+                  <span className="text-foreground">{tr('停止容器（docker stop，通常几秒）')}</span>
                 </li>
                 <li className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="size-3.5 shrink-0 rounded-full border border-current opacity-40" />

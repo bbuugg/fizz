@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from 'react'
+import { t } from '@fizz/i18n'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useDragResize } from '@fizz/agent-kit/shared/components/ResizeHandle'
 import { ResizeGrip } from '@fizz/agent-kit/shared/components/ResizeGrip'
@@ -111,10 +112,10 @@ export function Splitter({
     <div
       role="separator"
       aria-orientation={horizontal ? 'vertical' : 'horizontal'}
-      aria-label="拖动调整分栏大小（双击均分）"
+      aria-label={t('拖动调整分栏大小（双击均分）')}
       onPointerDown={onPointerDown}
       onDoubleClick={resetToEqual}
-      title="拖动调整分栏大小（双击均分）"
+      title={t('拖动调整分栏大小（双击均分）')}
       className={cn(
         /*
          * 命中热区 8px（窄屏 16px），但用 -mx-* / -my-* 的负 margin 把**占位抵成 0** ——

@@ -2,6 +2,7 @@
 import * as React from 'react'
 import { cn } from 'cn'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from './drawer'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { createLongPress } from './long-press'
 import { usePolymorphic } from './polymorphic'
 import { TOUCH_MENU_TRIGGER_CLASS } from './touch-menu'
@@ -96,6 +97,7 @@ export function ActionDrawerContent({
   overlayClassName?: string
   viewportClassName?: string
 }) {
+  const tr = useT()
   const { title } = React.useContext(ActionDrawerContext)
   return (
     <DrawerContent
@@ -114,7 +116,7 @@ export function ActionDrawerContent({
           </DrawerTitle>
         </DrawerHeader>
       ) : (
-        <DrawerTitle className="sr-only">操作</DrawerTitle>
+        <DrawerTitle className="sr-only">{tr('操作')}</DrawerTitle>
       )}
       {/* 底部不再放「取消」按钮：下拉 / 点遮罩 / 返回键都能收，列表直接到底 */}
       <div className={cn('min-h-0 overflow-y-auto overscroll-contain px-4 pb-4', !title && 'pt-2')}>

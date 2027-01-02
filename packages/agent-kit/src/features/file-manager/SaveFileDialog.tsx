@@ -5,6 +5,7 @@
  * 真正写入在调用方（`FileEditorDialog`）里完成，失败时弹窗保持打开并显示原因。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { ArrowUp, Folder, Loader2, Save } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import {
@@ -72,6 +73,7 @@ export function SaveFileDialog({
   /** 保存成功并关闭后回调（调用方据此刷新目录 / 关闭编辑器） */
   onSaved?: (path: string) => void
 }): React.JSX.Element {
+  const tr = useT()
   const [dir, setDir] = useState(initialDir)
   const [pathText, setPathText] = useState(initialDir)
   const [entries, setEntries] = useState<SaveFileDirEntry[]>([])
@@ -214,20 +216,20 @@ export function SaveFileDialog({
             <Save className="size-4" />
             另存为
           </DialogTitle>
-          <DialogDescription>选择保存位置并输入文件名；确认前不会写入磁盘。</DialogDescription>
+          <DialogDescription>{tr('选择保存位置并输入文件名；确认前不会写入磁盘。')}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
           <div className="space-y-2">
-            <Label htmlFor="fm-save-dir">保存位置</Label>
+            <Label htmlFor="fm-save-dir">{tr('保存位置')}</Label>
             <div className="flex items-center gap-1">
               <Button
                 type="button"
                 variant="outline"
                 size="icon-sm"
                 className="size-8 shrink-0"
-                aria-label="上一级"
-                title="上一级"
+                aria-label={tr('上一级')}
+                title={tr('上一级')}
                 disabled={!canUp || loading}
                 onClick={goUp}
               >
@@ -262,7 +264,7 @@ export function SaveFileDialog({
 
           <div
             role="group"
-            aria-label="子文件夹"
+            aria-label={tr('子文件夹')}
             className="max-h-44 overflow-auto rounded-md border border-border/70 bg-secondary/20 p-1"
           >
             {loading ? (
@@ -285,18 +287,18 @@ export function SaveFileDialog({
                 </button>
               ))
             ) : (
-              <p className="p-3 text-center text-xs text-muted-foreground">没有子文件夹</p>
+              <p className="p-3 text-center text-xs text-muted-foreground">{tr('没有子文件夹')}</p>
             )}
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="fm-save-name">文件名</Label>
+            <Label htmlFor="fm-save-name">{tr('文件名')}</Label>
             <Input
               variant="muted"
               id="fm-save-name"
               autoFocus
               value={name}
-              placeholder="如 notes.md"
+              placeholder={tr('如 notes.md')}
               onChange={(e) => {
                 setName(e.target.value)
                 setOverwriteTarget(null)
@@ -308,10 +310,10 @@ export function SaveFileDialog({
               }}
             />
             {invalidName && trimmed ? (
-              <p className="text-xs text-destructive">文件名不能包含路径分隔符，也不能是 . 或 ..</p>
+              <p className="text-xs text-destructive">{tr('文件名不能包含路径分隔符，也不能是 . 或 ..')}</p>
             ) : null}
             {folderCollision ? (
-              <p className="text-xs text-destructive">当前目录已有同名文件夹，请换一个名字。</p>
+              <p className="text-xs text-destructive">{tr('当前目录已有同名文件夹，请换一个名字。')}</p>
             ) : null}
             {fileCollision ? (
               <p className="text-xs text-amber-600">

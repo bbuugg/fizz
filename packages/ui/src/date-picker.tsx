@@ -1,4 +1,6 @@
 "use client"
+import { getLanguage, subscribeLanguage, t } from '@fizz/i18n'
+import { useSyncExternalStore } from 'react'
 
 /**
  * 日期选择器（只选日，不含时间）：shadcn 的 `Calendar` + `Popover` 组合。
@@ -39,13 +41,15 @@ export interface DatePickerProps {
 export function DatePicker({
   value,
   onChange,
-  placeholder = "选择日期",
+  placeholder,
   id,
   ariaLabel,
   disabled,
   className,
   locale = zhCN
 }: DatePickerProps) {
+  useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage)
+  const placeholderText = placeholder ?? t('选择日期')
   const [open, setOpen] = React.useState(false)
   const selected = value ?? undefined
   return (
@@ -65,7 +69,7 @@ export function DatePicker({
           )}
         >
           <CalendarIcon className="size-4 shrink-0" />
-          {selected ? formatDate(selected) : placeholder}
+          {selected ? formatDate(selected) : placeholderText}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto gap-0 p-0">
@@ -92,7 +96,7 @@ export function DatePicker({
                 setOpen(false)
               }}
             >
-              清除
+              {t('清除')}
             </Button>
           </div>
         )}

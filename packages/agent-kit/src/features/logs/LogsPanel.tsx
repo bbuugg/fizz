@@ -36,6 +36,7 @@ import {
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
 import {
   acquireLogs,
@@ -102,6 +103,7 @@ function LogRow({ entry, scopeLabel }: { entry: AppLogEntry; scopeLabel?: string
 }
 
 export function LogsPanel() {
+  const tr = useT()
   const state = useSyncExternalStore(subscribeLogs, getLogsState, getLogsState)
   /** 桌面端：日志目录就在用户本机（server 跑在进程内），可以「打开目录」 */
   const isDesktop = getAgentHostOrNull()?.capabilities.localServer
@@ -226,20 +228,20 @@ export function LogsPanel() {
               variant="ghost"
               size="sm"
               disabled={refreshing}
-              aria-label="刷新"
+              aria-label={tr('刷新')}
               onClick={() => void refresh()}
             >
               <RefreshCw className={cn('size-4', refreshing && 'animate-spin')} />
-              <PanelHeaderActionLabel>刷新</PanelHeaderActionLabel>
+              <PanelHeaderActionLabel>{tr('刷新')}</PanelHeaderActionLabel>
             </Button>
             <Button
               variant="ghost"
               size="sm"
-              aria-label="清空"
+              aria-label={tr('清空')}
               onClick={() => setConfirmClear(true)}
             >
               <Trash2 className="size-4" />
-              <PanelHeaderActionLabel>清空</PanelHeaderActionLabel>
+              <PanelHeaderActionLabel>{tr('清空')}</PanelHeaderActionLabel>
             </Button>
           </>
         }
@@ -256,8 +258,8 @@ export function LogsPanel() {
             {/* `w-max` 不能省：`TabsTrigger` 自带 `flex-1`，不限宽的话十几个 Tab
                 会被均分撑满、每个都挤成几个字宽 */}
             <TabsList variant="line" className="w-max">
-              <TabsTrigger value={ALL}>全部</TabsTrigger>
-              <TabsTrigger value={ERRORS}>错误</TabsTrigger>
+              <TabsTrigger value={ALL}>{tr('全部')}</TabsTrigger>
+              <TabsTrigger value={ERRORS}>{tr('错误')}</TabsTrigger>
               {tabs.map((tab) => (
                 <TabsTrigger key={tab.id} value={tab.id}>
                   {tab.label}
@@ -272,7 +274,7 @@ export function LogsPanel() {
             variant="muted"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索日志…"
+            placeholder={tr('搜索日志…')}
             className="h-8 w-28 pl-7 text-xs sm:w-48 lg:w-56"
           />
         </div>
@@ -315,9 +317,9 @@ export function LogsPanel() {
           日志清空不可恢复，文案要把「落盘文件也清掉」讲清楚。 */}
       <ConfirmDeleteDialog
         open={confirmClear}
-        title="清空应用日志？"
-        description="内存缓冲与落盘的日志文件都会被清空，且不可恢复。"
-        confirmLabel="清空"
+        title={tr('清空应用日志？')}
+        description={tr('内存缓冲与落盘的日志文件都会被清空，且不可恢复。')}
+        confirmLabel={tr('清空')}
         onCancel={() => setConfirmClear(false)}
         onConfirm={() => void clearLogs()}
       />

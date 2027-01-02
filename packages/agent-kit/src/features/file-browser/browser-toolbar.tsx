@@ -35,6 +35,7 @@ import {
 } from '@fizz/ui/dropdown-menu'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { ToolButton } from '@fizz/agent-kit/features/file-browser/browser-tile'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { FileBrowserController } from '@fizz/agent-kit/features/file-browser/use-file-browser'
 
 export interface BrowserToolbarProps {
@@ -68,6 +69,7 @@ export function BrowserToolbar({
   onNewDir,
   uploadDisabled
 }: BrowserToolbarProps): React.JSX.Element {
+  const tr = useT()
   const { source, roots } = browser
   const viewIsGrid = browser.view === 'grid'
   const canUpload = Boolean(source.upload) && !uploadDisabled
@@ -81,25 +83,25 @@ export function BrowserToolbar({
       ) : null}
       <ToolButton
         icon={<ArrowLeft className="size-4" />}
-        label="后退"
+        label={tr('后退')}
         onClick={browser.back}
         disabled={!browser.canBack}
       />
       <ToolButton
         icon={<ArrowRight className="size-4" />}
-        label="前进"
+        label={tr('前进')}
         onClick={browser.forward}
         disabled={!browser.canForward}
       />
       <ToolButton
         icon={<ArrowUp className="size-4" />}
-        label="上一级"
+        label={tr('上一级')}
         onClick={browser.goUp}
         disabled={!browser.canUp}
       />
       <ToolButton
         icon={<Home className="size-4" />}
-        label="主目录"
+        label={tr('主目录')}
         onClick={() => void browser.goHome()}
         disabled={!roots && !source.home}
       />
@@ -110,8 +112,8 @@ export function BrowserToolbar({
               variant="ghost"
               size="sm"
               className="size-7 shrink-0 p-0"
-              title="这台电脑 / 常用位置"
-              aria-label="这台电脑"
+              title={tr('这台电脑 / 常用位置')}
+              aria-label={tr('这台电脑')}
             >
               <HardDrive className="size-4" />
             </Button>
@@ -140,14 +142,14 @@ export function BrowserToolbar({
       ) : null}
       <ToolButton
         icon={<RefreshCw className={cn('size-4', browser.loading && 'animate-spin')} />}
-        label="刷新"
+        label={tr('刷新')}
         onClick={() => browser.reload()}
       />
 
       {/* 面包屑（可点，横向溢出时自己滚） */}
       <div className="mx-0 flex basis-full min-w-24 flex-1 items-center gap-0.5 overflow-x-auto no-scrollbar rounded-md bg-secondary/60 px-2 py-1 @2xl/file-browser:basis-auto @2xl/file-browser:mx-1">
         {browser.crumbs.length === 0 ? (
-          <span className="text-xs text-muted-foreground">加载中…</span>
+          <span className="text-xs text-muted-foreground">{tr('加载中…')}</span>
         ) : (
           browser.crumbs.map((crumb, i) => (
             <span key={crumb.path} className="flex shrink-0 items-center gap-0.5">
@@ -176,28 +178,28 @@ export function BrowserToolbar({
 
       <ToolButton
         icon={browser.showHidden ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
-        label={browser.showHidden ? '隐藏以 . 开头的文件' : '显示隐藏文件'}
+        label={browser.showHidden ? tr('隐藏以 . 开头的文件') : tr('显示隐藏文件')}
         active={browser.showHidden}
         onClick={() => browser.setShowHidden(!browser.showHidden)}
       />
       {onNewDraft ? (
         <ToolButton
           icon={<FilePenLine className="size-4" />}
-          label="新建临时文件"
+          label={tr('新建临时文件')}
           onClick={onNewDraft}
         />
       ) : null}
       {source.createFile && onNewFile ? (
         <ToolButton
           icon={<FilePlus2 className="size-4" />}
-          label="新建文件"
+          label={tr('新建文件')}
           onClick={onNewFile}
         />
       ) : null}
       {source.mkdir && onNewDir ? (
         <ToolButton
           icon={<FolderPlus className="size-4" />}
-          label="新建文件夹"
+          label={tr('新建文件夹')}
           onClick={onNewDir}
         />
       ) : null}
@@ -207,11 +209,11 @@ export function BrowserToolbar({
             size="sm"
             className="h-7 gap-1 rounded-r-none px-2 text-xs"
             disabled={!canUpload}
-            title="上传文件（可多选）"
+            title={tr('上传文件（可多选）')}
             onClick={onPickFiles}
           >
             <Upload className="size-3.5" />
-            上传
+            {tr('上传')}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -219,8 +221,8 @@ export function BrowserToolbar({
                 size="sm"
                 className="h-7 rounded-l-none border-l border-primary-foreground/25 px-1"
                 disabled={!canUpload}
-                title="上传文件 / 文件夹"
-                aria-label="上传文件或文件夹"
+                title={tr('上传文件 / 文件夹')}
+                aria-label={tr('上传文件或文件夹')}
               >
                 <ChevronDown className="size-3.5" />
               </Button>
@@ -228,11 +230,11 @@ export function BrowserToolbar({
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onSelect={onPickFiles}>
                 <Upload className="size-3.5" />
-                上传文件
+                {tr('上传文件')}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={onPickDir}>
                 <FolderDown className="size-3.5" />
-                上传文件夹
+                {tr('上传文件夹')}
               </DropdownMenuItem>
               {uploadMenuExtra ? <DropdownMenuSeparator /> : null}
               {uploadMenuExtra}
@@ -244,7 +246,7 @@ export function BrowserToolbar({
       <div className="ml-auto flex shrink-0 items-center">
         <ToolButton
           icon={viewIsGrid ? <List className="size-4" /> : <LayoutGrid className="size-4" />}
-          label={viewIsGrid ? '切换为列表视图' : '切换为网格视图'}
+          label={viewIsGrid ? tr('切换为列表视图') : tr('切换为网格视图')}
           onClick={() => browser.setView(viewIsGrid ? 'list' : 'grid')}
         />
       </div>

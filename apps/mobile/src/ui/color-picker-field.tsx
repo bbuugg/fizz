@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
+import { useT } from "@fizz/agent-kit/shared/lib/language";
 import { Input } from "./input";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";
 import {
@@ -73,6 +74,7 @@ export function ColorPickerField({
   allowAlpha = false,
   swatchClassName,
 }: ColorPickerFieldProps) {
+  const tr = useT();
   const pickerValue = HEX_RE.test(value) ? value : "#000000";
 
   const handlePickerChange = useCallback(
@@ -87,7 +89,7 @@ export function ColorPickerField({
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label="选择颜色"
+            aria-label={tr('选择颜色')}
             className={`size-9 shrink-0 cursor-pointer rounded-md border border-input ${swatchClassName ?? ""}`}
             style={{ background: value }}
           />

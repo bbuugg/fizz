@@ -1039,4 +1039,5 @@ export const WORKSPACE: Record<string, string> = {
   '检出时转 CRLF，提交时转 LF': 'CRLF on checkout, LF on commit',
   '仅提交时转 LF': 'LF on commit only',
   '当前生效：{value}': 'Effective value: {value}',
+  '拖动调整分栏大小（双击均分）': 'Drag to resize panes (double-click to equalize)',
 }

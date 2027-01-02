@@ -161,7 +161,7 @@ export function RunScriptDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[480px]">
         <DialogHeader>
-          <DialogTitle>运行脚本</DialogTitle>
+          <DialogTitle>{tr('运行脚本')}</DialogTitle>
           <DialogDescription>
             逐行写进所选主机的终端。
           </DialogDescription>
@@ -170,13 +170,13 @@ export function RunScriptDialog({
         <div className="grid gap-3">
           {/* 脚本 */}
           <div className="grid gap-1.5">
-            <span className="text-xs font-medium text-foreground">脚本</span>
+            <span className="text-xs font-medium text-foreground">{tr('脚本')}</span>
             {hasPreset ? (
               <div className="rounded-md border border-border/60 bg-secondary/40 px-3 py-1.5 text-sm text-foreground">
                 {script ? script.name : '（脚本不存在）'}
               </div>
             ) : app.scripts.length === 0 ? (
-              <p className="text-xs text-muted-foreground">还没有脚本，请先在主机侧栏新建。</p>
+              <p className="text-xs text-muted-foreground">{tr('还没有脚本，请先在主机侧栏新建。')}</p>
             ) : (
               <Select
                 value={selectedScript}
@@ -184,7 +184,7 @@ export function RunScriptDialog({
                 onValueChange={setSelectedScript}
               >
                 <SelectTrigger variant="muted" className="w-full">
-                  <SelectValue placeholder="选择脚本" />
+                  <SelectValue placeholder={tr('选择脚本')} />
                 </SelectTrigger>
                 <SelectContent>
                   {app.scripts.map((s) => (
@@ -199,7 +199,7 @@ export function RunScriptDialog({
 
           {/* 主机 */}
           <div className="grid gap-1.5">
-            <span className="text-xs font-medium text-foreground">主机</span>
+            <span className="text-xs font-medium text-foreground">{tr('主机')}</span>
             {app.sshHosts.length === 0 ? (
               <div className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
                 还没有主机或终端，请先在主机侧栏用「+」添加。
@@ -211,7 +211,7 @@ export function RunScriptDialog({
                 onValueChange={setSelectedHost}
               >
                 <SelectTrigger variant="muted" className="w-full">
-                  <SelectValue placeholder="选择主机" />
+                  <SelectValue placeholder={tr('选择主机')} />
                 </SelectTrigger>
                 <SelectContent>
                   {app.sshHosts.map((h) => (
@@ -227,7 +227,7 @@ export function RunScriptDialog({
           {/* 将执行 */}
           {script && (
             <div className="grid gap-1.5">
-              <span className="text-xs font-medium text-foreground">将执行</span>
+              <span className="text-xs font-medium text-foreground">{tr('将执行')}</span>
               <pre className="no-scrollbar max-h-32 overflow-auto rounded-md border border-border/60 bg-secondary/40 p-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground select-text">
                 {script.content}
               </pre>

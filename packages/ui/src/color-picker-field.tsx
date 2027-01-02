@@ -1,4 +1,6 @@
 "use client";
+import { getLanguage, subscribeLanguage, t } from '@fizz/i18n'
+import { useSyncExternalStore } from 'react'
 
 import { useCallback } from "react";
 import { Input } from "./input";
@@ -73,6 +75,7 @@ export function ColorPickerField({
   allowAlpha = false,
   swatchClassName,
 }: ColorPickerFieldProps) {
+  useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage)
   const pickerValue = HEX_RE.test(value) ? value : "#000000";
 
   const handlePickerChange = useCallback(
@@ -87,7 +90,7 @@ export function ColorPickerField({
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label="选择颜色"
+            aria-label={t('选择颜色')}
             className={`size-9 shrink-0 cursor-pointer rounded-md border border-input ${swatchClassName ?? ""}`}
             style={{ background: value }}
           />

@@ -2207,10 +2207,10 @@ export function TerminalPanel({
                   {Math.round(zmodem.progress)}%
                 </span>
               )}
-              <IconTip label="取消传输">
+              <IconTip label={tr('取消传输')}>
                 <button
                   type="button"
-                  aria-label="取消传输"
+                  aria-label={tr('取消传输')}
                   // preventDefault：点击不抢走终端焦点（与预测下拉同款）
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => zmodemRef.current?.cancel()}
@@ -2223,7 +2223,7 @@ export function TerminalPanel({
             {zmodem.awaitingFiles ? (
               // 没有进度可看：给两条出路 —— 拖进终端 / 重开系统选框（系统框那条路仍在）
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 text-muted-foreground">把文件拖进终端，或</span>
+                <span className="min-w-0 flex-1 text-muted-foreground">{tr('把文件拖进终端，或')}</span>
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
@@ -2262,12 +2262,12 @@ export function TerminalPanel({
             <div className="mb-2 flex items-center gap-2">
               <Upload className="size-3.5 shrink-0" />
               <span className="min-w-0 flex-1 truncate font-medium">
-                上传 {sftpDrop.files.length} 项到远端
+                {tr('上传 {count} 项到远端', { count: sftpDrop.files.length })}
               </span>
-              <IconTip label="关闭">
+              <IconTip label={tr('关闭')}>
                 <button
                   type="button"
-                  aria-label="关闭"
+                  aria-label={tr('关闭')}
                   // preventDefault：点击不抢走终端焦点（与预测下拉同款）
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={dismissSftpDrop}
@@ -2286,7 +2286,7 @@ export function TerminalPanel({
             ) : sftpDrop.phase === 'connectFailed' ? (
               <div className="space-y-2">
                 <div className="break-all text-destructive">连接失败：{sftpDrop.error}</div>
-                <div className="text-muted-foreground">关闭后重新拖入即可重试</div>
+                <div className="text-muted-foreground">{tr('关闭后重新拖入即可重试')}</div>
                 <div className="flex justify-end">
                   <Button
                     size="sm"
@@ -2307,7 +2307,7 @@ export function TerminalPanel({
                   id="sftp-drop-dir"
                   autoFocus
                   value={sftpDrop.dir}
-                  placeholder="远端目录，如 /root"
+                  placeholder={tr('远端目录，如 /root')}
                   onChange={(e) => setSftpDrop((p) => (p ? { ...p, dir: e.target.value } : p))}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void confirmSftpUpload()
@@ -2320,7 +2320,7 @@ export function TerminalPanel({
                 )}
                 <div className="mt-2 flex items-center justify-between gap-2">
                   {/* 与 dogi 同一句提示：拖进来的文件夹会作为同名子目录传上去 */}
-                  <span className="truncate text-muted-foreground">目标目录不存在时会逐层创建</span>
+                  <span className="truncate text-muted-foreground">{tr('目标目录不存在时会逐层创建')}</span>
                   <div className="flex shrink-0 gap-2">
                     <Button
                       size="sm"
@@ -2393,7 +2393,7 @@ export function TerminalPanel({
         {historyScope && historyOpen && (
           <div className="absolute top-11 right-2 z-20 flex max-h-[70%] w-96 max-w-[calc(100%-1rem)] flex-col rounded-md border border-border bg-popover/95 shadow-lg backdrop-blur">
             <div className="flex shrink-0 items-center gap-2 px-3 py-2">
-              <span className="text-xs font-medium">命令历史</span>
+              <span className="text-xs font-medium">{tr('命令历史')}</span>
               <span className="text-xs text-muted-foreground">{history.length} 条</span>
               <span className="ml-auto text-[0.6875rem] text-muted-foreground">
                 {historyScope?.kind === 'ssh'
@@ -2402,10 +2402,10 @@ export function TerminalPanel({
                     ? '点条目填回终端 · 存服务端（本机终端，不挂项目）'
                     : '点条目填回终端 · 落在项目 .fizz/'}
               </span>
-              <IconTip label="关闭命令历史">
+              <IconTip label={tr('关闭命令历史')}>
                 <button
                   type="button"
-                  aria-label="关闭命令历史"
+                  aria-label={tr('关闭命令历史')}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={toggleHistory}
                   className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
@@ -2454,7 +2454,7 @@ export function TerminalPanel({
             </div>
             {history.length > 0 && (
               <div className="flex shrink-0 items-center justify-between px-3 py-1.5">
-                <span className="text-[0.6875rem] text-muted-foreground">重复执行会置顶并刷新时间</span>
+                <span className="text-[0.6875rem] text-muted-foreground">{tr('重复执行会置顶并刷新时间')}</span>
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
@@ -2525,14 +2525,14 @@ export function TerminalPanel({
               onClick={toggleAnchor}
             />
             <MobileKey label="Home" onClick={() => handleAction('Home')} repeat />
-            <MobileKey label="↑" ariaLabel="上方向键" onClick={() => handleAction('ArrowUp')} repeat />
+            <MobileKey label="↑" ariaLabel={tr('上方向键')} onClick={() => handleAction('ArrowUp')} repeat />
             <MobileKey label="End" onClick={() => handleAction('End')} repeat />
-            <MobileKey label="PgUp" ariaLabel="上一页" onClick={() => handleAction('PageUp')} repeat />
+            <MobileKey label="PgUp" ariaLabel={tr('上一页')} onClick={() => handleAction('PageUp')} repeat />
             <MobileKey className="col-span-3" label={tr('取消')} onClick={exitSelectionMode} />
-            <MobileKey label="←" ariaLabel="左方向键" onClick={() => handleAction('ArrowLeft')} repeat />
-            <MobileKey label="↓" ariaLabel="下方向键" onClick={() => handleAction('ArrowDown')} repeat />
-            <MobileKey label="→" ariaLabel="右方向键" onClick={() => handleAction('ArrowRight')} repeat />
-            <MobileKey label="PgDn" ariaLabel="下一页" onClick={() => handleAction('PageDown')} repeat />
+            <MobileKey label="←" ariaLabel={tr('左方向键')} onClick={() => handleAction('ArrowLeft')} repeat />
+            <MobileKey label="↓" ariaLabel={tr('下方向键')} onClick={() => handleAction('ArrowDown')} repeat />
+            <MobileKey label="→" ariaLabel={tr('右方向键')} onClick={() => handleAction('ArrowRight')} repeat />
+            <MobileKey label="PgDn" ariaLabel={tr('下一页')} onClick={() => handleAction('PageDown')} repeat />
           </div>
         ) : (
           <div className="grid shrink-0 grid-cols-7 bg-background">
@@ -2559,9 +2559,9 @@ export function TerminalPanel({
             <MobileKey active={mods.ctrl} label="Ctrl" onClick={() => toggleMod('ctrl')} />
             <MobileKey active={mods.alt} label="Alt" onClick={() => toggleMod('alt')} />
             <MobileKey label="Home" onClick={() => handleAction('Home')} />
-            <MobileKey label="↑" ariaLabel="上方向键" onClick={() => handleAction('ArrowUp')} repeat />
+            <MobileKey label="↑" ariaLabel={tr('上方向键')} onClick={() => handleAction('ArrowUp')} repeat />
             <MobileKey label="End" onClick={() => handleAction('End')} />
-            <MobileKey label="PgUp" ariaLabel="上一页" onClick={() => handleAction('PageUp')} repeat />
+            <MobileKey label="PgUp" ariaLabel={tr('上一页')} onClick={() => handleAction('PageUp')} repeat />
             <MobileKey label="Tab" onClick={() => handleAction('Tab')} />
             <MobileKey
               label={tr('选择')}
@@ -2569,10 +2569,10 @@ export function TerminalPanel({
               onClick={enterSelectionMode}
             />
             <MobileKey active={mods.shift} label="Shift" onClick={() => toggleMod('shift')} />
-            <MobileKey label="←" ariaLabel="左方向键" onClick={() => handleAction('ArrowLeft')} repeat />
-            <MobileKey label="↓" ariaLabel="下方向键" onClick={() => handleAction('ArrowDown')} repeat />
-            <MobileKey label="→" ariaLabel="右方向键" onClick={() => handleAction('ArrowRight')} repeat />
-            <MobileKey label="PgDn" ariaLabel="下一页" onClick={() => handleAction('PageDown')} repeat />
+            <MobileKey label="←" ariaLabel={tr('左方向键')} onClick={() => handleAction('ArrowLeft')} repeat />
+            <MobileKey label="↓" ariaLabel={tr('下方向键')} onClick={() => handleAction('ArrowDown')} repeat />
+            <MobileKey label="→" ariaLabel={tr('右方向键')} onClick={() => handleAction('ArrowRight')} repeat />
+            <MobileKey label="PgDn" ariaLabel={tr('下一页')} onClick={() => handleAction('PageDown')} repeat />
           </div>
         ))}
     </div>

@@ -141,7 +141,7 @@ export function BranchTargetDialog({
                       id="branch-worktree-identifier"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="例如 fix-login"
+                      placeholder={tr('例如 fix-login')}
                       autoFocus
                     />
                   </div>
@@ -154,7 +154,7 @@ export function BranchTargetDialog({
                       id="branch-worktree-name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="修复登录流程"
+                      placeholder={tr('修复登录流程')}
                     />
                   </div>
                 </div>

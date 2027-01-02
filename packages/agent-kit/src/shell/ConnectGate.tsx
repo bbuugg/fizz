@@ -38,6 +38,7 @@ import { Input } from '@fizz/ui/input'
 import logoSrc from '@fizz/agent-kit/shared/assets/logo.png'
 import { useErrorToast } from '@fizz/agent-kit/shared/hooks/use-error-toast'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { LoginHeaderActions } from '@fizz/agent-kit/shared/components/LoginHeaderActions'
 import { useCaptcha } from '@fizz/agent-kit/shared/components/captcha'
 import { TotpLogin, type LoginChallenge } from '@fizz/agent-kit/shared/components/TotpLogin'
 import type { LoginResult } from '@fizz/workspace'
@@ -131,7 +132,7 @@ export function ConnectGate({
     const base = currentServerBase()
     const password = readPassword()
     if (password === null || !password) {
-      setLocalError('请输入密码')
+      setLocalError(t('请输入密码'))
       return
     }
     busyRef.current = true
@@ -151,7 +152,7 @@ export function ConnectGate({
         const body = (await res.json().catch(() => null)) as
           | { error?: string; code?: LoginErrorCode }
           | null
-        setLocalError(body?.error ?? '登录失败')
+        setLocalError(body?.error ?? t('登录失败'))
         return
       }
       const result = (await res.json()) as LoginResult
@@ -165,7 +166,7 @@ export function ConnectGate({
       // serverBase 随连接一起落盘 —— 后续 API / SSE / WS 全靠它才不会打到页面自己的 origin
       await onConnect({ token, ...(base ? { serverBase: base } : {}) })
     } catch {
-      setLocalError('连不上服务端：请确认服务端已启动')
+      setLocalError(t('连不上服务端：请确认服务端已启动'))
     } finally {
       busyRef.current = false
       setBusy(false)
@@ -183,7 +184,7 @@ export function ConnectGate({
     if (busyRef.current) return
     const password = readPassword()
     if (password === null || !password) {
-      setLocalError('请输入密码')
+      setLocalError(t('请输入密码'))
       return
     }
     void (async () => {
@@ -232,6 +233,11 @@ export function ConnectGate({
         <div className="absolute top-[30%] right-[4%] size-80 rounded-full bg-blue-500/15 blur-[110px]" />
         <div className="absolute -bottom-24 left-[30%] size-72 rounded-full bg-purple-500/10 blur-[110px]" />
       </div>
+
+      {/* 顶栏右侧：语言 + 亮暗切换（登录页未连服务端，语言落本机偏好） */}
+      <header className="absolute top-0 right-0 z-10 p-3">
+        <LoginHeaderActions />
+      </header>
 
       <div className="relative w-full max-w-sm animate-in fade-in slide-in-from-bottom-2 [animation-duration:500ms]">
         {/* 浮岛卡片：与工作台主区域同源（border + bg-card + 项目圆角），只多一档轻阴影 */}

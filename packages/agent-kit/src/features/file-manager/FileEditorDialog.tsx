@@ -313,9 +313,9 @@ export function FileEditorDialog({
 
       <ConfirmDialog
         open={confirmDiscard}
-        title="放弃未保存的修改？"
+        title={t('放弃未保存的修改？')}
         description={`「${fileName}」还有未保存的改动，关闭后这些改动会丢失。`}
-        confirmText="放弃并关闭"
+        confirmText={t('放弃并关闭')}
         onOpenChange={setConfirmDiscard}
         onConfirm={() => {
           setConfirmDiscard(false)

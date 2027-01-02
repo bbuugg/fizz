@@ -6,6 +6,7 @@
  * 所以教程里强调「在运行 Fizz 的那台机器上装」。
  */
 import { ExternalLink } from 'lucide-react'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,
@@ -30,16 +31,17 @@ export function GitInstallDialog({
   /** 服务端探测结果（可能是 null，未探到时按不可用处理） */
   status: GitStatus | null
 }) {
+  const tr = useT()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>服务端未检测到 git</DialogTitle>
+          <DialogTitle>{tr('服务端未检测到 git')}</DialogTitle>
           <DialogDescription>
             {status?.error
               ? `${status.error}。`
               : 'Fizz 的源代码管理与 worktree 依赖服务端机器上的 git。'}
-            请在<strong>运行 Fizz 的那台机器</strong>上安装 git，再重启服务。
+            {tr('请在')}<strong>{tr('运行 Fizz 的那台机器')}</strong>{tr('上安装 git，再重启服务。')}
           </DialogDescription>
         </DialogHeader>
 

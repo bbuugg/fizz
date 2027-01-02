@@ -365,7 +365,7 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
               })}
             />
             <MessageFoldPreferenceRow
-              title="工具调用"
+              title={tr('工具调用')}
               icon={<Wrench className="size-3.5" />}
               defaultOpen={messageDisplayPrefs.tool.defaultOpen}
               autoCollapse={messageDisplayPrefs.tool.autoCollapse}

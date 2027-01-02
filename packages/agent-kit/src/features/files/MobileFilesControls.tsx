@@ -9,16 +9,18 @@ import {
 } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 /**
  * 手机文件树行尾的「更多操作」：没有右键，所有条目动作从这颗按钮进。
  */
 export function MobileEntryMoreButton({ onOpen }: { onOpen: () => void }) {
+  const tr = useT()
   return (
-    <IconTip label="更多操作">
+    <IconTip label={tr('更多操作')}>
       <button
         type="button"
-        aria-label="更多操作"
+        aria-label={tr('更多操作')}
         onClick={(e) => {
           e.stopPropagation()
           onOpen()
@@ -61,38 +63,39 @@ export function MobileFilesHeaderActions({
   onUpload: () => void
   onPasteRoot: () => void
 }) {
+  const tr = useT()
   return (
     <>
-      <IconTip label="在根目录新建文件">
+      <IconTip label={tr('在根目录新建文件')}>
         <Button
           size="icon-sm"
           variant="ghost"
           className="size-7! text-muted-foreground"
-          aria-label="在根目录新建文件"
+          aria-label={tr('在根目录新建文件')}
           onClick={onNewFile}
         >
           <FilePlus2 />
         </Button>
       </IconTip>
       {onNewDraft && (
-        <IconTip label="新建临时文件">
+        <IconTip label={tr('新建临时文件')}>
           <Button
             size="icon-sm"
             variant="ghost"
             className="size-7! text-muted-foreground"
-            aria-label="新建临时文件"
+            aria-label={tr('新建临时文件')}
             onClick={onNewDraft}
           >
             <FilePenLine />
           </Button>
         </IconTip>
       )}
-      <IconTip label="在根目录新建文件夹">
+      <IconTip label={tr('在根目录新建文件夹')}>
         <Button
           size="icon-sm"
           variant="ghost"
           className="size-7! text-muted-foreground"
-          aria-label="在根目录新建文件夹"
+          aria-label={tr('在根目录新建文件夹')}
           onClick={onNewFolder}
         >
           <FolderPlus />
@@ -104,7 +107,7 @@ export function MobileFilesHeaderActions({
             size="icon-sm"
             variant="ghost"
             className="size-7! text-muted-foreground"
-            aria-label="上传文件"
+            aria-label={tr('上传文件')}
             disabled={uploading}
             onClick={onUpload}
           >
@@ -118,7 +121,7 @@ export function MobileFilesHeaderActions({
             size="icon-sm"
             variant="ghost"
             className="size-7! text-primary"
-            aria-label="粘贴到根目录"
+            aria-label={tr('粘贴到根目录')}
             onClick={onPasteRoot}
           >
             <ClipboardPaste />

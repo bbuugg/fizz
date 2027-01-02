@@ -50,6 +50,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
   collectCssRefs,
   collectSrcsetRefs,
@@ -375,6 +376,7 @@ export function FileHtmlPreview({
   path?: string
   className?: string
 }) {
+  const tr = useT()
   /** `null` + preparing = 正在取资源；拿到结果后是改写过的 HTML */
   const [prepared, setPrepared] = useState<string | null>(null)
   /**
@@ -431,7 +433,7 @@ export function FileHtmlPreview({
     <iframe
       // 见 docKey 注释：内容准备完成 / 内联失败回退时都重新挂载，避免直接打开空白
       key={`${path ?? ''}#${docKey}`}
-      title="HTML 预览"
+      title={tr('HTML 预览')}
       srcDoc={srcDoc}
       sandbox="allow-scripts allow-popups allow-forms"
       // 沙箱 iframe 默认继承最严的权限策略，桌面端 file:// 下又是不透明源；

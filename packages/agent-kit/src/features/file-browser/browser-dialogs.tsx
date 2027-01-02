@@ -32,7 +32,7 @@ export function NameDialog({
   description,
   label,
   defaultValue = '',
-  confirmText = '确定',
+  confirmText,
   onOpenChange,
   onSubmit
 }: {
@@ -45,6 +45,7 @@ export function NameDialog({
   onOpenChange: (open: boolean) => void
   onSubmit: (value: string) => void
 }): React.JSX.Element {
+  const t = useT()
   const [value, setValue] = useState(defaultValue)
   // 每次打开都重置：上一次输了一半的名字不该留到下一次（用户会误按确定）
   useEffect(() => {
@@ -83,7 +84,7 @@ export function NameDialog({
             取消
           </Button>
           <Button onClick={submit} disabled={!value.trim()}>
-            {confirmText}
+            {confirmText ?? t('确定')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -108,6 +109,7 @@ export function DownloadUrlDialog({
   onOpenChange: (open: boolean) => void
   onConfirm: (url: string, name?: string) => void
 }): React.JSX.Element {
+  const t = useT()
   const [url, setUrl] = useState('')
   const [name, setName] = useState('')
   useEffect(() => {
@@ -141,7 +143,7 @@ export function DownloadUrlDialog({
         </DialogHeader>
         <div className="space-y-3">
           <div className="space-y-2">
-            <Label htmlFor="fm-download-url">链接</Label>
+            <Label htmlFor="fm-download-url">{t('链接')}</Label>
             <Input
               variant="muted"
               id="fm-download-url"
@@ -155,7 +157,7 @@ export function DownloadUrlDialog({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="fm-download-name">文件名（可留空）</Label>
+            <Label htmlFor="fm-download-name">{t('文件名（可留空）')}</Label>
             <Input
               variant="muted"
               id="fm-download-name"
@@ -201,7 +203,7 @@ export function ConfirmDialog({
   open,
   title,
   description,
-  confirmText = '删除',
+  confirmText,
   extra,
   children,
   destructive = true,
@@ -247,7 +249,7 @@ export function ConfirmDialog({
               onOpenChange(false)
             }}
           >
-            {confirmText}
+            {confirmText ?? t('删除')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -277,9 +279,9 @@ export function PropertiesDialog({
           <DialogDescription>{entry?.name}</DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[5rem_1fr] gap-y-2 text-xs">
-          <dt className="text-muted-foreground">路径</dt>
+          <dt className="text-muted-foreground">{t('路径')}</dt>
           <dd className="font-mono break-all">{entry?.path}</dd>
-          <dt className="text-muted-foreground">类型</dt>
+          <dt className="text-muted-foreground">{t('类型')}</dt>
           <dd>{entry && hasLinkBadge(entry) ? t(linkLabel(entry)) : entry?.isDir ? '文件夹' : '文件'}</dd>
           {entry && isHardLink(entry) && <>
             <dt className="text-muted-foreground">{t('硬链接数')}</dt>
@@ -287,21 +289,21 @@ export function PropertiesDialog({
           </>}
           {entry?.mode != null ? (
             <>
-              <dt className="text-muted-foreground">权限</dt>
+              <dt className="text-muted-foreground">{t('权限')}</dt>
               <dd className="font-mono">{formatMode(entry.mode, entry.isDir, entry.isLink)}</dd>
             </>
           ) : null}
           {entry?.uid != null || entry?.gid != null ? (
             <>
-              <dt className="text-muted-foreground">属主</dt>
+              <dt className="text-muted-foreground">{t('属主')}</dt>
               <dd className="font-mono">
                 {entry?.uid ?? '-'}:{entry?.gid ?? '-'}
               </dd>
             </>
           ) : null}
-          <dt className="text-muted-foreground">大小</dt>
+          <dt className="text-muted-foreground">{t('大小')}</dt>
           <dd>{entry?.isDir ? '-' : formatSize(entry?.size ?? 0)}</dd>
-          <dt className="text-muted-foreground">修改时间</dt>
+          <dt className="text-muted-foreground">{t('修改时间')}</dt>
           <dd>{formatTime(entry?.mtime ?? 0)}</dd>
         </dl>
         {children}

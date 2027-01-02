@@ -54,6 +54,7 @@
  * `absolute inset-0`，放进滚动容器里就会跟着名单一起滚走。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { t } from '@fizz/i18n'
 import { toast } from 'sonner'
 import {
   AlertCircle,
@@ -80,7 +81,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@fizz/ui/tooltip'
 
 import { syncDownloads } from '../lib/file-transfer/url-downloads'
 import { syncFileOperationTasks } from '@fizz/agent-kit/features/file-manager/file-operation-tasks'
-import { t } from '@fizz/i18n'
 import { useAgentStore } from '../lib/stores/agent-store'
 import { subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 
@@ -427,7 +427,7 @@ export function BackgroundTasksBadge({
           icon={<ListChecks />}
           title={running > 0 ? `后台任务 · ${running} 项运行中` : '后台任务'}
           actions={finished > 0 ? (
-            <IconAction label="清空已结束" onClick={clearFinished}>
+            <IconAction label={t('清空已结束')} onClick={clearFinished}>
               <Eraser className="size-3.5" />
             </IconAction>
           ) : undefined}
@@ -474,7 +474,7 @@ export function BackgroundTasksBadge({
                       {/* 跑完的克隆：一个小图标直接去那个项目，不占一行也不跟「日志」抢位置 */}
                       {task.status === 'done' && task.workspaceId && (
                         <IconAction
-                          label="打开项目"
+                          label={t('打开项目')}
                           className="size-4"
                           onClick={() => {
                             app.selectWorkspace(task.workspaceId!)
@@ -549,12 +549,12 @@ export function BackgroundTasksBadge({
                   {/* 还在跑：方形 = 停止；已结束：× = 从清单里抹掉（两者互斥，占同一格） */}
                   <div className="col-start-4 row-start-1">
                     {task.cancelable && (
-                      <IconAction label="取消任务" onClick={() => cancelTask(task.id)}>
+                      <IconAction label={t('取消任务')} onClick={() => cancelTask(task.id)}>
                         <Square className="size-3" />
                       </IconAction>
                     )}
                     {task.status !== 'running' && (
-                      <IconAction label="关闭" onClick={() => dismissTask(task.id)}>
+                      <IconAction label={t('关闭')} onClick={() => dismissTask(task.id)}>
                         <X className="size-3.5" />
                       </IconAction>
                     )}

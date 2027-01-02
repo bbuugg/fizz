@@ -29,6 +29,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import '@fizz/agent-kit/features/chat/chat-find.css'
 import { matchTextChunks, searchMessages, type MessageSearchHit } from '@fizz/agent-kit/shared/lib/message-search'
@@ -90,6 +91,7 @@ export interface ChatFindProps {
 }
 
 export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: ChatFindProps) {
+  const tr = useT()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [count, setCount] = useState(0)
@@ -378,8 +380,8 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: 
           event.stopPropagation()
           goto(event.shiftKey ? -1 : 1)
         }}
-        placeholder="在会话中查找"
-        aria-label="在会话中查找"
+        placeholder={tr('在会话中查找')}
+        aria-label={tr('在会话中查找')}
         spellCheck={false}
         autoComplete="off"
         className="h-6 w-40 max-w-[38vw] min-w-0 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
@@ -392,7 +394,7 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: 
         size="icon"
         variant="ghost"
         className="size-6 shrink-0"
-        aria-label="上一个匹配"
+        aria-label={tr('上一个匹配')}
         disabled={count === 0}
         onClick={() => goto(-1)}
       >
@@ -403,7 +405,7 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: 
         size="icon"
         variant="ghost"
         className="size-6 shrink-0"
-        aria-label="下一个匹配"
+        aria-label={tr('下一个匹配')}
         disabled={count === 0}
         onClick={() => goto(1)}
       >
@@ -414,7 +416,7 @@ export function ChatFind({ panelRef, messages, onSearchActive, onRevealMatch }: 
         size="icon"
         variant="ghost"
         className="size-6 shrink-0"
-        aria-label="关闭查找"
+        aria-label={tr('关闭查找')}
         onClick={closeFind}
       >
         <X className="size-3.5" />

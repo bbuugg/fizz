@@ -1,5 +1,6 @@
 /** 长按动作抽屉：只吃标题与操作项，业务侧与桌面菜单共用操作回调。 */
 import * as React from 'react'
+import { getLanguage, subscribeLanguage, t } from '@fizz/i18n'
 import { cn } from 'cn'
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from './drawer'
 import { createLongPress } from './long-press'
@@ -92,6 +93,7 @@ export function ActionDrawerContent({
   className?: string
   finalFocus?: React.ComponentProps<typeof DrawerContent>['finalFocus']
 }) {
+  React.useSyncExternalStore(subscribeLanguage, getLanguage, getLanguage)
   const { title } = React.useContext(ActionDrawerContext)
   return (
     <DrawerContent
@@ -104,7 +106,7 @@ export function ActionDrawerContent({
       {title ? (
         <DrawerHeader><DrawerTitle className="truncate">{title}</DrawerTitle></DrawerHeader>
       ) : (
-        <DrawerTitle className="sr-only">操作</DrawerTitle>
+        <DrawerTitle className="sr-only">{t('操作')}</DrawerTitle>
       )}
       {/* 底部不再放「取消」按钮：下拉 / 点遮罩 / 返回键都能收，列表直接到底 */}
       <div className={cn('min-h-0 overflow-y-auto overscroll-contain px-4 pb-4', !title && 'pt-2')}>

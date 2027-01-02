@@ -73,6 +73,7 @@ import { X } from 'lucide-react'
 import { Input } from '@fizz/ui/input'
 import { Skeleton } from '@fizz/ui/skeleton'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { resetTruncatedName, revealTruncatedName } from '@fizz/agent-kit/shared/lib/hover-reveal'
 import { RowActionButton } from '@fizz/agent-kit/shared/components/RowAction'
 import { RowHoverActions } from '@fizz/agent-kit/shared/components/HoverRevealRow'
@@ -185,6 +186,7 @@ export function PanelTab({
   children,
   ...rest
 }: PanelTabProps): React.ReactElement {
+  const tr = useT()
   /** 是否有那颗关闭 ×（重命名态不显示）。也决定名字要不要为它让出这段留白。 */
   const showClose = !renaming && !!onClose
   /** 是否有 × 左侧那组行内动作；它和 × 共用同一个浮层与同一套显隐 */
@@ -351,8 +353,8 @@ export function PanelTab({
             {dirty && (
               <span
                 className="absolute -left-0.5 -top-0.5 size-1.5 rounded-full bg-amber-500"
-                title="未保存"
-                aria-label="未保存"
+                title={tr('未保存')}
+                aria-label={tr('未保存')}
                 role="img"
               />
             )}

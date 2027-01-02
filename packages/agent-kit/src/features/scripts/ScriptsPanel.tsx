@@ -77,6 +77,7 @@ import {
 import { ScriptEditDialog } from '@fizz/agent-kit/features/scripts/ScriptEditDialog'
 import { openRunScriptDialog } from '@fizz/agent-kit/shared/lib/script-run'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { DropLine, useRowDrop, type DragItem } from '@fizz/agent-kit/shared/lib/group-dnd'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { ROW_ACTION_CLASS } from '@fizz/agent-kit/shared/components/RowAction'
@@ -127,6 +128,7 @@ function previewTextOf(script: ScriptEntry): string {
 }
 
 export function ScriptsPanel() {
+  const tr = useT()
   const { app } = useAppContext()
 
   const [search, setSearch] = useState('')
@@ -315,22 +317,22 @@ export function ScriptsPanel() {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 顶部工具条：版式见 `PanelHeader`（标题在左、按钮在右，窄了按钮只留图标） */}
       <PanelHeader
-        title="脚本"
+        title={tr('脚本')}
         description={`可复用的命令片段 · 共 ${scripts.length} 个 · ${groups.length} 个分组 · 选任意主机运行`}
         actions={
           <>
             <Button
               variant="ghost"
               size="sm"
-              aria-label="新建分组"
+              aria-label={tr('新建分组')}
               onClick={() => setGroupEdit({ name: '' })}
             >
               <FolderPlus className="size-4" />
-              <PanelHeaderActionLabel>新建分组</PanelHeaderActionLabel>
+              <PanelHeaderActionLabel>{tr('新建分组')}</PanelHeaderActionLabel>
             </Button>
-            <Button size="sm" aria-label="新建脚本" onClick={() => openEdit(null)}>
+            <Button size="sm" aria-label={tr('新建脚本')} onClick={() => openEdit(null)}>
               <Plus className="size-4" />
-              <PanelHeaderActionLabel>新建脚本</PanelHeaderActionLabel>
+              <PanelHeaderActionLabel>{tr('新建脚本')}</PanelHeaderActionLabel>
             </Button>
           </>
         }
@@ -344,7 +346,7 @@ export function ScriptsPanel() {
             variant="muted"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索脚本（名称 / 描述 / 正文）…"
+            placeholder={tr('搜索脚本（名称 / 描述 / 正文）…')}
             className="h-8 w-full max-w-sm text-sm"
           />
         )}
@@ -359,7 +361,7 @@ export function ScriptsPanel() {
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
             <FileCode2 className="size-8 text-muted-foreground/50" />
             <div className="space-y-1">
-              <p className="text-sm font-medium">还没有脚本</p>
+              <p className="text-sm font-medium">{tr('还没有脚本')}</p>
               <p className="text-xs text-muted-foreground">
                 把常用的命令存成脚本，之后选一台主机直接跑。
               </p>
@@ -424,7 +426,7 @@ export function ScriptsPanel() {
                   {viewGroups.length > 0 && (
                     <div className="flex h-8 items-center gap-1.5 px-2.5 text-xs font-medium text-muted-foreground">
                       <Folder className="size-3.5 shrink-0 opacity-60" />
-                      <span className="min-w-0 flex-1 truncate">未分组</span>
+                      <span className="min-w-0 flex-1 truncate">{tr('未分组')}</span>
                       <span className="shrink-0 tabular-nums">{viewUngrouped.length}</span>
                     </div>
                   )}
@@ -470,7 +472,7 @@ export function ScriptsPanel() {
             variant="muted"
             autoFocus
             value={groupEdit?.name ?? ''}
-            placeholder="分组名称，如：部署脚本"
+            placeholder={tr('分组名称，如：部署脚本')}
             onChange={(e) => setGroupEdit((g) => (g ? { ...g, name: e.target.value } : g))}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void submitGroupEdit()
@@ -499,7 +501,7 @@ export function ScriptsPanel() {
       >
         <DialogContent className="sm:max-w-[440px]">
           <DialogHeader>
-            <DialogTitle>删除分组？</DialogTitle>
+            <DialogTitle>{tr('删除分组？')}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
             「{pendingGroupDelete?.name}」将被删除
@@ -533,7 +535,7 @@ export function ScriptsPanel() {
       {/* 删除脚本 */}
       <ConfirmDeleteDialog
         open={pendingDelete !== null}
-        title="删除脚本？"
+        title={tr('删除脚本？')}
         description={
           pendingDelete ? `「${pendingDelete.name}」将被永久删除，该操作不可撤销。` : ''
         }
@@ -573,6 +575,7 @@ function GroupRow({
   onDropScript: DropScript
   onDropGroup: DropGroup
 }) {
+  const tr = useT()
   const [{ isDragging }, drag] = useDrag<DragItem, void, { isDragging: boolean }>(
     () => ({
       type: DND_GROUP,
@@ -615,10 +618,10 @@ function GroupRow({
           <Folder className="size-3.5 shrink-0 opacity-70" />
           <span className="min-w-0 flex-1 truncate">{group.name}</span>
           <span className="shrink-0 tabular-nums">{count}</span>
-          <IconTip label="在此分组新建脚本">
+          <IconTip label={tr('在此分组新建脚本')}>
             <button
               type="button"
-              aria-label="在此分组新建脚本"
+              aria-label={tr('在此分组新建脚本')}
               className={cn(
                 ROW_ACTION_CLASS,
                 'opacity-0 group-hover/sgrp:opacity-100 max-md:opacity-100'
@@ -680,6 +683,7 @@ function ScriptCard({
   onDropScript: DropScript
   onDropGroup: DropGroup
 }) {
+  const tr = useT()
   const [{ isDragging }, drag] = useDrag<DragItem, void, { isDragging: boolean }>(
     () => ({
       type: DND_SCRIPT,
@@ -720,10 +724,10 @@ function ScriptCard({
           <div className="flex items-center gap-1.5">
             <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate text-sm font-medium">{script.name}</span>
-            <IconTip label="运行脚本">
+            <IconTip label={tr('运行脚本')}>
               <button
                 type="button"
-                aria-label="运行脚本"
+                aria-label={tr('运行脚本')}
                 className={cn(
                   ROW_ACTION_CLASS,
                   'shrink-0 opacity-0 group-hover/scr:opacity-100 max-md:opacity-100'

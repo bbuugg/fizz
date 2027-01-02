@@ -54,6 +54,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronLeft, ChevronRight, Copy, Download, Maximize, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from "cn"
+import { useT } from "@fizz/agent-kit/shared/lib/language"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -116,6 +117,7 @@ type Gesture =
     }
 
 export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy, navigation }: ImageViewerProps) {
+  const tr = useT()
   /** 仅用于工具条上的百分比与按钮禁用态；手势期间涨幅直接写 DOM，不回 React */
   const [scale, setScale] = useState(1)
   /** 复制图片往返期间禁掉菜单项，免得连点叠出多次写入 */
@@ -369,7 +371,7 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy, 
           ref={overlayRef}
           role="dialog"
           aria-modal="true"
-          aria-label="图片预览"
+          aria-label={tr('图片预览')}
           onClick={onClickOverlay}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -478,40 +480,40 @@ export function ImageViewer({ src, alt, open, onOpenChange, onDownload, onCopy, 
             >
               {/* 复用发送钮 / 引用浮层的玻璃材质；动画留在外层，按钮不再各铺实色底。 */}
               <LiquidGlassSurface className="flex items-center gap-0.5 px-1.5 py-1 text-foreground">
-                <button type="button" title="缩小" aria-label="缩小" className={TOOLBAR_BTN} onClick={zoomOut} disabled={scale <= MIN_SCALE}>
+                <button type="button" title={tr('缩小')} aria-label={tr('缩小')} className={TOOLBAR_BTN} onClick={zoomOut} disabled={scale <= MIN_SCALE}>
                   <ZoomOut className="size-4" />
                 </button>
                 <span ref={percentRef} className="w-12 text-center text-xs tabular-nums text-foreground">
                   {Math.round(scale * 100)}%
                 </span>
-                <button type="button" title="放大" aria-label="放大" className={TOOLBAR_BTN} onClick={zoomIn} disabled={scale >= MAX_SCALE}>
+                <button type="button" title={tr('放大')} aria-label={tr('放大')} className={TOOLBAR_BTN} onClick={zoomIn} disabled={scale >= MAX_SCALE}>
                   <ZoomIn className="size-4" />
                 </button>
 
                 <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
 
-                <button type="button" title="向左旋转" aria-label="向左旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(-ROTATE_STEP)}>
+                <button type="button" title={tr('向左旋转')} aria-label={tr('向左旋转')} className={TOOLBAR_BTN} onClick={() => rotateBy(-ROTATE_STEP)}>
                   <RotateCcw className="size-4" />
                 </button>
-                <button type="button" title="向右旋转" aria-label="向右旋转" className={TOOLBAR_BTN} onClick={() => rotateBy(ROTATE_STEP)}>
+                <button type="button" title={tr('向右旋转')} aria-label={tr('向右旋转')} className={TOOLBAR_BTN} onClick={() => rotateBy(ROTATE_STEP)}>
                   <RotateCw className="size-4" />
                 </button>
 
                 <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
 
-                <button type="button" title="重置（适应窗口）" aria-label="重置" className={TOOLBAR_BTN} onClick={reset}>
+                <button type="button" title={tr('重置（适应窗口）')} aria-label={tr('重置')} className={TOOLBAR_BTN} onClick={reset}>
                   <Maximize className="size-4" />
                 </button>
 
                 {onDownload && (
-                  <button type="button" title="下载" aria-label="下载" className={TOOLBAR_BTN} onClick={onDownload}>
+                  <button type="button" title={tr('下载')} aria-label={tr('下载')} className={TOOLBAR_BTN} onClick={onDownload}>
                     <Download className="size-4" />
                   </button>
                 )}
 
                 <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-foreground/15" />
 
-                <button type="button" title="关闭" aria-label="关闭" className={TOOLBAR_BTN} onClick={() => onOpenChange(false)}>
+                <button type="button" title={tr('关闭')} aria-label={tr('关闭')} className={TOOLBAR_BTN} onClick={() => onOpenChange(false)}>
                   <X className="size-4" />
                 </button>
               </LiquidGlassSurface>

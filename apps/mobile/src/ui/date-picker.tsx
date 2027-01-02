@@ -9,6 +9,7 @@
 import * as React from "react"
 import { Calendar as CalendarIcon } from "lucide-react"
 import { zhCN } from "react-day-picker/locale"
+import { useT } from "@fizz/agent-kit/shared/lib/language"
 import { cn } from "cn"
 import { Button } from "./button"
 import { Calendar } from "./calendar"
@@ -39,15 +40,17 @@ export interface DatePickerProps {
 export function DatePicker({
   value,
   onChange,
-  placeholder = "选择日期",
+  placeholder,
   id,
   ariaLabel,
   disabled,
   className,
   locale = zhCN
 }: DatePickerProps) {
+  const tr = useT()
   const [open, setOpen] = React.useState(false)
   const selected = value ?? undefined
+  const placeholderText = placeholder ?? tr('选择日期')
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -65,7 +68,7 @@ export function DatePicker({
           )}
         >
           <CalendarIcon className="size-4 shrink-0" />
-          {selected ? formatDate(selected) : placeholder}
+          {selected ? formatDate(selected) : placeholderText}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto gap-0 p-0">
@@ -92,7 +95,7 @@ export function DatePicker({
                 setOpen(false)
               }}
             >
-              清除
+              {tr('清除')}
             </Button>
           </div>
         )}

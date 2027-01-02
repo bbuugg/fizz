@@ -20,6 +20,7 @@ import {
   DrawerTitle,
 } from '@fizz/ui/drawer'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
+import { useT } from '@fizz/agent-kit/shared/lib/language'
 
 /**
  * 「桌面式居中弹窗」的判据：`min-width: 640px` 就是 Tailwind 的 `sm`（调用方的宽度类
@@ -84,6 +85,7 @@ export function SheetContent({
 }: React.ComponentProps<typeof DrawerContentPrimitive> & {
   showCloseButton?: boolean
 }) {
+  const tr = useT()
   return (
     <DrawerContentPrimitive
       data-mobile-dialog=""
@@ -107,7 +109,7 @@ export function SheetContent({
             variant="ghost"
             size="icon-sm"
             className="absolute top-3 right-3"
-            aria-label="关闭"
+            aria-label={tr('关闭')}
           >
             <X />
           </Button>
