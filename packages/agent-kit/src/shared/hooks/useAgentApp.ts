@@ -499,6 +499,8 @@ export function agentAppFrom(s: AgentStore, conversationId: string | null, tabKe
     /** 模型请求自动重试次数（0 = 不限制）与设置动作 */
     maxRetries: s.maxRetries,
     setMaxRetries: s.setMaxRetries,
+    subagentMaxRetries: s.subagentMaxRetries,
+    setSubagentMaxRetries: s.setSubagentMaxRetries,
     /** 同一批工具调用的并发上限（1 = 串行）与设置动作 */
     toolCallConcurrency: s.toolCallConcurrency,
     setToolCallConcurrency: s.setToolCallConcurrency,

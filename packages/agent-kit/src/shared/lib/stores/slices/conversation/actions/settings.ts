@@ -10,6 +10,7 @@ import {
   loadCompactionMaxOutputTokens,
   loadPluginRpcTimeoutSec,
   loadSubagentIdleTimeoutSec,
+  loadSubagentMaxRetries,
   saveCompactionMaxOutputTokens,
   saveBackgroundHardTimeout,
   saveConfirmTimeout,
@@ -18,6 +19,7 @@ import {
   savePluginRpcTimeoutSec,
   saveSandboxMode,
   saveSubagentIdleTimeoutSec,
+  saveSubagentMaxRetries,
   saveToolCallConcurrency,
 } from "../storage";
 import type { ConvInternals } from "../internals/context";
@@ -33,6 +35,7 @@ export function createSettingsActions(
   | "setConfirmTimeoutMin"
   | "setBackgroundHardTimeoutMin"
   | "setMaxRetries"
+  | "setSubagentMaxRetries"
   | "setToolCallConcurrency"
    | "setMaxSteps"
   | "setCompactionMaxOutputTokens"
@@ -116,6 +119,10 @@ export function createSettingsActions(
       const next = Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
       saveMaxRetries(next);
       set({ maxRetries: next });
+    },
+    setSubagentMaxRetries: (value) => {
+      saveSubagentMaxRetries(value);
+      set({ subagentMaxRetries: loadSubagentMaxRetries() });
     },
     setToolCallConcurrency: (value) => {
       const next = resolveToolCallConcurrency(value);

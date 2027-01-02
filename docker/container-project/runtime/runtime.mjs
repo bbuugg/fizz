@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, re
 import { lstat, open, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { z } from "zod";
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, promises, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, promises, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -2635,6 +2635,16 @@ init_context$1();
 init_src$1();
 init_model_messages();
 /**
+* 平台默认登录 shell：Windows 跟 COMSPEC（cmd.exe），POSIX 跟 $SHELL（兜底 bash）。
+*
+* 这是**改造前** `pty.ts` 的判定，原样保留 —— 探测不出来（或用户没选）时走它，
+* 保证「默认终端」的行为与加这个功能之前完全一致。
+*/
+function defaultShell() {
+	if (process.platform === "win32") return process.env.COMSPEC ?? "cmd.exe";
+	return process.env.SHELL && existsSync(process.env.SHELL) ? process.env.SHELL : "/bin/bash";
+}
+/**
 * 是不是一个真实存在的**文件**（目录同名的要排除掉，spawn 它只会报错）。
 *
 * ⚠️ Store 版应用（如商店装的 pwsh.exe / winget.exe）的「应用执行别名」是
@@ -2716,6 +2726,129 @@ function findPwsh() {
 	]) ?? findInPath("pwsh");
 }
 /**
+* Windows：只认「官方安装器会落到的固定位置 + PATH」。
+*
+* 顺序 = 展示顺序：PowerShell 7 在最前（现在最常用），cmd 排第三但它是**默认**
+* （`defaultId` 另算，不靠数组下标）。
+*/
+function detectWindows() {
+	const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
+	const shells = [];
+	const pwsh = findPwsh();
+	if (pwsh) shells.push({
+		id: "pwsh",
+		name: "PowerShell 7",
+		command: pwsh
+	});
+	const powershell = firstExisting([join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")]) ?? findInPath("powershell.exe");
+	if (powershell) shells.push({
+		id: "powershell",
+		name: "PowerShell",
+		command: powershell
+	});
+	const comspec = process.env.COMSPEC;
+	const cmd = (comspec && isFile(comspec) ? comspec : null) ?? firstExisting([join(systemRoot, "System32", "cmd.exe")]) ?? findInPath("cmd.exe");
+	if (cmd) shells.push({
+		id: "cmd",
+		name: "CMD",
+		command: cmd
+	});
+	const wsl = firstExisting([join(systemRoot, "System32", "wsl.exe")]) ?? findInPath("wsl.exe");
+	if (wsl) shells.push({
+		id: "wsl",
+		name: "WSL",
+		command: wsl
+	});
+	const gitBash = gitBashPath();
+	if (gitBash) shells.push({
+		id: "gitbash",
+		name: "Git Bash",
+		command: gitBash,
+		args: ["--login", "-i"]
+	});
+	const nu = findInPath("nu.exe");
+	if (nu) shells.push({
+		id: "nu",
+		name: "Nushell",
+		command: nu
+	});
+	return {
+		shells,
+		defaultId: shells.some((s) => s.id === "cmd") ? "cmd" : shells[0]?.id ?? "cmd",
+		platform: "win32"
+	};
+}
+/** shell 名的展示形态（POSIX 下就是可执行文件名，只把大小写规范化） */
+var POSIX_NAMES = {
+	bash: "Bash",
+	zsh: "Zsh",
+	fish: "Fish",
+	sh: "sh",
+	dash: "dash",
+	ksh: "KornShell",
+	tcsh: "tcsh",
+	csh: "csh"
+};
+/** POSIX：$SHELL 优先，再读 /etc/shells 补全，最后用 PATH 兜底 */
+function detectPosix() {
+	const shells = [];
+	const seen = /* @__PURE__ */ new Set();
+	const push = (command) => {
+		const base = command.split(/[\\/]/).pop() ?? command;
+		if (!base || seen.has(base)) return;
+		seen.add(base);
+		shells.push({
+			id: base,
+			name: POSIX_NAMES[base] ?? base,
+			command
+		});
+	};
+	const envShell = process.env.SHELL;
+	if (envShell && isFile(envShell)) push(envShell);
+	try {
+		for (const raw of readFileSync("/etc/shells", "utf8").split("\n")) {
+			const line = raw.trim();
+			if (!line || line.startsWith("#")) continue;
+			if (isFile(line)) push(line);
+		}
+	} catch {}
+	for (const name of [
+		"bash",
+		"zsh",
+		"fish",
+		"sh"
+	]) {
+		const found = findInPath(name);
+		if (found) push(found);
+	}
+	const preferred = envShell ? envShell.split(/[\\/]/).pop() ?? "" : "";
+	return {
+		shells,
+		defaultId: (preferred && seen.has(preferred) ? preferred : null) ?? (seen.has("bash") ? "bash" : shells[0]?.id ?? "bash"),
+		platform: "other"
+	};
+}
+/**
+* 列出这台机器上可用的 shell。
+*
+* 一个都没探到（极端精简的环境）时，把平台默认塞回去当唯一一项 ——
+* 宁可列表里有个「默认」也不能是空的，否则终端面板的选择器无从渲染。
+*/
+function detectShells() {
+	const result = process.platform === "win32" ? detectWindows() : detectPosix();
+	if (result.shells.length > 0) return result;
+	const command = defaultShell();
+	return {
+		shells: [{
+			id: "default",
+			name: command.split(/[\\/]/).pop() ?? command,
+			command
+		}],
+		defaultId: "default",
+		platform: process.platform === "win32" ? "win32" : "other"
+	};
+}
+/**
 * Agent 的 `run_command` 工具这类**一次性命令执行**该用哪个 shell（只返回可执行文件路径，参数由调用方拼）。
 *
 * Windows 上优先 PowerShell 7（`pwsh`）：同一套语法但启动更快、UTF-8 默认行为更少坑；
@@ -2745,26 +2878,63 @@ function gitBashPath() {
 		join(localAppData, "Programs", "Git", "bin", "bash.exe")
 	]) ?? findInPath("bash.exe");
 }
+/** 可执行文件名（兼容 Windows 反斜杠路径，不依赖 path 平台判定） */
+function executableBase(command) {
+	return (command.split(/[\\/]/).pop() ?? "").toLowerCase();
+}
+/** 按检测到的 ShellProfile 判断该用哪种参数形状（id 或可执行文件名都能认） */
+function shellKindOf(profile) {
+	const base = executableBase(profile.command);
+	const id = profile.id.toLowerCase();
+	if (id === "pwsh" || id === "powershell" || base === "pwsh" || base === "powershell.exe" || base === "pwsh.exe") return "powershell";
+	if (id === "cmd" || base === "cmd" || base === "cmd.exe") return "cmd";
+	if (id === "gitbash") return "gitbash";
+	if (id === "wsl" || base === "wsl" || base === "wsl.exe") return "wsl";
+	if (id === "nu" || base === "nu" || base === "nu.exe") return "nu";
+	if (id === "fish" || base === "fish") return "fish";
+	if (id === "csh" || id === "tcsh" || base === "csh" || base === "tcsh") return "csh";
+	return "posix";
+}
 /**
-* Agent 的 `run_command` 工具这类**一次性命令执行**该用哪个 shell（只返回可执行文件路径，参数由调用方拼）。
+* 按用户偏好（`fizz.web.commandShell`）解析 Agent 的 `run_command` 该用哪个 shell。
 *
-* Windows 上**优先 Git Bash**（拿到 POSIX 工具链，与主流编码代理一致）；没有 Git Bash 才退回
-* PowerShell 7（`pwsh`，启动更快、UTF-8 默认行为更少坑），再没装就退到系统自带的 5.1。
-* 传 `{ noMsys: true }`（命令要进沙箱时）则跳过 Git Bash —— MSYS2 在限制性令牌下起不来。
-* POSIX 恒为 `/bin/bash`。
+* - `auto`：沿用平台默认（Windows 优先 Git Bash，没装才 PowerShell；POSIX 恒 bash）；
+* - 其余值是**检测到的 shell id**（与终端选择同一份 `detectShells()` 清单）：执行该
+*   profile 对应的可执行文件并按 shell 家族选参数形状；选中的 shell 已不可用时回落 auto；
+* - **Windows 开启命令沙箱时一律强制 PowerShell，且不接受修改**（MSYS2 / 其它 shell
+*   在限制性令牌下不可靠，统一用 PowerShell 最稳）；
+* - POSIX：按选中的 shell profile 判定参数形状（bash/zsh/sh 等 `-lc`、fish、csh）。
 *
-* ⚠️ 与 `resolveShell()` 的关键区别：**这里不做「认不出来就回落默认」**；调用方用的是
-* 对应 shell 的参数形状（`-lc` 或 PowerShell 的 `-Command`），回落成 `cmd.exe` 会直接跑不起来，
-* 而 `powershell.exe` 与 `bash.exe`（随 Git 安装）都一定存在。**也不看用户选的终端 shell** ——
-* 那是交互式终端的选择，与 agent 跑命令用什么是两件事。
+* 工具层（shellNote 提示词）与执行层（resolveShellSpawn）共用这一份判定，别各写一份。
 */
-function commandShellPath(options = {}) {
-	if (process.platform !== "win32") return "/bin/bash";
-	if (options.noMsys !== true) {
-		const bash = gitBashPath();
-		if (bash !== null) return bash;
+function resolveAgentShell(shell = "auto", options = {}) {
+	const detected = detectShells();
+	const isWin = detected.platform === "win32";
+	const powershellProfile = () => {
+		return {
+			kind: "powershell",
+			command: detected.shells.find((s) => s.id === "pwsh")?.command ?? findPwsh() ?? detected.shells.find((s) => s.id === "powershell")?.command ?? "powershell.exe"
+		};
+	};
+	if (isWin && options.sandboxed === true) return powershellProfile();
+	const wanted = shell && shell !== "auto" ? shell : null;
+	if (wanted) {
+		const profile = detected.shells.find((s) => s.id === wanted);
+		if (profile) return {
+			kind: shellKindOf(profile),
+			command: profile.command
+		};
 	}
-	return findPwsh() ?? "powershell.exe";
+	if (!isWin) return {
+		kind: "posix",
+		command: detected.shells.find((s) => s.id === "bash")?.command ?? "/bin/bash"
+	};
+	const gitbash = detected.shells.find((s) => s.id === "gitbash")?.command ?? gitBashPath();
+	if (gitbash) return {
+		kind: "gitbash",
+		command: gitbash
+	};
+	return powershellProfile();
 }
 // packages/workspace/src/workspace.ts
 /**
@@ -3279,7 +3449,13 @@ async function resolveRgPath() {
 	cached = findOnPath(process.platform === "win32" ? "rg.exe" : "rg");
 	return cached;
 }
-/** 跑一次 rg；`--json` 的 stdout 可能很大，这里只按需要收集（调用方给上限） */
+/**
+* 跑一次 rg；`--json` 的 stdout 可能很大，这里只按需要收集（调用方给上限）。
+*
+* `cwd` **必须是目录**：grep / glob 的搜索起点可以是一个文件（工具文档明确允许），
+* 把它当 cwd 时 `spawn` 会直接报 `ENOTDIR`（模型一传文件路径就失败）。搜索目标本身
+* 已经在 argv 的 `-- <start>` 里，所以这里统一把 cwd 落在工作区根。
+*/
 function runRg(bin, args, cwd, signal) {
 	return new Promise((resolve, reject) => {
 		const child = spawn(bin, args, {
@@ -3329,7 +3505,7 @@ function buildSearchArgs(opts) {
 async function ripgrepSearch(opts) {
 	const bin = await resolveRgPath();
 	if (!bin) return null;
-	const run = await runRg(bin, buildSearchArgs(opts), opts.start, opts.signal);
+	const run = await runRg(bin, buildSearchArgs(opts), opts.root, opts.signal);
 	if (run.code === 1) return [];
 	if (run.code !== 0) throw new Error(`ripgrep failed: ${run.stderr.trim() || `exit ${run.code}`}`);
 	const byFile = /* @__PURE__ */ new Map();
@@ -3384,7 +3560,7 @@ function buildFindArgs(opts) {
 async function ripgrepFind(opts) {
 	const bin = await resolveRgPath();
 	if (!bin) return null;
-	const run = await runRg(bin, buildFindArgs(opts), opts.start, opts.signal);
+	const run = await runRg(bin, buildFindArgs(opts), opts.root, opts.signal);
 	if (run.code === 1) return [];
 	if (run.code !== 0) throw new Error(`ripgrep failed: ${run.stderr.trim() || `exit ${run.code}`}`);
 	const out = [];
@@ -4073,22 +4249,34 @@ function resolveShellSpawn(command, options = {}) {
 	* （cygheap 改自己令牌的 DefaultDacl 被拒 → `couldn't create signal pipe, Win32 error 5`），
 	* cmd / pwsh 同沙箱正常。不换 shell 的话沙箱开着时一条命令都跑不了。
 	*/
-	const noMsys = options.sandboxed === true;
-	const bashPath = isWin && !noMsys ? gitBashPath() : null;
-	const useBash = !isWin || Boolean(bashPath);
-	const shellCmd = isWin ? bashPath ?? commandShellPath({ noMsys }) : "/bin/bash";
-	const shellArgs = isWin ? useBash ? ["-lc", command] : [
+	const resolved = resolveAgentShell(options.shell ?? "auto", { sandboxed: options.sandboxed === true });
+	const shellCmd = resolved.command;
+	const shellArgs = resolved.kind === "powershell" ? [
 		"-NoLogo",
 		"-NoProfile",
 		"-NonInteractive",
 		"-Command",
 		`[Console]::OutputEncoding=[Text.Encoding]::UTF8;$OutputEncoding=[Text.Encoding]::UTF8;${command}`
-	] : ["-lc", command];
+	] : resolved.kind === "cmd" ? [
+		"/d",
+		"/s",
+		"/c",
+		command
+	] : resolved.kind === "nu" ? ["-c", command] : resolved.kind === "wsl" ? [
+		"-e",
+		"bash",
+		"-lc",
+		command
+	] : resolved.kind === "fish" ? [
+		"-l",
+		"-c",
+		command
+	] : resolved.kind === "csh" ? ["-c", command] : ["-lc", command];
 	const env = {
 		...process.env,
 		GIT_TERMINAL_PROMPT: "0"
 	};
-	if (isWin && useBash) env.PATH = `${join(dirname(bashPath), "..", "usr", "bin")};${process.env.PATH ?? ""}`;
+	if (resolved.kind === "gitbash") env.PATH = `${join(dirname(shellCmd), "..", "usr", "bin")};${process.env.PATH ?? ""}`;
 	return {
 		shellCmd,
 		shellArgs,
@@ -4105,7 +4293,10 @@ async function localExec(command, cwd, opts) {
 		reason: "aborted",
 		truncated: false
 	};
-	const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, { sandboxed: opts.sandbox !== void 0 });
+	const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, {
+		sandboxed: opts.sandbox !== void 0,
+		...opts.shell ? { shell: opts.shell } : {}
+	});
 	const timeoutMs = opts.timeoutMs ?? 12e4;
 	const maxBytes = opts.maxBytes ?? 4e6;
 	/**
@@ -4596,7 +4787,10 @@ function clipToBudget(text, max = SUMMARY_BODY_CHARS) {
 * 超时转后台、手动转后台都走这条同一个进程句柄，避免另起一份 spawn 造成进程泄漏。
 */
 async function startManagedCommand(command, cwd, opts = {}) {
-	const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, { sandboxed: opts.sandbox !== void 0 });
+	const { shellCmd, shellArgs, env, isWin } = resolveShellSpawn(command, {
+		sandboxed: opts.sandbox !== void 0,
+		...opts.shell ? { shell: opts.shell } : {}
+	});
 	const maxBytes = opts.maxBytes ?? 4e6;
 	const startedAt = Date.now();
 	let listener = opts.onOutput;
@@ -4918,14 +5112,16 @@ function buildAgentTools(root, opts) {
 	const currentMode = () => opts.getPermissionMode?.() ?? opts.permissionMode;
 	const backend = opts.backend ?? createLocalBackend(root);
 	const sandboxPolicy = resolveCommandSandbox(opts.sandboxMode, backend);
-	const isWin = process.platform === "win32";
 	/**
 	* 沙箱开着的 Windows 用不了 Git Bash（MSYS2 在限制性令牌下起不来，后端已换成 PowerShell）。
 	* 提示词必须跟着换，否则模型照旧写 `ls | grep` 然后一条条失败。
+	*
+	* 实际 shell 走 `resolveAgentShell`（与执行层同一份判定）：用户显式选了 PowerShell /
+	* CMD 时这里也要如实描述，不能还用「检测到没检测到 Git Bash」来猜。
 	*/
-	const winSandboxShell = isWin && backend.kind === "local" && sandboxPolicy !== void 0;
-	const bashPath = isWin && !winSandboxShell ? gitBashPath() : null;
-	const shellNote = backend.kind === "remote" ? "Commands run in a POSIX shell (bash/sh) on the remote Linux host: ls / grep / sed / find / cat, pipes, and Unix syntax are available; paths are absolute paths on that host." : isWin ? bashPath ? "Commands run in Git Bash (POSIX): you can use ls / grep / sed / find / cat, pipes, and Unix syntax. For Windows paths prefer C:/xxx or /c/xxx." : winSandboxShell ? "Commands run in PowerShell (Git Bash cannot start inside the file sandbox, so PowerShell is the only option): use Get-ChildItem / Get-Content / Select-String / Copy-Item and pipes; do not use ls / grep / sed / awk / cat, `&&`, or `2>/dev/null`; chain steps with `;` and write paths as C:/xxx." : "Commands run in PowerShell (Git Bash not detected)." : "Commands run in bash.";
+	const winSandboxShell = process.platform === "win32" && backend.kind === "local" && sandboxPolicy !== void 0;
+	const resolvedShell = resolveAgentShell(opts.commandShell ?? "auto", { sandboxed: winSandboxShell });
+	const shellNote = backend.kind === "remote" ? "Commands run in a POSIX shell (bash/sh) on the remote Linux host: ls / grep / sed / find / cat, pipes, and Unix syntax are available; paths are absolute paths on that host." : resolvedShell.kind === "powershell" ? winSandboxShell ? "Commands run in PowerShell (the Windows file sandbox forces PowerShell): use Get-ChildItem / Get-Content / Select-String / Copy-Item and pipes; do not use ls / grep / sed / awk / cat, `&&`, or `2>/dev/null`; chain steps with `;` and write paths as C:/xxx." : "Commands run in PowerShell: use Get-ChildItem / Get-Content / Select-String / Copy-Item and pipes; do not use ls / grep / sed / awk / cat, `&&`, or `2>/dev/null`; chain steps with `;` and write paths as C:/xxx." : resolvedShell.kind === "gitbash" ? "Commands run in Git Bash (POSIX): you can use ls / grep / sed / find / cat, pipes, and Unix syntax. For Windows paths prefer C:/xxx or /c/xxx." : resolvedShell.kind === "cmd" ? "Commands run in CMD (Windows Command Prompt): use dir / type / findstr / copy / del and pipes; do not use ls / grep / sed / awk / cat or PowerShell cmdlets; chain steps with `&&` or `&`; write paths as C:/xxx or C:\\xxx." : resolvedShell.kind === "wsl" ? "Commands run in WSL (Linux environment): use POSIX syntax (ls / grep / sed / cat, pipes, `&&`). The working directory is translated from the Windows workspace path, so prefer workspace-relative paths." : resolvedShell.kind === "nu" ? "Commands run in Nushell: use Nushell syntax and pipelines; POSIX commands / utilities may be unavailable." : "Commands run in a POSIX shell (bash/sh/zsh/fish): ls / grep / sed / find / cat, pipes, and Unix syntax are available.";
 	/**
 	* 沙箱提示：模型不会自己意识到「批准了也不等于能写系统目录」。不说清的话，
 	* 它会把内核的 permission denied 当成命令写错，换个写法反复重试。
@@ -5302,6 +5498,7 @@ function buildAgentTools(root, opts) {
 						managed = await startManagedCommand(command, execDir, {
 							signal: ctrl.signal,
 							...callSandbox ? { sandbox: callSandbox } : {},
+							...opts.commandShell ? { shell: opts.commandShell } : {},
 							onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk)
 						});
 						const started = managed;
@@ -5335,7 +5532,8 @@ function buildAgentTools(root, opts) {
 						timeoutMs: t,
 						signal: ctrl.signal,
 						onOutput: (stream, chunk) => opts.onCommandOutput?.(toolCallId, stream, chunk),
-						...callSandbox ? { sandbox: callSandbox } : {}
+						...callSandbox ? { sandbox: callSandbox } : {},
+						...opts.commandShell ? { shell: opts.commandShell } : {}
 					});
 					return await formatShellOutput(backend, command, result, t);
 				} finally {
@@ -8565,9 +8763,11 @@ var init_prefs = __esmMin((() => {
 	PREF_KEYS = [
 		"fizz.web.permissionMode",
 		"fizz.web.sandboxMode",
+		"fizz.web.commandShell",
 		"fizz.web.confirmTimeout",
 		"fizz.web.backgroundHardTimeout",
 		"fizz.web.maxRetries",
+		"fizz.web.subagentMaxRetries",
 		"fizz.web.maxSteps",
 		"fizz.web.loopGuard",
 		"fizz.web.toolCallConcurrency",
@@ -8996,6 +9196,7 @@ var init_common = __esmMin((() => {
 		"运行日志": "Runtime logs",
 		"本机引擎未提供连接凭据": "The local engine did not provide connection credentials",
 		"首次打开会解压 APK 内的 Linux 和 Node 环境，无需电脑、服务器或 Termux。模型服务仍需要网络。": "On first launch, Linux and Node are extracted from the APK. No computer, server or Termux is required. Model services still need a network connection.",
+		"首页": "Home",
 		"设置": "Settings",
 		"关闭": "Close",
 		"展开侧栏": "Expand sidebar",
@@ -9302,7 +9503,7 @@ var init_common = __esmMin((() => {
 		"当前环境无法播放音效。": "Sound playback is unavailable here.",
 		"安卓后台提醒的音色和音量由系统通知设置控制。": "Android notification settings control the sound and volume of background alerts.",
 		"后台走系统通知，前台走应用内提示。": "Background uses system notifications; foreground uses in-app toasts.",
-		" 安卓端为本地通知，App 被系统清理后收不到。": " On Android these are local notifications; they cannot arrive after the app is killed by the system.",
+		"安卓端为本地通知，App 被系统清理后收不到。": "On Android these are local notifications; they cannot arrive after the app is killed by the system.",
 		"已开启（前台为应用内提示）": "Enabled (foreground shows in-app prompts)",
 		"已被关闭，页面无法再申请。请到 系统设置 → 应用 → Fizz → 通知 允许；在此之前只有前台提示。": "Permission is off and the page cannot ask again. Allow it in System settings → Apps → Fizz → Notifications; until then only foreground prompts work.",
 		"已被浏览器拒绝，页面无法再申请。请在站点设置里把「通知」改为允许并刷新；在此之前只有前台提示。": "Denied by the browser and the page cannot ask again. Allow “Notifications” in site settings and reload; until then only foreground prompts work.",
@@ -9361,7 +9562,234 @@ var init_common = __esmMin((() => {
 		"脚本 · 管理可复用的命令（按分组整理，选任意主机运行）": "Scripts · Manage reusable commands (grouped; run on any host)",
 		"设置 · 模型 / 智能体 / 工具与技能 / 外观 / 快捷键": "Settings · Models / Agents / Tools & skills / Appearance / Shortcuts",
 		"返回上一级": "Back one level",
-		"关闭插件页面": "Close plugin page"
+		"关闭插件页面": "Close plugin page",
+		"打开项目": "Open project",
+		"取消任务": "Cancel task",
+		"远端目录，如 /root": "Remote directory, e.g. /root",
+		"关闭命令历史": "Close command history",
+		"切换助手会话": "Switch assistant session",
+		"删除这段会话": "Delete this session",
+		"收起助手面板": "Collapse assistant panel",
+		"删除这段会话？": "Delete this session?",
+		"放弃未保存的修改？": "Discard unsaved changes?",
+		"子文件夹": "Subfolder",
+		"如 notes.md": "e.g. notes.md",
+		"回到文件": "Back to files",
+		"跳转路径": "Jump to path",
+		"目标目录": "Target directory",
+		"输入远端绝对路径，如 /var/www": "Enter a remote absolute path, e.g. /var/www",
+		"新建隧道": "New tunnel",
+		"删除隧道？": "Delete tunnel?",
+		"选择承载隧道的 SSH 主机": "Choose an SSH host for this tunnel",
+		"例如：内网 PostgreSQL": "e.g. internal PostgreSQL",
+		"选择脚本": "Choose script",
+		"选择主机": "Choose host",
+		"HTML 预览": "HTML preview",
+		"脚本名称，如：重启服务": "Script name, e.g. restart-service",
+		"一句话说明它做什么": "One-line description of what it does",
+		"在根目录新建文件": "New file in root",
+		"新建临时文件": "New temporary file",
+		"在根目录新建文件夹": "New folder in root",
+		"粘贴到根目录": "Paste to root",
+		"新建脚本": "New script",
+		"搜索脚本（名称 / 描述 / 正文）…": "Search scripts (name / description / body)…",
+		"分组名称，如：部署脚本": "Group name, e.g. deployment-scripts",
+		"删除脚本？": "Delete script?",
+		"在此分组新建脚本": "New script in this group",
+		"主目录": "Home",
+		"这台电脑 / 常用位置": "This PC / common locations",
+		"这台电脑": "This PC",
+		"上传文件（可多选）": "Upload file (multiple allowed)",
+		"上传文件 / 文件夹": "Upload file / folder",
+		"上传文件或文件夹": "Upload file or folder",
+		"格式化": "Format",
+		"搜索日志…": "Search logs…",
+		"清空应用日志？": "Clear app logs?",
+		"内存缓冲与落盘的日志文件都会被清空，且不可恢复。": "In-memory buffers and on-disk log files will be cleared and cannot be recovered.",
+		"小时": "Hour",
+		"选择颜色": "Choose color",
+		"图片预览": "Image preview",
+		"向左旋转": "Rotate left",
+		"向右旋转": "Rotate right",
+		"重置（适应窗口）": "Reset (fit to window)",
+		"重置": "Reset",
+		" 强制推送会覆盖远端分支历史，请确认不会影响他人。": " Force-pushing overwrites remote branch history; make sure it will not affect others.",
+		"API 不可用": "API unavailable",
+		"上一页": "Previous page",
+		"上下文窗口只读展示；要改名称 / 窗口 / 能力去编辑模型。": "The context window is read-only; edit the model to change its name, window, or capabilities.",
+		"上传文件夹": "Upload folder",
+		"上安装 git，再重启服务。": " then restart the service.",
+		"上方向键": "Up arrow key",
+		"下一页": "Next page",
+		"下方向键": "Down arrow key",
+		"不限制": "Unlimited",
+		"主导航": "Main navigation",
+		"主机类型": "Host type",
+		"优先使用已配置的服务端识别，其次浏览器识别。": "Prefers configured server-side recognition, then falls back to browser recognition.",
+		"会删掉这份 headless shell（约 150MB）。卸载期间先关掉所有浏览器会话；之后浏览器工具与网页截图不再挂出来，网页抓取只剩不需要浏览器的 fetch 引擎，想再用需要重新下载。": "This deletes the headless shell (~150 MB). Close all browser sessions before uninstalling; afterwards browser tools and web screenshots are no longer available, and web fetching falls back to the fetch engine that does not require a browser. You will need to download it again to use them.",
+		"使用 git push --force 覆盖远端分支历史": "Overwrite remote branch history with git push --force",
+		"例如 fix-login": "e.g. fix-login",
+		"保存位置": "Save location",
+		"保存后立即生效。": "Takes effect immediately after saving.",
+		"修复登录流程": "Fix login flow",
+		"修改时间": "Modified",
+		"停止容器（docker stop，通常几秒）": "Stop container (docker stop, usually a few seconds)",
+		"允许局域网设备访问本机服务": "Allow devices on the LAN to access this service",
+		"兜底模型与空闲超时": "Fallback model and idle timeout",
+		"关闭后重新拖入即可重试": "Close and drag in again to retry",
+		"内存上限（MB）": "Memory limit (MB)",
+		"内存上限（MB，可选）": "Memory limit (MB, optional)",
+		"内置 MCP：在当前会话中搜索消息、分页读取工具记录": "Built-in MCP: search messages and page through tool records in the current conversation",
+		"内置 MCP：检测、安装或卸载内置浏览器运行时": "Built-in MCP: detect, install, or uninstall the built-in browser runtime",
+		"内置位置与额外目录": "Built-in locations and extra directories",
+		"分钟，最长": "minutes, up to",
+		"切换为列表视图": "Switch to list view",
+		"切换为网格视图": "Switch to grid view",
+		"创建后在服务端克隆到项目目录里": "Clone into the project directory on the server after creation",
+		"删除 MCP server": "Delete MCP server",
+		"删除会话？": "Delete conversation?",
+		"删除分组？": "Delete group?",
+		"删除模型配置": "Delete model configuration",
+		"到插件设置里填写凭据。": "Enter credentials in plugin settings.",
+		"加了模型 Agent 才能说话。": "Add a model Agent before using voice.",
+		"卸载": "Uninstall",
+		"压缩": "Compress",
+		"原模型已不可用。": "The original model is no longer available.",
+		"可一次带走多类": "Multiple types can be exported together",
+		"可能刚被删除；返回列表查看当前配置。": "It may have just been deleted; go back to the list to see the current configuration.",
+		"右方向键": "Right arrow key",
+		"同时删除 ACP agent 侧的会话": "Also delete the conversation on the ACP agent side",
+		"向上拆分": "Split up",
+		"向下拆分": "Split down",
+		"向右拆分": "Split right",
+		"向左拆分": "Split left",
+		"命令历史": "Command history",
+		"命令沙箱": "Command sandbox",
+		"回收站": "Trash",
+		"图片输入已关：发送图片会被拒绝；历史里的图片在发给模型时按一行说明省略，PDF 不受影响。": "Image input is off: sending images will be rejected; images in history are replaced with a one-line note when sent to the model. PDFs are unaffected.",
+		"在会话中查找": "Find in conversation",
+		"备注（可选）": "Note (optional)",
+		"外部 Agent 自带工具，浏览器 / MCP 开关对它不生效": "External Agents bring their own tools; browser / MCP toggles do not apply to them",
+		"外部 MCP Server 在输入框上方工具条里按会话启用。": "External MCP servers are enabled per conversation in the toolbar above the input box.",
+		"将当前分支推送到默认远端。": "Push the current branch to the default remote.",
+		"将执行": "Will run",
+		"尚未配置：到插件设置里填写凭据。": "Not configured: enter credentials in plugin settings.",
+		"局域网内其他设备连接的端口号": "Port for other devices on the LAN to connect to",
+		"属主": "Owner",
+		"工作区不可用": "Workspace unavailable",
+		"工具调用已关：不向这个模型下发任何工具（含子智能体派活），只做纯对话。": "Tool calls are off: no tools (including subagent delegation) are sent to this model; plain conversation only.",
+		"左方向键": "Left arrow key",
+		"并排": "Side by side",
+		"强制推送": "Force push",
+		"强制推送？": "Force push?",
+		"当前文件来源不可用": "Current file source unavailable",
+		"当前环境不支持浏览器识别": "Browser recognition is not supported in this environment",
+		"当前目录已有同名文件夹，请换一个名字。": "A folder with this name already exists in the current directory; choose another name.",
+		"当前路径": "Current path",
+		"待生效": "Pending",
+		"思考内容已关：不显示也不落盘模型的思考过程（不影响它内部推理，只影响透传）。": "Reasoning content is off: model thinking is neither displayed nor saved (internal reasoning is unaffected, only streaming to the UI).",
+		"打开源代码管理（Git）面板": "Open Source Control (Git) panel",
+		"技能文件": "Skill files",
+		"技能是包含 SKILL.md 的目录；新装技能后点刷新重新扫描。": "A skill is a directory containing SKILL.md; click refresh to rescan after installing new skills.",
+		"技能详情": "Skill details",
+		"把文件拖进终端，或": "Drag files into the terminal, or",
+		"拆分": "Split",
+		"按标签分组": "Group by tag",
+		"换一个 key：已经拿到旧链接的人立刻打不开": "Rotate the key: anyone with the old link will lose access immediately",
+		"授权与试音": "Authorize and test",
+		"授权后才能看到设备名称；测试麦克风确认能收到声音。": "Grant permission to see device names; test the microphone to confirm audio is received.",
+		"推送当前分支？": "Push current branch?",
+		"描述（可选）": "Description (optional)",
+		"插件注册的模型": "Plugin-registered models",
+		"插件注册的模型在插件设置里修改。": "Models registered by plugins are managed in plugin settings.",
+		"搜索主机": "Search hosts",
+		"放大挂件": "Enlarge widget",
+		"放弃并关闭": "Discard and close",
+		"文件名不能包含路径分隔符，也不能是 . 或 ..": "The file name cannot contain path separators or be . or ..",
+		"文件名（可留空）": "File name (optional)",
+		"新会话发出的第一条消息用它生成会话名": "Used to generate the conversation name from the first message",
+		"新建容器型项目": "New container project",
+		"新文件夹名字": "New folder name",
+		"无法恢复": "Cannot be undone",
+		"显示隐藏文件": "Show hidden files",
+		"暂无已归档会话": "No archived conversations",
+		"最大输出 token": "Max output tokens",
+		"服务启动后自动拉起": "Start automatically when the service starts",
+		"服务端插件识别": "Server-side plugin recognition",
+		"未保存": "Unsaved",
+		"未对外发布": "not published",
+		"模型清单": "Model list",
+		"每个会话各存一份；清除全部是兜底动作": "Each conversation stores its own copy; clearing all is a fallback action",
+		"没有匹配的主机": "No matching hosts",
+		"没有可用的工作区": "No available workspace",
+		"没有子文件夹": "No subfolders",
+		"没有打开的标签": "No open tabs",
+		"滚动到底部": "Scroll to bottom",
+		"滚动到顶部": "Scroll to top",
+		"由插件提供，在插件设置里修改": "Provided by a plugin; change it in plugin settings",
+		"由插件注册": "Registered by a plugin",
+		"监听地址与端口": "Listen address and port",
+		"目标地址与端口": "Target address and port",
+		"目标目录不存在时会逐层创建": "Missing parent directories will be created automatically",
+		"移动到组": "Move to group",
+		"约 150MB，不随安装包分发；没装时没有浏览器工具。": "About 150 MB, not bundled with the installer; browser tools are unavailable until installed.",
+		"缺省用自动生成的目录名": "Defaults to an auto-generated directory name",
+		"网关": "Gateway",
+		"解压": "Extract",
+		"设备名称暂时不可见；点「授权并刷新」后就能按名称挑选。": "Device names are hidden until you click \"Authorize & refresh\"; then you can pick by name.",
+		"识别服务的凭据与测试连接在「插件」页对应插件的设置里。": "Recognition service credentials and connection tests are in the corresponding plugin settings on the Plugins page.",
+		"请在": "Please install git on ",
+		"读取失败": "Failed to read",
+		"调整调试栏高度": "Resize debug bar",
+		"输入框不显示麦克风按钮。": "The microphone button is hidden in the input box.",
+		"运行 Fizz 的那台机器": "the machine running Fizz",
+		"返回 AI 通用": "Back to AI general",
+		"返回 MCP 列表": "Back to MCP list",
+		"返回中央列表": "Back to central list",
+		"返回子智能体": "Back to subagents",
+		"返回技能列表": "Back to skills list",
+		"返回技能设置": "Back to skill settings",
+		"返回新建工作区": "Back to new workspace",
+		"返回模型配置": "Back to model configuration",
+		"返回语音设置": "Back to voice settings",
+		"返回运行环境": "Back to runtime",
+		"还没有外部 MCP server": "No external MCP servers yet",
+		"还没有模型": "No models yet",
+		"还没有脚本": "No scripts yet",
+		"还没有脚本，请先在主机侧栏新建。": "No scripts yet; create one in the host sidebar first.",
+		"还没有读取工具": "No read tools yet",
+		"还没有隧道": "No tunnels yet",
+		"还没有预览 key": "No preview key yet",
+		"还没有麦克风权限": "No microphone permission yet",
+		"还没连上服务端，稍后再试": "Not connected to the server yet; try again later",
+		"这些设置只作用于 AI 的默认行为，不影响界面外观。": "These settings only affect default AI behavior, not the appearance of the interface.",
+		"这份模型配置已不存在": "This model configuration no longer exists",
+		"这条 MCP server 已不存在": "This MCP server no longer exists",
+		"这条技能已不存在": "This skill no longer exists",
+		"连不上服务端：请确认服务端已启动": "Cannot connect to the server: make sure the server is running",
+		"选择之前导出的 zip 数据包，或单个 JSON": "Select a previously exported zip data package, or a single JSON file",
+		"选择保存位置并输入文件名；确认前不会写入磁盘。": "Choose a location and enter a file name; nothing is written to disk until you confirm.",
+		"选择分支": "Select branch",
+		"重复执行会置顶并刷新时间": "Re-running moves an entry to the top and refreshes its timestamp",
+		"重新读取工具": "Reload tools",
+		"隐藏以 . 开头的文件": "Hide files starting with .",
+		"需要在系统 / 浏览器的站点设置里手动允许。": "You need to allow it manually in your OS / browser site settings.",
+		"面板操作": "Panel actions",
+		"音频不出本机；由浏览器 / 系统提供识别。": "Audio stays on this machine; recognition is provided by the browser / OS.",
+		"项目筛选": "Project filter",
+		"预览 key": "Preview key",
+		"首次连接到这台主机，无法确认其身份。核对下面的指纹无误后再信任。": "Connecting to this host for the first time; its identity cannot be verified. Check the fingerprint below before trusting it.",
+		"麦克风权限被拒绝": "Microphone permission denied",
+		"切换语言": "Switch language",
+		"请输入服务地址，例如 http://192.168.1.5:7801": "Enter a server URL, e.g. http://192.168.1.5:7801",
+		"服务地址只支持 http:// 或 https://": "The server URL must use http:// or https://",
+		"服务地址格式不正确，例如 http://192.168.1.5:7801": "Invalid server URL, e.g. http://192.168.1.5:7801",
+		"登录失败": "Login failed",
+		"服务地址": "Server URL",
+		"填服务端根地址（带 http:// 或 https://），保存后下次自动带出。": "Enter the server root URL (with http:// or https://); it will be filled in automatically next time.",
+		"隐藏密码": "Hide password",
+		"显示密码": "Show password",
+		"自托管 · 数据只留在你自己的服务器": "Self-hosted · your data stays on your own server"
 	};
 }));
 // packages/i18n/src/dict/settings.ts
@@ -9395,6 +9823,10 @@ var init_settings = __esmMin((() => {
 		"终端": "Terminal",
 		"远端终端": "Remote terminal",
 		"偏好": "Preferences",
+		"通知": "Notifications",
+		"远程访问": "Remote access",
+		"数据与存储": "Data & storage",
+		"关于与更新": "About & updates",
 		"AI": "AI",
 		"AI 通用": "AI general",
 		"AI 模型与智能体": "AI models & agents",
@@ -9417,6 +9849,151 @@ var init_settings = __esmMin((() => {
 		"去插件设置": "Open plugin settings",
 		"刷新插件列表": "Refresh plugin list",
 		"还没有可用的插件。在「设置 → 插件」里启用后，它会出现在这里。": "No plugins yet. Enable one in Settings → Plugins and it will show up here.",
+		"暂无插件": "No plugins yet",
+		"插件目录": "Plugin directory",
+		"插件路径": "Plugin path",
+		"插件运行状态": "Plugin runtime status",
+		"插件进程内存": "Plugin process memory",
+		"挂载耗时": "Mount time",
+		"运行时长": "Uptime",
+		"RPC 调用 / 失败 / 进行中": "RPC calls / failed / active",
+		"最近一次 RPC 耗时": "Last RPC duration",
+		"重启插件": "Restart plugin",
+		"重启中…": "Restarting…",
+		"将中断该插件的任务和连接，不影响其他插件。": "This interrupts the plugin's tasks and connections; other plugins are unaffected.",
+		"启用插件": "Enable plugin",
+		"停用插件 {name}": "Disable plugin {name}",
+		"启用插件 {name}": "Enable plugin {name}",
+		"停用后它的工具、提示词与钩子都不再生效。": "When disabled, its tools, prompts, and hooks no longer take effect.",
+		"显示在活动栏": "Show in activity bar",
+		"卸载插件": "Uninstall plugin",
+		"卸载插件 {name}": "Uninstall plugin {name}",
+		"卸载插件「{name}」？": "Uninstall plugin \"{name}\"?",
+		"卸载（把它的文件从磁盘删掉）": "Uninstall (deletes its files from disk)",
+		"正在卸载…": "Uninstalling…",
+		"正在卸载 {name}": "Uninstalling {name}",
+		"它的文件会从磁盘删掉，启停记录也会清除；设置、密钥和存储数据默认保留，重新安装后可继续使用。": "Its files will be deleted from disk and its enable/disable records cleared; settings, secrets, and stored data are kept by default and can be reused after reinstalling.",
+		"同时删除插件数据（设置、密钥和存储数据）": "Also delete plugin data (settings, secrets, and stored data)",
+		"不勾选则保留，重新安装同 id 插件后可继续使用。": "Keep it unchecked to preserve data; it can be reused after reinstalling the same plugin id.",
+		"删除插件文件和启停记录；设置、密钥及存储数据默认保留。": "Deletes plugin files and enable/disable records; settings, secrets, and stored data are kept by default.",
+		"存储与卸载": "Storage & uninstall",
+		"清除数据": "Clear data",
+		"选择清除插件的设置值、密钥与凭据或存储数据，不卸载插件。": "Clear the plugin's settings, secrets, credentials, or stored data without uninstalling it.",
+		"复制插件目录路径": "Copy plugin directory path",
+		"复制插件目录 {dir}": "Copy plugin directory {dir}",
+		"复制插件路径 {name}": "Copy plugin path {name}",
+		"打开插件目录": "Open plugin directory",
+		"在文件管理器中打开插件目录 {dir}": "Open plugin directory {dir} in file manager",
+		"从插件库安装": "Install from plugin library",
+		"从 Git 仓库安装": "Install from Git repository",
+		"从文件夹安装": "Install from folder",
+		"从压缩包安装": "Install from archive",
+		"安装插件": "Install plugin",
+		"安装插件「{name}」？": "Install plugin \"{name}\"?",
+		"更新插件「{name}」？": "Update plugin \"{name}\"?",
+		"更新插件 {name}": "Update plugin {name}",
+		"从 {current} 更新至 {next}": "Update from {current} to {next}",
+		"确认安装": "Confirm install",
+		"确认更新": "Confirm update",
+		"更新会替换插件代码并保留设置、密钥、存储数据和启停状态；本地代码修改会被覆盖。失败或取消时恢复原版本。": "Update replaces the plugin code while preserving settings, secrets, stored data, and enable/disable state; local code changes are overwritten. The original version is restored on failure or cancellation.",
+		"插件会写入本机插件目录并立即启用；如声明了依赖，还会自动执行 npm install。": "The plugin is written to the local plugin directory and enabled immediately; if dependencies are declared, npm install runs automatically.",
+		"共 {count} 个文件": "{count} files in total",
+		"搜索插件（名字 / 路径）…": "Search plugins (name / path)…",
+		"搜索插件": "Search plugins",
+		"清除搜索": "Clear search",
+		"这个插件在 plugins.yml 里被 enabled: false 停用，改这里没用": "This plugin is disabled by enabled: false in plugins.yml; changing it here has no effect",
+		"plugins.yml 停用": "disabled in plugins.yml",
+		"npm 依赖": "npm dependencies",
+		"每个分组独立一页，避免一屏塞满所有表单项。": "Each group gets its own page to avoid cramming everything onto one screen.",
+		"{count} 项": "{count} items",
+		"返回插件列表": "Back to plugin list",
+		"全部更新（{count}）": "Update all ({count})",
+		"更新全部 {count} 个插件？": "Update all {count} plugins?",
+		"逐个更新插件；已完成的更新会保留。失败时继续更新其余插件，取消时回滚当前插件并停止后续更新，详细结果见日志。": "Updates plugins one by one; completed updates are kept. On failure, continues with the rest; on cancellation, rolls back the current plugin and stops. See logs for details.",
+		"全部待更新插件": "All pending updates",
+		"已写入插件目录并完成加载体检。": "Written to the plugin directory and loaded successfully.",
+		"准备插件包…": "Preparing plugin package…",
+		"已取消安装": "Installation canceled",
+		"文件太多：上限 {count} 个": "Too many files: limit {count}",
+		"插件包解压后太大：超过 {size}MB 上限": "Unpacked plugin package is too large: exceeds {size}MB limit",
+		"压缩包无法解压：{error}": "Cannot unpack archive: {error}",
+		"压缩包里没有可安装的文件": "No installable files in the archive",
+		"压缩包根目录缺少 plugin.json": "Missing plugin.json in archive root",
+		"插件包太大：超过 {size}MB 上限": "Plugin package too large: exceeds {size}MB limit",
+		"已卸载「{name}」": "Uninstalled \"{name}\"",
+		"卸载失败：{error}": "Uninstall failed: {error}",
+		"已复制{what}": "Copied {what}",
+		"复制失败：剪贴板不可用（可手动选中路径复制）": "Copy failed: clipboard unavailable (you can manually select and copy the path)",
+		"插件信息检测失败": "Plugin info detection failed",
+		"读取插件失败：{error}": "Failed to load plugins: {error}",
+		"插件重启失败": "Plugin restart failed",
+		"插件已重启": "Plugin restarted",
+		"插件数据清理未完成": "Plugin data cleanup incomplete",
+		"所选插件数据已清除": "Selected plugin data cleared",
+		"插件数据清理失败：{error}": "Plugin data cleanup failed: {error}",
+		"保存失败：{error}": "Save failed: {error}",
+		"这个目录里没有可安装的文件": "No installable files in this directory",
+		"插件目录已存在": "Plugin directory already exists",
+		"覆盖将替换「{id}」目录中的全部文件，包括本地修改。安装失败或取消时会恢复原目录。": "Overwriting replaces all files in the \"{id}\" directory, including local modifications. The original directory is restored on installation failure or cancellation.",
+		"强制覆盖": "Force overwrite",
+		"更新中…": "Updating…",
+		"正在加载插件…": "Loading plugins…",
+		"{count} 个插件没通过加载 / 校验，当前不会生效": "{count} plugin(s) failed loading/validation and are not active currently",
+		"没有匹配「{keyword}」的插件。": "No plugins matching \"{keyword}\".",
+		"任务结束、等待确认或回答时提醒一次。": "Remind once when a task ends, waits for confirmation, or needs an answer.",
+		"安卓端为本地通知，App 被系统清理后收不到。": "On Android these are local notifications; they won't arrive if the system kills the app.",
+		"系统通知权限": "System notification permission",
+		"浏览器通知权限": "Browser notification permission",
+		"返回 MCP": "Back to MCP",
+		"返回浏览器设置": "Back to browser settings",
+		"检测、安装或卸载内置浏览器": "Detect, install, or uninstall the built-in browser",
+		"清除全部是兜底动作": "Clearing everything is a last resort",
+		"使用公开仓库的 HTTPS 地址。默认分支根目录须包含 plugin.json。": "Use the HTTPS address of a public repository. The default branch root must contain plugin.json.",
+		"仓库地址": "Repository URL",
+		"正在克隆仓库并检测插件信息，不会安装或执行插件…": "Cloning the repository and detecting plugin info; the plugin will not be installed or executed…",
+		"正在取消…": "Canceling…",
+		"检测中…": "Detecting…",
+		"检测插件": "Detect plugin",
+		"列出随产品分发的 plugins 目录里的插件，选中后才会安装到本机并启用。": "Lists plugins shipped with the product in the plugins directory; they are installed and enabled locally only after you select them.",
+		"搜索插件（名字 / 描述）…": "Search plugins (name / description)…",
+		"插件库中没有可安装的插件": "No installable plugins in the library",
+		"未激活": "Inactive",
+		"启动中": "Starting",
+		"运行中": "Running",
+		"停止中": "Stopping",
+		"运行异常": "Runtime error",
+		"已停用": "Disabled",
+		"已熔断": "Circuit open",
+		"日志": "Logs",
+		"完成": "Done",
+		"常规设置": "General settings",
+		"选择目录": "Choose directory",
+		"选择日期与时间": "Choose date and time",
+		"未设置": "Not set",
+		"清除": "Clear",
+		"清掉已保存的值": "Clear saved value",
+		"键": "Key",
+		"值": "Value",
+		"值（留空保持原值）": "Value (leave empty to keep existing)",
+		"添加条目": "Add entry",
+		"删除这一项": "Delete this item",
+		"已有项留空保持原值。": "Leave existing items empty to keep their values.",
+		"语音服务": "Voice services",
+		"语音合成服务": "Speech synthesis services",
+		"配置保存后可以在这里测试连接。": "Test the connection after saving.",
+		"配置保存后可以在这里测试连接；试听按当前音色、语速等参数实际播放效果。": "Test the connection after saving; preview plays with the current voice, rate, and other settings.",
+		"已配置": "Configured",
+		"未配置": "Not configured",
+		"测试连接": "Test connection",
+		"连接成功": "Connected successfully",
+		"按当前保存的音色与参数朗读示例": "Read a sample with the saved voice and settings",
+		"停止试听": "Stop preview",
+		"试听": "Preview",
+		"你好，这是语音合成试听。": "Hello, this is a speech synthesis preview.",
+		"操作成功": "Operation succeeded",
+		"操作失败": "Operation failed",
+		"未连接服务端": "Not connected to server",
+		"还没有连接到服务端": "Not connected to the server yet",
 		"运行环境": "Runtime",
 		"用量": "Usage",
 		"历史会话": "Archived chats",
@@ -9609,7 +10186,6 @@ var init_settings = __esmMin((() => {
 		"新建自定义主题": "New custom theme",
 		"「{name}」的背景": "Background for “{name}”",
 		"背景只属于这套主题，且只存在本机": "The background belongs to this theme only and stays on this machine",
-		"完成": "Done",
 		"这套自定义配色和它自己的背景（图片 / 视频）会从本机移除，不可撤销。内置主题不受影响。": "This custom color theme and its background (image / video) will be removed from this machine. This cannot be undone. Built-in themes are unaffected.",
 		"存不下：本地存储已满，试试删掉几套自定义主题或换张小一点的背景图。": "Could not save: local storage is full. Try deleting a few custom themes or using a smaller background image.",
 		"打开命令面板": "Open command palette",
@@ -9790,7 +10366,6 @@ var init_settings = __esmMin((() => {
 		"整幅都看得见，留出边": "Show the whole image with edges",
 		"内置浏览器": "Built-in browser",
 		"约 150MB，不随安装包分发；没装时没有浏览器工具": "About 150MB and not shipped with the installer; without it there are no browser tools",
-		"检测中…": "Checking…",
 		"已安装": "Installed",
 		"未安装": "Not installed",
 		"版本 {rev}": "Build {rev}",
@@ -9880,13 +10455,9 @@ var init_settings = __esmMin((() => {
 		"说完后返回": "Returns when finished",
 		"最长 {seconds} 秒": "Up to {seconds}s",
 		"支持热词": "Hotwords supported",
-		"已配置": "Configured",
-		"未配置": "Not configured",
 		"来自插件：{name}": "From plugin: {name}",
 		"配置": "Configure",
 		"收起配置": "Hide settings",
-		"测试连接": "Test connection",
-		"连接成功": "Connected successfully",
 		"还没有连上服务端": "Not connected to the server yet",
 		"读取识别服务失败：{error}": "Failed to load recognition services: {error}",
 		"部分插件加载失败": "Some plugins failed to load",
@@ -9905,7 +10476,6 @@ var init_settings = __esmMin((() => {
 		"语音输出": "Voice output",
 		"自动朗读新消息": "Read new messages aloud",
 		"AI 回复的每个完整文本段结束后自动朗读；多个文本段会按顺序播放。": "Automatically read each completed text segment in AI replies; multiple segments play in order.",
-		"配置保存后可以在这里测试连接；试听按当前音色、语速等参数实际播放效果。": "Test the connection after saving, or preview speech using the current voice, rate, and other settings.",
 		"自动朗读预取段数": "Auto-read prefetch segments",
 		"播放当前段时提前合成后续几段，减少段间停顿；0 = 不预取，仅对服务端插件合成生效。": "Pre-synthesize upcoming segments while playing the current one to reduce pauses. 0 disables prefetching. Only applies to server-side plugin synthesis.",
 		"需为 0–5 的整数": "An integer between 0 and 5",
@@ -9927,11 +10497,8 @@ var init_settings = __esmMin((() => {
 		"朗读音调": "Speech pitch",
 		"朗读音量": "Speech volume",
 		"语音试听": "Speech preview",
-		"停止试听": "Stop preview",
-		"试听": "Preview",
 		"正在朗读": "Speaking",
 		"正在准备语音": "Preparing speech",
-		"你好，这是语音合成试听。": "Hello, this is a speech synthesis preview.",
 		"语音播放未能启动，请点击试听或检查设备音色": "Speech did not start. Click preview or check the device voices.",
 		"语音播放超时": "Speech playback timed out",
 		"浏览器语音播放失败：{error}": "Browser speech failed: {error}",
@@ -9950,7 +10517,6 @@ var init_settings = __esmMin((() => {
 		"已不可用的合成服务": "Unavailable synthesis service",
 		"语音输出已关闭": "Voice output is off",
 		"合成服务的音色、语速与测试连接在「插件」页对应插件的设置里。": "The voice, speed, and connection test for the synthesis service are in the matching plugin settings on the Plugins page.",
-		"语音合成服务": "Speech synthesis services",
 		"默认音色": "Default voice",
 		"语速偏移": "Speech rate offset",
 		"音调偏移": "Pitch offset",
@@ -10002,6 +10568,25 @@ var init_settings = __esmMin((() => {
 		"主区域标签页的外观样式": "Appearance style of workspace tabs",
 		"新会话执行引擎、命令沙箱、工具并发、最大步数与防循环": "Engine for new chats, command sandbox, tool concurrency, step limit, and loop guard",
 		"命令沙箱、工具并发、最大步数与防循环": "Command sandbox, tool concurrency, step limit, and loop guard",
+		"执行命令的 Shell": "Command shell",
+		"仅影响 AI 的 run_command，不改终端": "Only affects the AI run_command tool, not the terminal",
+		"仅影响 AI 的 run_command，不改终端；选项来自服务端检测到的 shell": "Only affects the AI run_command tool, not the terminal; options come from shells detected on the server",
+		"Windows 文件沙箱下自动使用 PowerShell，不可修改": "Automatically uses PowerShell under the Windows file sandbox and cannot be changed",
+		"悬浮命令面板": "Floating command palette",
+		"桌面悬浮命令面板": "Desktop floating command palette",
+		"按全局快捷键在桌面上唤出搜索框，显示命令面板": "Open a floating search box with the command palette from anywhere using a global shortcut",
+		"唤起快捷键": "Toggle shortcut",
+		"请至少带上 Ctrl 或 Alt；也可用功能键（如 F1–F12）": "Include Ctrl or Alt; function keys (F1–F12) are also allowed",
+		"按下按键…": "Press keys…",
+		"系统级全局热键，应用不在前台时也生效；点击右侧按钮录制": "System-wide global hotkey that works while the app is in the background; click the button to record",
+		"悬浮命令面板已关闭": "Floating command palette is disabled",
+		"仅影响 AI 的 run_command，不改终端；Windows 默认优先 Git Bash，沙箱下强制 PowerShell": "Only affects the AI run_command tool, not the terminal; Windows prefers Git Bash by default and forces PowerShell under the command sandbox",
+		"自动（跟随平台）": "Auto (platform default)",
+		"Git Bash（Windows）": "Git Bash (Windows)",
+		"PowerShell（Windows）": "PowerShell (Windows)",
+		"CMD（Windows）": "CMD (Windows)",
+		"Bash（macOS / Linux）": "Bash (macOS / Linux)",
+		"sh（macOS / Linux）": "sh (macOS / Linux)",
 		"消息展开、折叠与过程组显示": "Message expansion, collapsing, and process group display",
 		"触发阈值、压缩目标与摘要长度上限": "Thresholds, compaction target, and summary length limit",
 		"审批超时、后台硬上限与模型重试": "Approval timeout, background hard limit, and model retries",
@@ -10018,7 +10603,6 @@ var init_settings = __esmMin((() => {
 		"新建项目的默认存放位置，不影响已有项目": "Default location for new projects; existing projects stay put",
 		"单次插件调用超过该时长即中止，默认 {n} 秒": "Abort plugin calls that exceed this duration (default: {n}s)",
 		"测试当前语音识别服务的连接": "Test the connection to the speech recognition provider",
-		"按当前保存的音色与参数朗读示例": "Read a sample with the saved voice and settings",
 		"Pi 摘要与输出长度上限": "Pi summaries and output length limit",
 		"上下文接近模型预留阈值时自动压缩较早历史；摘要由 Pi 生成，完整请求超出预算时保留原上下文并报告原因。": "Older history is compacted automatically when context approaches the model reserve threshold; summaries are generated by Pi, and the original context is kept with a reason when the full request exceeds the budget.",
 		"摘要最大输出限制摘要长度；上下文预留与最近消息保留预算由 Pi 管理。": "Maximum summary output limits summary length; Pi manages the context reserve and recent-message retention budgets."
@@ -10399,6 +10983,7 @@ var init_agent = __esmMin((() => {
 		"分钟": "min",
 		"（不超时）": " (no timeout)",
 		"模型请求重试": "Model request retries",
+		"子智能体模型请求重试": "Subagent model request retries",
 		"0 = 不限；已跑完的工具步骤不会重跑": "0 = unlimited; finished tool steps are not re-run",
 		"次": "",
 		"（不限制）": " (unlimited)",
@@ -10953,7 +11538,26 @@ var init_agent = __esmMin((() => {
 		"新增": "Added",
 		"覆盖": "Updated",
 		"跳过": "Skipped",
-		"已完成": "Done"
+		"已完成": "Done",
+		"API Key": "API Key",
+		"OAuth 登录": "OAuth sign-in",
+		"OAuth 登录成功": "Signed in with OAuth",
+		"OAuth 登录失败": "OAuth sign-in failed",
+		"OAuth 厂商": "OAuth provider",
+		"认证方式": "Authentication",
+		"登录状态": "Sign-in status",
+		"已登录": "Signed in",
+		"未登录": "Not signed in",
+		"重新登录": "Sign in again",
+		"取消登录": "Cancel sign-in",
+		"已退出登录": "Signed out",
+		"在浏览器打开授权页面": "Open sign-in page in browser",
+		"在浏览器打开下面的地址，并输入设备码：": "Open the address below in a browser and enter the device code:",
+		"浏览器无法访问本机回调时，把地址栏完整 URL 粘贴到上方输入框提交。": "If the browser cannot reach the local callback, paste the full URL from the address bar above.",
+		"点右上角编辑配置，完成 OAuth 登录。": "Edit this configuration from the top right to sign in.",
+		"Anthropic（Claude Pro/Max）": "Anthropic (Claude Pro/Max)",
+		"OpenAI（ChatGPT Plus/Pro）": "OpenAI (ChatGPT Plus/Pro)",
+		"xAI（Grok / X 订阅）": "xAI (Grok / X subscription)"
 	};
 }));
 // packages/i18n/src/dict/chat.ts
@@ -12115,6 +12719,13 @@ var init_workspace = __esmMin((() => {
 		"这台机器上没有可用的 docker": "No usable docker on this machine",
 		"请确认 Docker 已安装且守护进程正在运行": "Make sure Docker is installed and the daemon is running",
 		"重建基础层后，环境镜像需各自重建": "After rebuilding the base layer, each environment image must be rebuilt too",
+		"公网入口、Docker 连接与运行环境镜像。": "Public gateway, Docker connection, and runtime images.",
+		"项目预览的域名与访问入口": "Domain names and access entries for project previews",
+		"自动检测失败时手动指定 socket 或 TCP 地址": "Manually specify a socket or TCP address when auto-detection fails",
+		"容器启动等待超时与镜像 tag 覆盖": "Container startup timeout and image tag override",
+		"检测、构建与重建运行环境镜像": "Detect, build, and rebuild runtime images",
+		"Docker 可用": "Docker available",
+		"Docker 不可用": "Docker unavailable",
 		"选中的目录会登记为项目。": "The selected directory will be registered as a project.",
 		"选择文件夹…": "Choose folder…",
 		"选择目录": "Choose directory",
@@ -12960,7 +13571,8 @@ var init_workspace = __esmMin((() => {
 		"不转换": "No conversion",
 		"检出时转 CRLF，提交时转 LF": "CRLF on checkout, LF on commit",
 		"仅提交时转 LF": "LF on commit only",
-		"当前生效：{value}": "Effective value: {value}"
+		"当前生效：{value}": "Effective value: {value}",
+		"拖动调整分栏大小（双击均分）": "Drag to resize panes (double-click to equalize)"
 	};
 }));
 var init_en = __esmMin((() => {
@@ -13598,40 +14210,55 @@ function provider(config) {
 	}
 }
 async function piTransport(runtime, config, options, tools, window, images, reasoning, session) {
-	const endpoint = provider(config);
-	if (!endpoint) return;
-	const api = nativeApis[endpoint.api];
 	const id = config.model;
-	const providerId = config.name?.trim() || "fizz-upstream";
-	runtime.registerProvider(providerId, {
-		...endpoint,
-		streamSimple: (model, context, opts) => api.streamSimple(model, context, {
-			...opts,
-			fetch: debugHttpFetch,
-			maxRetries: opts?.maxRetries ?? 0
-		}),
-		models: [{
-			id,
-			name: id,
-			reasoning,
-			input: images ? ["text", "image"] : ["text"],
+	const oauthProvider = config.authMode === "oauth" ? config.oauthProvider : void 0;
+	let model;
+	if (oauthProvider) {
+		const catalogModel = runtime.getModelOfType("chat", oauthProvider, id);
+		if (!catalogModel) throw new Error(`OAuth 厂商「${config.name || oauthProvider}」的模型目录里没有「${id}」：请到设置 →「模型」里用「从上游拉取」选择模型`);
+		model = {
+			...catalogModel,
 			contextWindow: window,
-			maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
-			thinkingLevelMap: {
-				xhigh: "xhigh",
-				max: "max"
-			},
-			cost: {
-				input: 0,
-				output: 0,
-				cacheRead: 0,
-				cacheWrite: 0
-			}
-		}]
-	});
-	await runtime.setRuntimeApiKey(providerId, config.apiKey || "EMPTY");
-	const model = runtime.getModel(providerId, id);
-	if (!model) throw new Error("Pi: upstream model unavailable");
+			maxTokens: options.modelSettings?.maxOutputTokens ?? catalogModel.maxTokens ?? 8192,
+			input: images ? ["text", "image"] : ["text"],
+			reasoning: catalogModel.reasoning && reasoning
+		};
+	} else {
+		const endpoint = provider(config);
+		if (!endpoint) return;
+		const api = nativeApis[endpoint.api];
+		const providerId = config.name?.trim() || "fizz-upstream";
+		runtime.registerProvider(providerId, {
+			...endpoint,
+			streamSimple: (requestModel, context, opts) => api.streamSimple(requestModel, context, {
+				...opts,
+				fetch: debugHttpFetch,
+				maxRetries: opts?.maxRetries ?? 0
+			}),
+			models: [{
+				id,
+				name: id,
+				reasoning,
+				input: images ? ["text", "image"] : ["text"],
+				contextWindow: window,
+				maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
+				thinkingLevelMap: {
+					xhigh: "xhigh",
+					max: "max"
+				},
+				cost: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0
+				}
+			}]
+		});
+		await runtime.setRuntimeApiKey(providerId, config.apiKey || "EMPTY");
+		const registered = runtime.getModel(providerId, id);
+		if (!registered) throw new Error("Pi: upstream model unavailable");
+		model = registered;
+	}
 	function project(messages) {
 		const input = messages.map((m) => m.role === "assistant" && m.api === "fizz-history" ? {
 			...m,
@@ -13658,7 +14285,7 @@ async function piTransport(runtime, config, options, tools, window, images, reas
 				...hooks,
 				sessionId: session?.manager.getSessionId(),
 				signal,
-				apiKey: config.apiKey || "EMPTY",
+				...oauthProvider ? {} : { apiKey: config.apiKey || "EMPTY" },
 				fetch: debugHttpFetch,
 				maxRetries: 0,
 				maxTokens: options.modelSettings?.maxOutputTokens,
@@ -13680,6 +14307,36 @@ var init_pi_transport = __esmMin((() => {
 		"openai-responses": lazyApi(() => import("@earendil-works/pi-ai/api/openai-responses")),
 		"anthropic-messages": lazyApi(() => import("@earendil-works/pi-ai/api/anthropic-messages")),
 		"google-generative-ai": lazyApi(() => import("@earendil-works/pi-ai/api/google-generative-ai"))
+	};
+}));
+// packages/agent/src/model-oauth.ts
+/** 给共享 Pi 运行时用的凭据存储；非 OAuth 配置返回 undefined（继续用内存 key） */
+function modelOAuthCredentialStoreFor(config) {
+	if (config.authMode !== "oauth" || !config.oauthStore) return void 0;
+	return new OAuthCredentialStoreAdapter(config.oauthStore);
+}
+var OAuthCredentialStoreAdapter;
+var init_model_oauth = __esmMin((() => {
+	OAuthCredentialStoreAdapter = class {
+		store;
+		constructor(store) {
+			this.store = store;
+		}
+		async read(providerId) {
+			return await this.store.read(providerId);
+		}
+		async list() {
+			return await this.store.list();
+		}
+		async modify(providerId, update) {
+			return await this.store.modify(providerId, async (current) => {
+				const next = await update(current);
+				return next === void 0 ? void 0 : next;
+			});
+		}
+		async delete(providerId) {
+			await this.store.delete(providerId);
+		}
 	};
 }));
 // packages/agent/src/pi-runtime.ts
@@ -13705,7 +14362,9 @@ function runtimeKey(config) {
 		config.baseURL ?? "",
 		config.model,
 		config.apiStyle ?? "",
-		config.apiKey ?? ""
+		config.apiKey ?? "",
+		config.authMode ?? "apiKey",
+		config.oauthProvider ?? ""
 	])).digest("hex");
 }
 /** 同一上游配置共享运行时；创建中也计入租约，LRU 不能中止活跃请求。 */
@@ -13715,7 +14374,7 @@ async function acquirePiRuntime(config) {
 	if (!entry) entry = {
 		references: 0,
 		runtime: ModelRuntime.create({
-			credentials: new InMemoryCredentialStore(),
+			credentials: modelOAuthCredentialStoreFor(config) ?? new InMemoryCredentialStore(),
 			modelsPath: null,
 			refreshOnCreate: false,
 			allowModelNetwork: false
@@ -13746,6 +14405,7 @@ async function acquirePiRuntime(config) {
 }
 var MAX_SHARED_RUNTIMES, runtimes;
 var init_pi_runtime = __esmMin((() => {
+	init_model_oauth();
 	MAX_SHARED_RUNTIMES = 8;
 	runtimes = /* @__PURE__ */ new Map();
 }));
@@ -14456,6 +15116,7 @@ init_engine();
 init_model_settings();
 init_log();
 init_pi_engine();
+init_turn_limits();
 init_context$1();
 /** 内置侦察 / 审查默认的工具集（用户可在设置页改成任意工具） */
 /** 子智能体勾了「执行命令」时自动附带的工具：后台命令要能查清单 / 等结果 / 停止 */
@@ -14902,6 +15563,7 @@ function buildDelegationTools(ids, opts) {
 				permissionMode: opts.permissionMode ?? "readonly",
 				...opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {},
 				...opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {},
+				...opts.commandShell ? { commandShell: opts.commandShell } : {},
 				...opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {},
 				...opts.skills?.length ? { skills: opts.skills } : {},
 				...opts.backend ? { backend: opts.backend } : {},
@@ -15135,12 +15797,16 @@ function buildDelegationTools(ids, opts) {
 							piModel: modelConfig,
 							piWindow,
 							allowImages: supportsImages,
-							reasoning: modelSettings.reasoning !== false
+							reasoning: modelSettings.reasoning !== false,
+							maxRetries: resolveMaxRetries(opts.maxRetries)
 						});
 						/** 逐步累积的正文（回退用）：最后一步只剩工具调用时不能丢掉前面的分析。 */
 						const prose = [];
 						let finalText = "";
 						let stepBreak = false;
+						/** 最近一次请求开始时的正文现场：失败重试要把这次请求的失败输出回滚掉 */
+						let requestCheckpoint;
+						let settledProseLength = 0;
 						for await (const event of interruptibleStream(engine.events, signal)) if (event.type === "text-delta") {
 							const delta = event.delta;
 							if (delta) {
@@ -15180,17 +15846,59 @@ function buildDelegationTools(ids, opts) {
 							});
 							finalText = "";
 							stepBreak = true;
-						} else if (event.type === "tool-result") opts.emit({
-							type: "subagent-event",
-							toolCallId,
-							event: {
-								type: "tool-result",
-								toolCallId: event.toolCallId,
-								toolName: event.toolName,
-								output: event.output,
-								...event.isError ? { isError: true } : {}
+						} else if (event.type === "tool-result") {
+							settledProseLength = prose.length;
+							opts.emit({
+								type: "subagent-event",
+								toolCallId,
+								event: {
+									type: "tool-result",
+									toolCallId: event.toolCallId,
+									toolName: event.toolName,
+									output: event.output,
+									...event.isError ? { isError: true } : {}
+								}
+							});
+						} else if (event.type === "request-start") {
+							requestCheckpoint = {
+								prose: [...prose],
+								finalText,
+								stepBreak,
+								settledProseLength
+							};
+							opts.emit({
+								type: "subagent-event",
+								toolCallId,
+								event: { type: "request-start" }
+							});
+						} else if (event.type === "retry") {
+							if (requestCheckpoint) {
+								prose.splice(0, prose.length, ...requestCheckpoint.prose);
+								finalText = requestCheckpoint.finalText;
+								stepBreak = requestCheckpoint.stepBreak;
+								settledProseLength = requestCheckpoint.settledProseLength;
+							} else if (event.resume) {
+								prose.length = Math.min(prose.length, settledProseLength);
+								finalText = "";
+								stepBreak = prose.length > 0;
+							} else {
+								prose.length = 0;
+								finalText = "";
+								stepBreak = false;
+								settledProseLength = 0;
 							}
-						});
+							opts.emit({
+								type: "subagent-event",
+								toolCallId,
+								event: {
+									type: "retry",
+									attempt: event.attempt,
+									maxRetries: event.maxRetries,
+									...event.message ? { message: event.message } : {},
+									...event.resume ? { resume: true } : {}
+								}
+							});
+						}
 						const result = await engine.done;
 						recordSubagentUsage(opts.stats, id, result.totalUsage ?? result.lastStepUsage ?? {});
 						if (signal.aborted) return done("aborted", RESULT_TEXT_ABORTED);
@@ -15366,24 +16074,34 @@ function buildDelegationTools(ids, opts) {
 		const externalBaseline = new Set(listViews().map((view) => view.id));
 		const createdThisTurn = (view) => !externalBaseline.has(view.id);
 		const claimedExternal = /* @__PURE__ */ new Set();
-		/** 等一批后台任务：`any` / `all`，最多 `WAIT_SLICE_MS` */
-		const waitViews = async (pending, mode) => {
-			if (pending.length === 0) return 0;
+		/** 等一批后台任务：`any` / `all`，最多 `WAIT_SLICE_MS`；整轮中止立刻返回 */
+		const waitViews = async (pending, mode, signal) => {
+			if (pending.length === 0 || signal?.aborted) return 0;
 			const startedWaiting = Date.now();
 			let timer;
 			let timedOut = false;
+			let onAbort;
 			const timeout = new Promise((resolve) => {
 				timer = setTimeout(() => {
 					timedOut = true;
 					resolve();
 				}, WAIT_SLICE_MS);
 			});
+			const aborted = signal ? new Promise((resolve) => {
+				onAbort = resolve;
+				signal.addEventListener("abort", onAbort, { once: true });
+			}) : void 0;
 			try {
-				await Promise.race([bridge.waitTasks(pending.map((view) => view.id), mode, WAIT_SLICE_MS), timeout]);
+				await Promise.race([
+					bridge.waitTasks(pending.map((view) => view.id), mode, WAIT_SLICE_MS, signal),
+					timeout,
+					...aborted ? [aborted] : []
+				]);
 			} finally {
 				if (timer) clearTimeout(timer);
+				if (signal && onAbort) signal.removeEventListener("abort", onAbort);
 			}
-			return timedOut ? Date.now() - startedWaiting : Math.min(Date.now() - startedWaiting, WAIT_SLICE_MS);
+			return timedOut && !signal?.aborted ? Date.now() - startedWaiting : Math.min(Date.now() - startedWaiting, WAIT_SLICE_MS);
 		};
 		out.task_wait = defineTool({
 			description: `Collect results from background tasks${roster ? ` (subagents: ${roster})` : ""}, including background commands. Delegation tools with \`run_in_background: true\` and background / timed-out commands return a taskId; use this tool to retrieve a result after the task finishes. Background tasks survive the turn, so collect whenever you need the result.
@@ -15394,7 +16112,9 @@ If tasks are still running, this call waits for at most 1 minute total (not 1 mi
 				taskIds: z.array(z.string()).optional().describe("Task IDs to collect; omit to collect all unclaimed background tasks started this turn."),
 				mode: z.enum(["any", "all"]).optional().describe("any (default): return when any task finishes and include all finished results; all: wait for every task.")
 			}),
-			execute: async (input) => {
+			execute: async (input, options) => {
+				const signal = options?.abortSignal;
+				if (signal?.aborted) return "The user stopped task_wait; do not retry it this turn.";
 				const requested = [...new Set((input?.taskIds ?? []).map((id) => (id ?? "").trim()).filter(Boolean))];
 				const mode = input?.mode === "all" ? "all" : "any";
 				const snapshot = listViews();
@@ -15416,7 +16136,8 @@ If tasks are still running, this call waits for at most 1 minute total (not 1 mi
 				const running = targets.filter((view) => view.status === "running");
 				const hasReady = running.length < targets.length;
 				let waitedMs = 0;
-				if (running.length > 0 && !(mode === "any" && hasReady)) waitedMs = await waitViews(running, mode);
+				if (running.length > 0 && !(mode === "any" && hasReady)) waitedMs = await waitViews(running, mode, signal);
+				if (signal?.aborted) return "The user stopped task_wait; do not retry it this turn.";
 				const fresh = targets.map((view) => findView(view.id) ?? view);
 				if (fresh.length === 1 && missing.length === 0) {
 					const view = fresh[0];
@@ -15683,6 +16404,7 @@ function assembleStandard(deps) {
 			permissionMode: deps.permissionMode ?? "full",
 			...deps.getPermissionMode ? { getPermissionMode: deps.getPermissionMode } : {},
 			...deps.sandboxMode ? { sandboxMode: deps.sandboxMode } : {},
+			...deps.commandShell ? { commandShell: deps.commandShell } : {},
 			...deps.requestConfirm ? { requestConfirm: deps.requestConfirm } : {},
 			...deps.workspaceBackend ? { backend: deps.workspaceBackend } : {},
 			...deps.commandStops || deps.commandDetaches ? {
@@ -16125,6 +16847,7 @@ async function runAgentInternal(opts, callContext) {
 		...opts.permissionMode ? { permissionMode: opts.permissionMode } : {},
 		...opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {},
 		...opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {},
+		...opts.commandShell ? { commandShell: opts.commandShell } : {},
 		...opts.requestConfirm ? { requestConfirm: (req) => {
 			const label = callLabels.get(req.toolCallId);
 			const merged = label ? req.label ? `${req.label} · ${label}` : label : req.label;
@@ -16243,10 +16966,12 @@ async function runAgentInternal(opts, callContext) {
 				...opts.permissionMode ? { permissionMode: opts.permissionMode } : {},
 				...opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {},
 				...opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {},
+				...opts.commandShell ? { commandShell: opts.commandShell } : {},
 				...opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {},
 				...opts.skills ? { skills: opts.skills } : {},
 				...subagentCaps?.model ? { subagentModel: withModelApiStyle(subagentCaps?.model) } : {},
 				...subagentCaps?.maxSteps ? { maxSteps: subagentCaps?.maxSteps } : {},
+				...subagentCaps?.maxRetries !== void 0 ? { maxRetries: subagentCaps.maxRetries } : {},
 				...subagentCaps?.defs ? { definitions: subagentCaps?.defs } : {},
 				...subagentCaps?.overrides ? { overrides: subagentCaps?.overrides } : {},
 				...subagentCaps?.perIdModels ? { perIdModels: Object.fromEntries(Object.entries(subagentCaps?.perIdModels).map(([id, config]) => [id, withModelApiStyle(config)])) } : {},
@@ -16581,6 +17306,7 @@ init_pi_transport();
 init_pi_runtime();
 // packages/agent/src/index.ts
 init_resolve_model();
+init_model_oauth();
 init_context$1();
 init_log();
 init_quote_pointer();

@@ -30,6 +30,8 @@ export interface ServerAgentPrefs {
   /** 超时转后台的命令硬上限（毫秒） */
   backgroundHardTimeoutMs: number
   maxRetries: number
+  /** 子智能体模型请求自动重试次数（0 = 不限制） */
+  subagentMaxRetries: number
   loopGuard: LoopGuardSettings
   maxSteps: number
   toolCallConcurrency: number
@@ -50,6 +52,7 @@ export function agentPrefs(): ServerAgentPrefs {
     confirmTimeoutMs: Number(prefs['fizz.web.confirmTimeout']) * 60_000,
     backgroundHardTimeoutMs: Number(prefs['fizz.web.backgroundHardTimeout']) * 60_000,
     maxRetries: Number(prefs['fizz.web.maxRetries']),
+    subagentMaxRetries: Number(prefs['fizz.web.subagentMaxRetries']),
     loopGuard: readLoopGuard(prefs['fizz.web.loopGuard']),
     maxSteps: Number(prefs['fizz.web.maxSteps']),
     toolCallConcurrency: Number(prefs['fizz.web.toolCallConcurrency']),

@@ -302,6 +302,8 @@ export interface ConversationSlice {
   backgroundHardTimeoutMin: number;
   /** 模型请求自动重试次数（0 = 不限制）。随每轮请求带给服务端 */
   maxRetries: number;
+  /** 子智能体模型请求自动重试次数（0 = 不限制）。随每轮请求带给服务端 */
+  subagentMaxRetries: number;
   /** 同一批工具调用的并发上限（1 = 串行）。随每轮请求带给服务端 */
   toolCallConcurrency: number;
   /** 一轮最多跑多少步（工具轮）。随每轮请求带给服务端 */
@@ -420,6 +422,7 @@ export interface ConversationSlice {
   setConfirmTimeoutMin: (minutes: number) => void;
   setBackgroundHardTimeoutMin: (minutes: number) => void;
   setMaxRetries: (value: number) => void;
+  setSubagentMaxRetries: (value: number) => void;
   setToolCallConcurrency: (value: number) => void;
   setMaxSteps: (value: number) => void;
   setCompactionMaxOutputTokens: (value: number) => void;

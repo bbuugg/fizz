@@ -278,7 +278,7 @@ export type AgentMessagePart =
        * 还没吐出正文时，卡片靠它显示「正在 read」，避免看起来像卡死。
        */
       subagentTool?: string
-      /** 子智能体已经发起过多少次工具调用（只增不减） */
+      /** 子智能体已经发起过多少次工具调用（失败请求重试回滚时随过程记录一起回退） */
       subagentToolCount?: number
       /**
        * 上一条 `subagentTool` 对应的子侧 toolCallId：同一调用重复上报时不再计数。

@@ -51,6 +51,7 @@ import type { SubagentId } from '@fizz/workspace/subagent-settings'
 import type { SubagentTurnUsage } from '@fizz/workspace/conversation-types'
 import { agentLog } from './log'
 import { runPiEngine } from './pi-engine'
+import { resolveMaxRetries } from '@fizz/workspace/turn-limits'
 import { defaultContextWindowFromEnv } from './context'
 import { stepBudgetHint } from './prompt'
 
@@ -617,6 +618,11 @@ export interface BuildDelegationToolsOptions {
    * 设置页给的步数上限（按 id）。缺省 = 用规格默认值，见 `resolveMaxSteps`。
    */
   maxSteps?: Partial<Record<SubagentId, number>>
+  /**
+   * 子智能体模型请求自动重试次数（0 = 不限制）。缺省 = `DEFAULT_MAX_RETRIES`。
+   * 与主 Agent 的重试次数独立，由子智能体设置页单独配置。
+   */
+  maxRetries?: number
   /** 用户自定义的子智能体（内置三个不在这里） */
   definitions?: SubagentDefinition[]
   /**
@@ -1085,12 +1091,18 @@ export function buildDelegationTools(
               piModel: modelConfig,
               piWindow,
               allowImages: supportsImages,
-              reasoning: modelSettings.reasoning !== false
+              reasoning: modelSettings.reasoning !== false,
+              maxRetries: resolveMaxRetries(opts.maxRetries)
             })
             /** 逐步累积的正文（回退用）：最后一步只剩工具调用时不能丢掉前面的分析。 */
             const prose: string[] = []
             let finalText = ''
             let stepBreak = false
+            /** 最近一次请求开始时的正文现场：失败重试要把这次请求的失败输出回滚掉 */
+            let requestCheckpoint:
+              | { prose: string[]; finalText: string; stepBreak: boolean; settledProseLength: number }
+              | undefined
+            let settledProseLength = 0
             for await (const event of interruptibleStream(engine.events, signal)) {
               if (event.type === 'text-delta') {
                 const delta = event.delta
@@ -1125,6 +1137,7 @@ export function buildDelegationTools(
                 finalText = ''
                 stepBreak = true
               } else if (event.type === 'tool-result') {
+                settledProseLength = prose.length
                 opts.emit({
                   type: 'subagent-event',
                   toolCallId,
@@ -1134,6 +1147,43 @@ export function buildDelegationTools(
                     toolName: event.toolName,
                     output: event.output,
                     ...(event.isError ? { isError: true } : {})
+                  }
+                })
+              } else if (event.type === 'request-start') {
+                requestCheckpoint = {
+                  prose: [...prose],
+                  finalText,
+                  stepBreak,
+                  settledProseLength
+                }
+                opts.emit({ type: 'subagent-event', toolCallId, event: { type: 'request-start' } })
+              } else if (event.type === 'retry') {
+                // 失败尝试的正文已经转发出去（前端 / 落盘会按同一检查点回滚），
+                // 子智能体自己攒的结论也必须一起回滚，否则结论里会混进失败尝试的半截输出。
+                if (requestCheckpoint) {
+                  prose.splice(0, prose.length, ...requestCheckpoint.prose)
+                  finalText = requestCheckpoint.finalText
+                  stepBreak = requestCheckpoint.stepBreak
+                  settledProseLength = requestCheckpoint.settledProseLength
+                } else if (event.resume) {
+                  prose.length = Math.min(prose.length, settledProseLength)
+                  finalText = ''
+                  stepBreak = prose.length > 0
+                } else {
+                  prose.length = 0
+                  finalText = ''
+                  stepBreak = false
+                  settledProseLength = 0
+                }
+                opts.emit({
+                  type: 'subagent-event',
+                  toolCallId,
+                  event: {
+                    type: 'retry',
+                    attempt: event.attempt,
+                    maxRetries: event.maxRetries,
+                    ...(event.message ? { message: event.message } : {}),
+                    ...(event.resume ? { resume: true } : {})
                   }
                 })
               }

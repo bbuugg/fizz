@@ -187,6 +187,30 @@ describe('normalizePrefs（读侧 / 落盘）', () => {
     // 子智能体空闲看门狗默认 120 秒；插件 RPC 超时默认 60 秒
     expect(DEFAULT_PREFS['fizz.web.subagentIdleTimeout']).toBe('120')
     expect(DEFAULT_PREFS['fizz.web.pluginRpcTimeout']).toBe('60')
+    // 子智能体模型请求重试默认 2 次，与主 Agent 的重试各自保存
+    expect(DEFAULT_PREFS['fizz.web.subagentMaxRetries']).toBe('2')
+  })
+
+  it('子智能体重试次数与主 Agent 重试次数互相独立', () => {
+    expect(normalizePrefsPatch({
+      'fizz.web.maxRetries': '5',
+      'fizz.web.subagentMaxRetries': '9'
+    })).toEqual({
+      'fizz.web.maxRetries': '5',
+      'fizz.web.subagentMaxRetries': '9'
+    })
+    expect(normalizePrefs({ 'fizz.web.maxRetries': '5', 'fizz.web.subagentMaxRetries': '0' })).toMatchObject({
+      'fizz.web.maxRetries': '5',
+      'fizz.web.subagentMaxRetries': '0'
+    })
+    // 0 = 不限制；负数夹到 0，上界夹到 1000，空串判非法
+    expect(normalizePrefsPatch({ 'fizz.web.subagentMaxRetries': '-2' })).toEqual({
+      'fizz.web.subagentMaxRetries': '0'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.subagentMaxRetries': '1e9' })).toEqual({
+      'fizz.web.subagentMaxRetries': '1000'
+    })
+    expect(normalizePrefsPatch({ 'fizz.web.subagentMaxRetries': '' })).toEqual({})
   })
 
   it('子智能体 / 插件超时：子智能体允许 0（关闭），插件超时至少 1 秒', () => {

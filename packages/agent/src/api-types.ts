@@ -57,6 +57,11 @@ export interface ChatRequest {
    */
   maxRetries?: number;
   /**
+   * 子智能体模型请求失败后的自动重试次数。**0 = 不限制**；缺省 = 服务端偏好
+   * `fizz.web.subagentMaxRetries`（与主 Agent 的 `maxRetries` 互相独立）。
+   */
+  subagentMaxRetries?: number;
+  /**
    * 同一批 tool-call 最多同时执行几个（1 = 串行，缺省 = `DEFAULT_TOOL_CALL_CONCURRENCY`）。
    * 每一轮请求都带上（这个偏好存在客户端）；只影响内置 Agent 的工具执行。
    */

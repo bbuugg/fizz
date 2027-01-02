@@ -148,13 +148,21 @@ export const DELEGATION_HANDLE_PREFIX = '[Delegated: '
 /**
  * 子智能体内部的流事件（`subagent-event.event` 的形状）。
  *
- * 刻意只取 `AgentStreamEvent` 里的这四个分支：它们正是「一条助手消息」的全部内容
- * （正文 / 思考 / 工具调用 / 结果），足够让子智能体和主任务长得一样，又不会让子智能体
- * 的帧里再套一层派活 / finish 之类的父级语义。
+ * 取 `AgentStreamEvent` 里属于「一条助手消息」的分支（正文 / 思考 / 工具调用 / 结果），
+ * 再加上原生的 `request-start` / `retry` —— 子智能体和主任务长得一样，重试也能在自己的
+ * 消息流里回滚失败尝试的输出；不会让子智能体的帧里再套一层派活 / finish 之类的父级语义。
  */
 export type DelegationStreamEvent =
   | { type: 'text-delta'; delta: string }
   | { type: 'reasoning-delta'; delta: string }
+  | { type: 'request-start' }
+  | {
+      type: 'retry'
+      attempt: number
+      maxRetries: number | null
+      message?: string
+      resume?: boolean
+    }
   | {
       type: 'tool-output-delta'
       toolCallId: string

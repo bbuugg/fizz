@@ -25,7 +25,7 @@ import type { SshAuthType, SshCharset, SshHostConfig, SshHostInput, SshTunnel, S
 import type { DelegationStreamEvent, SubagentRunStatus } from '@fizz/agent/types'
 import type { TransferImportResult, TransferKind, TransferPayload } from './transfer-types'
 import type { ConversationQueueOperation, TrustedHostKeyView, TrustedHostKeyInput } from './api-types'
-import { appendPartDelta, foldToolResult, normalizeHistoryMessages } from './message-parts'
+import { appendPartDelta, foldToolResult, normalizeHistoryMessages, preserveCompactionSummary } from './message-parts'
 import { normalizeReasoningEffort } from './model-settings'
 import type { AcpAgentConfig, AcpAgentHealth, AcpModelOption } from '@fizz/acp'
 import {
@@ -400,7 +400,52 @@ export function sameWorkspacePath(a: string, b: string): boolean {
  * `tool-output-delta` 是流式期瞬态字段（`liveOutput`），不落盘 —— 与主消息一致，
  * 命令输出最终以 `tool-result` 为准。
  */
+/**
+ * 子智能体请求的检查点（与 `apps/server/src/server/agent-parts.ts` 同一套口径）。
+ *
+ * 迟到批写里的 `applySubagentEvents` 每次都会克隆 parts 数组，这里必须把检查点从旧数组
+ * 搬到新数组，否则隔着攒批窗口（`request-start` 与 `retry` 落在两批）就会丢。
+ */
+const delegationRequestCheckpoints = new WeakMap<AgentMessagePart[], AgentMessagePart[]>()
+
+function transferDelegationRequestCheckpoint(
+  from: AgentMessagePart[],
+  to: AgentMessagePart[]
+): void {
+  const checkpoint = delegationRequestCheckpoints.get(from)
+  if (checkpoint) delegationRequestCheckpoints.set(to, checkpoint)
+}
+
+function truncateDelegationToLastSettledTool(parts: AgentMessagePart[]): void {
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const part = parts[i]
+    if (!part) continue
+    if (part.type === 'tool-call' && part.output !== undefined) {
+      parts.length = i + 1
+      return
+    }
+  }
+  parts.length = 0
+}
+
 function foldDelegationStreamEvent(parts: AgentMessagePart[], event: DelegationStreamEvent): void {
+  if (event.type === 'request-start') {
+    delegationRequestCheckpoints.set(parts, structuredClone(parts))
+    return
+  }
+  if (event.type === 'retry') {
+    const checkpoint = delegationRequestCheckpoints.get(parts)
+    if (checkpoint) {
+      parts.splice(0, parts.length, ...structuredClone(checkpoint))
+      return
+    }
+    const original = [...parts]
+    if (event.resume) truncateDelegationToLastSettledTool(parts)
+    else parts.length = 0
+    const restored = preserveCompactionSummary(original, parts)
+    if (restored !== parts) parts.push(...restored.slice(parts.length))
+    return
+  }
   if (event.type === 'text-delta') {
     appendPartDelta(parts, 'text', event.delta)
     return
@@ -1611,6 +1656,7 @@ export class AgentDomain {
       const part = message.parts[partIndex] as Extract<AgentMessagePart, { type: 'tool-call' }>
       const delegation = part.delegation!
       const nextDelegationParts = delegation.parts.slice()
+      transferDelegationRequestCheckpoint(delegation.parts, nextDelegationParts)
       foldDelegationStreamEvent(nextDelegationParts, event)
       const nextParts = message.parts.slice()
       nextParts[partIndex] = { ...part, delegation: { ...delegation, parts: nextDelegationParts } }

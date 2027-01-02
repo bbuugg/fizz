@@ -1328,6 +1328,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
       permissionMode,
       confirmTimeoutMin,
       maxRetries,
+      subagentMaxRetries,
       toolCallConcurrency,
       maxSteps,
     } = get();
@@ -1469,6 +1470,8 @@ export function createConversationRunLoop(ctx: ConvCore) {
             confirmTimeoutMin > 0 ? Math.round(confirmTimeoutMin * 60000) : 0,
           // 模型请求自动重试次数（0 = 不限制）：服务端据此在可重试的请求错误（网络 / 空响应）上重试
           maxRetries,
+          // 子智能体独立的模型请求重试次数（不跟随主 Agent）
+          subagentMaxRetries,
           // 同一批 tool-call 的并发上限：模型一次返回一大批工具调用时，服务端按这个数排队
           toolCallConcurrency,
           // 一轮最多跑多少步：达到上限后服务端会停下这一轮（即使还有没跑完的工具调用）

@@ -36,7 +36,7 @@ describe('resolveContainerSubagents', () => {
     }
     const resolveModelConfig = vi.fn((configId: string, modelId: string) => model(`${configId}:${modelId}`))
 
-    const result = resolveContainerSubagents(settings, resolveModelConfig)
+    const result = resolveContainerSubagents(settings, resolveModelConfig, 7)
 
     expect(result).toMatchObject({
       ids: ['explorer', 'custom-review'],
@@ -47,7 +47,8 @@ describe('resolveContainerSubagents', () => {
         explorer: model('explorer-config:explorer-model'),
         'custom-review': model('definition-config:definition-model')
       },
-      maxSteps: { explorer: 12 }
+      maxSteps: { explorer: 12 },
+      maxRetries: 7
     })
     expect(resolveModelConfig).toHaveBeenCalledTimes(3)
   })

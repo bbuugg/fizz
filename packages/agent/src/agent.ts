@@ -469,6 +469,8 @@ export interface AgentSubagentOptions {
   model?: AiModelConfig
   /** 设置页给的子智能体步数上限（按 id）。缺省 = 各子智能体的规格默认值 */
   maxSteps?: Partial<Record<SubagentId, number>>
+  /** 子智能体模型请求自动重试次数（0 = 不限制）。缺省 = `DEFAULT_MAX_RETRIES` */
+  maxRetries?: number
   /** 本轮用户消息里的图片附件（读图子智能体的输入；缺省 = 只能读工作区里的图片） */
   images?: SubagentImageSources
 }
@@ -1329,6 +1331,9 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
                 ? { subagentModel: withModelApiStyle(subagentCaps?.model) }
                 : {}),
               ...(subagentCaps?.maxSteps ? { maxSteps: subagentCaps?.maxSteps } : {}),
+              ...(subagentCaps?.maxRetries !== undefined
+                ? { maxRetries: subagentCaps.maxRetries }
+                : {}),
               ...(subagentCaps?.defs ? { definitions: subagentCaps?.defs } : {}),
               ...(subagentCaps?.overrides ? { overrides: subagentCaps?.overrides } : {}),
               ...(subagentCaps?.perIdModels

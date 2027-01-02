@@ -542,6 +542,25 @@ export function SubagentsTab({ app, subpage }: { app: AgentApp; subpage?: string
                 </span>
               )}
             />
+            <SettingsRow
+              icon={<RotateCcw className="size-3.5" />}
+              title={tr('子智能体模型请求重试')}
+              description={tr('0 = 不限；已跑完的工具步骤不会重跑')}
+              trailing={(
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <NumberField
+                    variant="muted"
+                    value={app.subagentMaxRetries}
+                    min={0}
+                    onValueChange={(next) => app.setSubagentMaxRetries(next ?? 0)}
+                    invalidHint={tr('需为不小于 0 的整数（0 = 不限）')}
+                    aria-label={tr('子智能体模型请求重试')}
+                    className="w-24 font-mono"
+                  />
+                  <span className="text-xs text-muted-foreground">{tr('次')}</span>
+                </span>
+              )}
+            />
           </SettingsGroup>
         </>
       )}

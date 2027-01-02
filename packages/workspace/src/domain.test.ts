@@ -152,6 +152,54 @@ it('后台子智能体过程事件批量折进已落盘派活卡，不改 update
   ])).toBe(false)
 })
 
+/** 防回归：后台子智能体的 request-start 与 retry 可能落在不同攒批里，检查点不能丢。 */
+it('后台子智能体跨批重试仍回滚失败输出（含 resume 回退）', async () => {
+  const workspace = await domain.addWorkspace({ path: dataDir })
+  const conversation = domain.saveConversation({ workspaceId: workspace.id, title: 'bg-retry' })
+  domain.appendMessages(conversation.id, [{
+    id: 'm', role: 'assistant', createdAt: Date.now(),
+    parts: [{
+      type: 'tool-call', toolCallId: 'call-1', toolName: 'agent-explorer', input: {},
+      delegation: { subagentId: 'explorer', task: 't', status: 'running', startedAt: 10, parts: [] }
+    }]
+  }])
+  const emit = (event: Parameters<typeof domain.applySubagentEvents>[1][number]['event']) =>
+    domain.applySubagentEvents(conversation.id, [{ toolCallId: 'call-1', event }])
+  const delegationParts = () => {
+    const part = domain.getConversation(conversation.id)!.messages[0]!.parts[0]
+    if (part.type !== 'tool-call' || !part.delegation) throw new Error('派活卡丢失')
+    return part.delegation.parts
+  }
+
+  emit({ type: 'request-start' })
+  emit({ type: 'text-delta', delta: '失败尝试' })
+  expect(delegationParts()).toEqual([{ type: 'text', text: '失败尝试' }])
+  // 下一批才收到 retry：必须靠搬过去的检查点回滚到 request-start 之前
+  emit({ type: 'retry', attempt: 1, maxRetries: 2, message: '503' })
+  expect(delegationParts()).toEqual([])
+
+  // 无检查点的旧会话 / ACP 链路：resume 只回滚到最后一个已落定工具结果
+  const legacy = domain.saveConversation({ workspaceId: workspace.id, title: 'bg-resume' })
+  domain.appendMessages(legacy.id, [{
+    id: 'm', role: 'assistant', createdAt: Date.now(),
+    parts: [{
+      type: 'tool-call', toolCallId: 'call-1', toolName: 'agent-explorer', input: {},
+      delegation: { subagentId: 'explorer', task: 't', status: 'running', startedAt: 10, parts: [] }
+    }]
+  }])
+  const emitLegacy = (event: Parameters<typeof domain.applySubagentEvents>[1][number]['event']) =>
+    domain.applySubagentEvents(legacy.id, [{ toolCallId: 'call-1', event }])
+  emitLegacy({ type: 'tool-call', toolCallId: 't1', toolName: 'read', input: { path: 'a.ts' } })
+  emitLegacy({ type: 'tool-result', toolCallId: 't1', toolName: 'read', output: 'ok' })
+  emitLegacy({ type: 'text-delta', delta: '半截' })
+  emitLegacy({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
+  const legacyPart = domain.getConversation(legacy.id)!.messages[0]!.parts[0]
+  if (legacyPart.type !== 'tool-call' || !legacyPart.delegation) throw new Error('派活卡丢失')
+  expect(legacyPart.delegation.parts).toEqual([
+    { type: 'tool-call', toolCallId: 't1', toolName: 'read', input: { path: 'a.ts' }, output: 'ok' }
+  ])
+})
+
 /** 防回归：同一应用时间线切换 Agent 后保留各自原生绑定，重启也不能丢历史。 */
 describe('会话 Agent 切换', () => {
   it('通用配置按 Agent 保存，经过内置与重启后仍恢复各自的选择', async () => {

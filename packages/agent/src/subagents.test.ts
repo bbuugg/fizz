@@ -53,6 +53,7 @@ const modelStream = vi.hoisted(() => vi.fn<(args: {
   tools?: Record<string, unknown>
   abortSignal?: AbortSignal
 }) => unknown>())
+const lastEngineOpts = vi.hoisted(() => ({ current: undefined as { maxRetries?: number } | undefined }))
 
 vi.mock('./pi-engine', async () => {
   const { LoopGuard } = await import('./loop-guard')
@@ -65,9 +66,11 @@ vi.mock('./pi-engine', async () => {
       messages?: unknown[]
       tools?: Record<string, unknown>
       maxSteps?: number
+      maxRetries?: number
       loopGuard?: { startStep?: () => void; text?: (delta: string) => string; stop?: unknown }
       abortSignal?: AbortSignal
     }) {
+      lastEngineOpts.current = opts
       const guard = opts.loopGuard ?? new LoopGuard()
       const signal = opts.abortSignal ?? new AbortController().signal
       let controller!: ReadableStreamDefaultController<unknown>
@@ -126,6 +129,16 @@ vi.mock('./pi-engine', async () => {
                 stepUsage = mergeRawUsage(stepUsage, normalizeUsage(part.usage))
               } else if (type === 'finish') {
                 finishReason = typeof part.finishReason === 'string' ? part.finishReason : undefined
+              } else if (type === 'request-start') {
+                send({ type: 'request-start' })
+              } else if (type === 'retry') {
+                send({
+                  type: 'retry',
+                  attempt: part.attempt,
+                  maxRetries: part.maxRetries ?? null,
+                  ...(part.message ? { message: part.message } : {}),
+                  ...(part.resume ? { resume: true } : {})
+                })
               } else if (type === 'error') {
                 result.error = part.error ?? new Error('stream error')
                 finishReason = 'error'
@@ -512,6 +525,8 @@ function build(
     permissionMode?: 'full' | 'confirm' | 'readonly'
     /** 父轮插件工具（通用透传给子 run） */
     pluginTools?: Record<string, unknown>
+    /** 子智能体独立的重试次数 */
+    maxRetries?: number
   } = {}
 ): Built {
   const events: AgentStreamEvent[] = []
@@ -522,6 +537,7 @@ function build(
     workspaceName: 'fake',
     model: {} as AiModelConfig,
     ...(extra.maxSteps ? { maxSteps: extra.maxSteps } : {}),
+    ...(extra.maxRetries !== undefined ? { maxRetries: extra.maxRetries } : {}),
     ...(extra.definitions ? { definitions: extra.definitions } : {}),
     ...(extra.overrides ? { overrides: extra.overrides } : {}),
     ...(extra.perIdModels ? { perIdModels: extra.perIdModels } : {}),
@@ -1825,5 +1841,44 @@ describe('后台子智能体的内部命令不挂父轮停止表', () => {
     await pending
     release()
     await vi.waitFor(() => expect(test.view('parent-1')?.status).toBe('done'))
+  })
+})
+
+
+/** 防回归：子智能体重试次数走自己的配置（0 = 不限），并把自己的重试帧转发给父流。 */
+describe('子智能体重试配置与事件转发', () => {
+  it('把独立配置传给子引擎，0 映射为不限次数', async () => {
+    modelStream.mockReturnValue(fakeStream('完成') as never)
+    await delegate(build({ maxRetries: 7 }), '任务一', 'p1')
+    expect(lastEngineOpts.current?.maxRetries).toBe(7)
+    await delegate(build({ maxRetries: 0 }), '任务二', 'p2')
+    expect(lastEngineOpts.current?.maxRetries).toBe(Infinity)
+    // 不传时按缺省 2 次
+    await delegate(build(), '任务三', 'p3')
+    expect(lastEngineOpts.current?.maxRetries).toBe(2)
+  })
+
+  it('转发 request-start 与 retry（保留 message 与 resume）', async () => {
+    const built = build()
+    modelStream.mockReturnValue({
+      ...fakeStream('完成'),
+      fullStream: (async function* () {
+        yield { type: 'request-start' }
+        yield { type: 'text-delta', text: '失败尝试' }
+        yield { type: 'retry', attempt: 1, maxRetries: 3, message: '503', resume: true }
+        yield { type: 'text-delta', text: '完成' }
+        yield { type: 'finish', finishReason: 'stop' }
+      })()
+    } as never)
+    const out = await delegate(built)
+    // 转给父上下文的是成功尝试的结论，失败的半截输出不能混进来
+    expect(out).toBe('完成')
+    const nested = built.events.flatMap((event) =>
+      event.type === 'subagent-event' ? [event.event] : []
+    )
+    expect(nested).toContainEqual({ type: 'request-start' })
+    expect(nested).toContainEqual({
+      type: 'retry', attempt: 1, maxRetries: 3, message: '503', resume: true
+    })
   })
 })

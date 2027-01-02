@@ -23,7 +23,8 @@ function resolveContainerModel(
  */
 export function resolveContainerSubagents(
   settings: SubagentSettings,
-  resolveModelConfig: (configId: string, modelId: string) => AiModelConfig
+  resolveModelConfig: (configId: string, modelId: string) => AiModelConfig,
+  maxRetries?: number
 ): ContainerSubagentOptions | undefined {
   if (settings.enabled.length === 0) return undefined
 
@@ -77,6 +78,7 @@ export function resolveContainerSubagents(
     ...(settings.overrides ? { overrides: settings.overrides } : {}),
     ...(Object.keys(perIdModels).length > 0 ? { perIdModels } : {}),
     ...(model ? { model } : {}),
-    ...(settings.maxSteps ? { maxSteps: settings.maxSteps } : {})
+    ...(settings.maxSteps ? { maxSteps: settings.maxSteps } : {}),
+    ...(maxRetries !== undefined ? { maxRetries } : {})
   }
 }
