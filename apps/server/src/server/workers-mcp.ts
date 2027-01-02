@@ -64,7 +64,10 @@ export async function workersMcpResponse(
         description: def.description,
         inputSchema: def.inputSchema as HostedMcpTool['inputSchema'],
         annotations: { openWorldHint: true },
-        execute: async (input: unknown): Promise<HostedMcpResult> => {
+        execute: async (
+          input: unknown,
+          options?: { abortSignal?: AbortSignal }
+        ): Promise<HostedMcpResult> => {
           const current = resolveAccess()
           if (
             !current ||
@@ -76,7 +79,7 @@ export async function workersMcpResponse(
           }
           const error = gateError(current)
           if (error) throw error
-          return await def.execute(input)
+          return await def.execute(input, options)
         }
       } satisfies HostedMcpTool
     ])

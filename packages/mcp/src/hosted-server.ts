@@ -36,7 +36,10 @@ export interface HostedMcpTool {
   /** Zod schema（旧内置工具）或原始 JSON Schema（上游 MCP 工具透传） */
   inputSchema: AnySchema | Record<string, unknown>
   annotations?: HostedMcpAnnotations
-  execute(input: unknown): Promise<HostedMcpResult> | HostedMcpResult
+  execute(
+    input: unknown,
+    options?: { abortSignal?: AbortSignal }
+  ): Promise<HostedMcpResult> | HostedMcpResult
 }
 
 export interface HostedMcpServerOptions {
@@ -68,9 +71,21 @@ function resolveInputSchema(schema: HostedMcpTool['inputSchema']): Tool['inputSc
   return json as Tool['inputSchema']
 }
 
-async function callToolResult(tool: HostedMcpTool, input: unknown): Promise<CallToolResult> {
+/** 连接断开（request.signal）或协议取消（extra.signal）任一发生都要停掉正在等/跑的工具 */
+function combineSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+  const active = signals.filter((signal): signal is AbortSignal => signal !== undefined)
+  if (active.length === 0) return undefined
+  if (active.length === 1) return active[0]
+  return AbortSignal.any(active)
+}
+
+async function callToolResult(
+  tool: HostedMcpTool,
+  input: unknown,
+  abortSignal?: AbortSignal
+): Promise<CallToolResult> {
   try {
-    const result = await tool.execute(input)
+    const result = await tool.execute(input, abortSignal ? { abortSignal } : undefined)
     if (typeof result === 'string') {
       return { content: [{ type: 'text', text: result }] }
     }
@@ -110,7 +125,8 @@ export async function hostedMcpResponse(
       ...(tool.annotations ? { annotations: tool.annotations } : {})
     }))
   }))
-  mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const requestSignal = request.signal
+  mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const tool = options.tools[request.params.name]
     if (!tool) {
       return {
@@ -118,7 +134,11 @@ export async function hostedMcpResponse(
         content: [{ type: 'text', text: `Unknown tool: ${request.params.name}` }]
       }
     }
-    return callToolResult(tool, request.params.arguments ?? {})
+    return callToolResult(
+      tool,
+      request.params.arguments ?? {},
+      combineSignals(requestSignal, extra.signal)
+    )
   })
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

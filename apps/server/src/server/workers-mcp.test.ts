@@ -95,7 +95,10 @@ describe('协作工具 MCP', () => {
     const ok = await call('tools/call', { name: 'worker_list', arguments: {} })
     expect(ok.isError).toBeUndefined()
     expect(ok.content?.[0]?.text).toBe('[]')
-    expect(execute).toHaveBeenCalledWith({})
+    expect(execute).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ abortSignal: expect.any(AbortSignal) })
+    )
 
     let live: typeof access | undefined = access
     const listImpl = mock.buildOrchestrationHostedTools.getMockImplementation()!

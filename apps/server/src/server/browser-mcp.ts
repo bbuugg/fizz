@@ -86,14 +86,17 @@ export async function browserMcpResponse(request: Request, resolveAccess: () => 
         description: def.description,
         inputSchema: def.inputSchema as HostedMcpTool['inputSchema'],
         annotations: 'annotations' in def ? def.annotations ?? { openWorldHint: true } : { openWorldHint: false },
-        execute: async (input: unknown): Promise<HostedMcpResult> => {
+        execute: async (
+          input: unknown,
+          options?: { abortSignal?: AbortSignal }
+        ): Promise<HostedMcpResult> => {
           const current = resolveAccess()
           if (!current || current.conversationId !== access.conversationId || !access.turnId || current.turnId !== access.turnId) {
             throw new Error('浏览器工具只能在发起请求的对话轮次进行中调用。')
           }
           const error = gateError(current)
           if (error) throw new Error(error)
-          const result = await def.execute(input)
+          const result = await def.execute(input, options)
           if (shouldNotifyBrowserActive(def.name)) {
             emitServerEvent({ type: 'browser:active', conversationId: access.conversationId })
           }

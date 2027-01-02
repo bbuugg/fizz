@@ -63,7 +63,10 @@ export function browserMarkdownTool(conversationId: string) {
     name: 'send_browser_screenshot',
     description: 'Capture the current agent browser tab for the user. Include the returned Markdown image verbatim in your reply, outside code fences. Use fullPage OR a CSS selector. Never ask for screen sharing.',
     inputSchema: screenshotSchema,
-    execute: (input: unknown) => browserMarkdown(conversationId, screenshotSchema.parse(input))
+    execute: (
+      input: unknown,
+      options?: { abortSignal?: AbortSignal }
+    ) => browserMarkdown(conversationId, screenshotSchema.parse(input), options?.abortSignal)
   }
 }
 

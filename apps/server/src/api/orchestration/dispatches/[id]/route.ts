@@ -37,7 +37,7 @@ export async function POST(request: Request, { params }: Context) {
     }
     if (body.action === 'wait') {
       return Response.json({
-        dispatch: await waitForOrchestrationDispatch(id, body.timeoutMs ?? 120_000),
+        dispatch: await waitForOrchestrationDispatch(id, body.timeoutMs ?? 120_000, request.signal),
         messages: listOrchestrationMessages(id)
       })
     }

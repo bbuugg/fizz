@@ -80,3 +80,51 @@ describe('worker_agents 参数传递', () => {
     expect(callbacks.agents).not.toHaveBeenCalled()
   })
 })
+
+/** 防回归：整轮停止时 worker_wait 必须立刻收场，并把中止信号带到等待回调里。 */
+describe('worker_wait 中止', () => {
+  it('内置工具透传 abortSignal，回调中止后返回停止文案而不是仍在等待的结果', async () => {
+    const controller = new AbortController()
+    const wait = vi.fn(async (_input: unknown, options?: { signal?: AbortSignal }) => {
+      expect(options?.signal).toBe(controller.signal)
+      controller.abort()
+      return { dispatch: null, settled: [], running: [], messages: [], timedOut: false }
+    })
+    const tools = buildOrchestrationTools({ ...agentCallbacks(), wait })
+    const out = await tools.worker_wait!.execute!({}, {
+      toolCallId: 'wait',
+      messages: [],
+      abortSignal: controller.signal
+    })
+    expect(out).toBe('The user stopped worker_wait; do not retry it this turn.')
+    expect(wait).toHaveBeenCalledOnce()
+  })
+
+  it('信号已中止时不再调用等待回调', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const wait = vi.fn(async () => null)
+    const tools = buildOrchestrationTools({ ...agentCallbacks(), wait })
+    const out = await tools.worker_wait!.execute!({}, {
+      toolCallId: 'wait',
+      messages: [],
+      abortSignal: controller.signal
+    })
+    expect(out).toBe('The user stopped worker_wait; do not retry it this turn.')
+    expect(wait).not.toHaveBeenCalled()
+  })
+
+  it('hosted MCP 工具同样把 abortSignal 透传给等待回调', async () => {
+    const controller = new AbortController()
+    const wait = vi.fn(async (_input: unknown, options?: { signal?: AbortSignal }) => {
+      expect(options?.signal).toBe(controller.signal)
+      controller.abort()
+      return null
+    })
+    const tools = await buildOrchestrationHostedTools({ ...agentCallbacks(), wait })
+    const tool = tools.find((candidate) => candidate.name === 'worker_wait')!
+    const out = await tool.execute({}, { abortSignal: controller.signal })
+    expect(out).toBe('The user stopped worker_wait; do not retry it this turn.')
+    expect(wait).toHaveBeenCalledOnce()
+  })
+})

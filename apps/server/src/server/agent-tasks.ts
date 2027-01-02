@@ -69,8 +69,13 @@ export function createAgentTaskBridge(sessionId: string): AgentTaskBridge {
       if (!belongsToSession(id, sessionId)) return null
       return await cancelBackgroundTask(id)
     },
-    waitTasks: (ids, mode, timeoutMs) =>
-      waitForBackgroundTasks(ids.filter((id) => belongsToSession(id, sessionId)), mode, timeoutMs),
+    waitTasks: (ids, mode, timeoutMs, signal) =>
+      waitForBackgroundTasks(
+        ids.filter((id) => belongsToSession(id, sessionId)),
+        mode,
+        timeoutMs,
+        signal
+      ),
     acknowledgeTaskResult: (ids) => {
       for (const id of ids) {
         consumeConversationNotice('subagent', id, sessionId)

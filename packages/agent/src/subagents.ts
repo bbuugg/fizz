@@ -1342,34 +1342,45 @@ export function buildDelegationTools(
     const createdThisTurn = (view: BackgroundTaskView): boolean => !externalBaseline.has(view.id)
     const claimedExternal = new Set<string>()
 
-    /** 等一批后台任务：`any` / `all`，最多 `WAIT_SLICE_MS` */
+    /** 等一批后台任务：`any` / `all`，最多 `WAIT_SLICE_MS`；整轮中止立刻返回 */
     const waitViews = async (
       pending: BackgroundTaskView[],
-      mode: 'any' | 'all'
+      mode: 'any' | 'all',
+      signal?: AbortSignal
     ): Promise<number> => {
-      if (pending.length === 0) return 0
+      if (pending.length === 0 || signal?.aborted) return 0
       const startedWaiting = Date.now()
       let timer: ReturnType<typeof setTimeout> | undefined
       let timedOut = false
+      let onAbort: (() => void) | undefined
       const timeout = new Promise<void>((resolve) => {
         timer = setTimeout(() => {
           timedOut = true
           resolve()
         }, WAIT_SLICE_MS)
       })
+      const aborted = signal
+        ? new Promise<void>((resolve) => {
+            onAbort = resolve
+            signal.addEventListener('abort', onAbort, { once: true })
+          })
+        : undefined
       try {
         await Promise.race([
           bridge.waitTasks(
             pending.map((view) => view.id),
             mode,
-            WAIT_SLICE_MS
+            WAIT_SLICE_MS,
+            signal
           ),
-          timeout
+          timeout,
+          ...(aborted ? [aborted] : [])
         ])
       } finally {
         if (timer) clearTimeout(timer)
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort)
       }
-      return timedOut
+      return timedOut && !signal?.aborted
         ? Date.now() - startedWaiting
         : Math.min(Date.now() - startedWaiting, WAIT_SLICE_MS)
     }
@@ -1394,10 +1405,15 @@ export function buildDelegationTools(
             'any (default): return when any task finishes and include all finished results; all: wait for every task.'
           )
       }),
-      execute: async (input: {
-        taskIds?: string[]
-        mode?: 'any' | 'all'
-      }): Promise<string> => {
+      execute: async (
+        input: {
+          taskIds?: string[]
+          mode?: 'any' | 'all'
+        },
+        options?: { abortSignal?: AbortSignal }
+      ): Promise<string> => {
+        const signal = options?.abortSignal
+        if (signal?.aborted) return 'The user stopped task_wait; do not retry it this turn.'
         const requested = [
           ...new Set((input?.taskIds ?? []).map((id) => (id ?? '').trim()).filter(Boolean))
         ]
@@ -1438,8 +1454,9 @@ export function buildDelegationTools(
         const hasReady = running.length < targets.length
         let waitedMs = 0
         if (running.length > 0 && !(mode === 'any' && hasReady)) {
-          waitedMs = await waitViews(running, mode)
+          waitedMs = await waitViews(running, mode, signal)
         }
+        if (signal?.aborted) return 'The user stopped task_wait; do not retry it this turn.'
         const fresh = targets.map((view) => findView(view.id) ?? view)
 
         if (fresh.length === 1 && missing.length === 0) {

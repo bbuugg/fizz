@@ -436,7 +436,10 @@ export async function buildMcpToolset(
             // 来源标记：只随工具对象在进程内流转，不发给模型。内置插件 mcp-tool-search
             // 靠它识别 MCP 工具并拿 server 名做检索加权（注册来源 `mcp` 是另一个信号）。
             metadata: { mcpServer: config.name },
-            execute: async (input: unknown) => {
+            execute: async (
+              input: unknown,
+              options?: { abortSignal?: AbortSignal }
+            ) => {
               /*
                * `intent` 由内置插件注入、并在校验阶段被摘掉（`plugins/tool-intent`），
                * 所以这里拿到的是干净的业务入参，直接转发即可 —— 不需要再摘字段。
@@ -445,11 +448,19 @@ export async function buildMcpToolset(
                 input && typeof input === 'object' && !Array.isArray(input)
                   ? (input as Record<string, unknown>)
                   : {}
+              const signal = options?.abortSignal
+              if (signal?.aborted) {
+                return 'The user stopped this MCP tool call; do not retry it this turn.'
+              }
               try {
-                const res = (await state.client!.callTool({
-                  name: t.name,
-                  arguments: args
-                })) as CallToolResult
+                const res = (await state.client!.callTool(
+                  {
+                    name: t.name,
+                    arguments: args
+                  },
+                  undefined,
+                  signal ? { signal } : undefined
+                )) as CallToolResult
                 const isError = res.isError === true
                 const text = (res.content ?? [])
                   .map((c) =>
@@ -458,6 +469,9 @@ export async function buildMcpToolset(
                   .join('\n')
                 return isError ? `[MCP tool error] ${text}` : text
               } catch (err) {
+                if (signal?.aborted) {
+                  return 'The user stopped this MCP tool call; do not retry it this turn.'
+                }
                 return `[MCP tool call failed] ${err instanceof Error ? err.message : String(err)}`
               }
             }

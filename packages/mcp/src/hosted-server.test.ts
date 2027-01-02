@@ -1,5 +1,5 @@
 /** 防回归：通用内置 MCP 服务器能真实完成 initialize / tools/list / tools/call，错误以 isError 回传；原始 JSON Schema 与 image 内容块原样透传。 */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { hostedMcpResponse, type HostedMcpTool } from './hosted-server'
 
@@ -84,6 +84,54 @@ describe('通用内置 MCP 服务器', () => {
     const missing = await rpc('tools/call', { name: 'nope', arguments: {} })
     expect(missing.isError).toBe(true)
     expect(missing.content?.[0]?.text).toBe('Unknown tool: nope')
+  })
+
+  it('工具执行收到请求中止信号，连接断开时等待中的调用立刻收场', async () => {
+    const controller = new AbortController()
+    let received: AbortSignal | undefined
+    let aborted = false
+    const slowTool: HostedMcpTool = {
+      description: 'Wait until aborted',
+      inputSchema: z.object({}),
+      execute: (_input, options) => {
+        received = options?.abortSignal
+        return new Promise<string>((resolve) => {
+          if (!received) {
+            resolve('missing signal')
+            return
+          }
+          received.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              resolve('stopped')
+            },
+            { once: true }
+          )
+        })
+      }
+    }
+    const pending = hostedMcpResponse(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'slow', arguments: {} }
+        }),
+        signal: controller.signal
+      }),
+      { name: 'test-mcp', version: '1.0.0', tools: { slow: slowTool } }
+    )
+    await vi.waitFor(() => expect(received).toBeInstanceOf(AbortSignal))
+    controller.abort()
+    const response = await pending
+    expect(response.status).toBe(200)
+    const body = await response.json() as { result?: { content?: Array<{ text?: string }> } }
+    expect(aborted).toBe(true)
+    expect(body.result?.content?.[0]?.text).toBe('stopped')
   })
 
   it('initialize 响应透传 MCP instructions', async () => {

@@ -966,12 +966,14 @@ export interface OrchestrationDispatchWaitResult {
  */
 export async function waitForOrchestrationDispatches(
   dispatchIds: readonly string[],
-  timeoutMs = 120_000
+  timeoutMs = 120_000,
+  signal?: AbortSignal
 ): Promise<OrchestrationDispatchWaitResult> {
   const ids = [...new Set(dispatchIds.filter(Boolean))]
   if (ids.length === 0) return { dispatch: null, settled: [], running: [], timedOut: false }
   const deadline = Date.now() + Math.max(0, timeoutMs)
   for (;;) {
+    if (signal?.aborted) return { dispatch: null, settled: [], running: [], timedOut: false }
     const dispatches = store.snapshot().orchestrationDispatches
     const targets = ids.map(id => dispatches?.find(d => d.id === id))
     // 全部目标都不存在（错 id）：不白等整个超时
@@ -996,15 +998,25 @@ export async function waitForOrchestrationDispatches(
       return { dispatch: settled[0] ?? null, settled, running, awaitingInstruction, waitingForInput, timedOut: false }
     }
     if (Date.now() >= deadline) return { dispatch: null, settled: [], running, timedOut: true }
-    await new Promise((resolve) => setTimeout(resolve, 250))
+    await new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (): void => {
+        if (timer) clearTimeout(timer)
+        signal?.removeEventListener('abort', finish)
+        resolve()
+      }
+      timer = setTimeout(finish, 250)
+      signal?.addEventListener('abort', finish, { once: true })
+    })
   }
 }
 
 export async function waitForOrchestrationDispatch(
   dispatchId: string,
-  timeoutMs = 120_000
+  timeoutMs = 120_000,
+  signal?: AbortSignal
 ): Promise<OrchestrationDispatch | undefined> {
-  const result = await waitForOrchestrationDispatches([dispatchId], timeoutMs)
+  const result = await waitForOrchestrationDispatches([dispatchId], timeoutMs, signal)
   if (result.dispatch) return result.dispatch
   return readSnapshot().dispatches.find((d) => d.id === dispatchId)
 }
@@ -1101,7 +1113,7 @@ export function createOrchestrationToolCallbacks(input: {
         ...(dispatchInput.prompt ? { prompt: dispatchInput.prompt } : {})
       })
     },
-    wait: async (waitInput) => {
+    wait: async (waitInput, waitOptions) => {
       const snapshot = listConversationOrchestration(conversationId)
       const latestDispatchIn = (taskId: string) =>
         snapshot.dispatches
@@ -1138,7 +1150,8 @@ export function createOrchestrationToolCallbacks(input: {
       }
       const result = await waitForOrchestrationDispatches(
         targetIds,
-        waitInput.timeoutMs ?? 120_000
+        waitInput.timeoutMs ?? 120_000,
+        waitOptions?.signal
       )
       const current = listConversationOrchestration(conversationId)
       const targets = new Set(targetIds)

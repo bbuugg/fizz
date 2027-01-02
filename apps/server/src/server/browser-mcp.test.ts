@@ -102,7 +102,10 @@ describe('内部浏览器 MCP', () => {
     const result = await call('tools/call', { name: 'browser_snapshot', arguments: {} })
     expect(result.isError).toBeUndefined()
     expect(result.content?.[0]?.text).toBe('snapshot ok')
-    expect(mock.executeTool).toHaveBeenCalledWith({})
+    expect(mock.executeTool).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({ abortSignal: expect.any(AbortSignal) })
+    )
     expect(mock.emitServerEvent).toHaveBeenCalledWith({ type: 'browser:active', conversationId: 'conv' })
 
     mock.executeTool.mockResolvedValue({

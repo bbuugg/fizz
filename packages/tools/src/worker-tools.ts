@@ -32,11 +32,14 @@ export interface OrchestrationToolCallbacks {
     prompt?: string
     agentId?: string
   }): Promise<unknown>
-  wait(input: {
-    dispatchIds?: string[]
-    taskIds?: string[]
-    timeoutMs?: number
-  }): Promise<unknown>
+  wait(
+    input: {
+      dispatchIds?: string[]
+      taskIds?: string[]
+      timeoutMs?: number
+    },
+    options?: { signal?: AbortSignal }
+  ): Promise<unknown>
   send(input: { dispatchId: string; message: string }): Promise<unknown>
   stop(input: { dispatchId: string }): Promise<unknown>
   agents(input?: { all?: boolean }): Promise<unknown>
@@ -127,7 +130,16 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
           .optional()
           .describe('Total timeout in milliseconds for this wait call.')
       }),
-      execute: async (input) => stringify(await callbacks.wait(input))
+      execute: async (
+        input: { dispatchIds?: string[]; taskIds?: string[]; timeoutMs?: number },
+        options: { abortSignal?: AbortSignal } = {}
+      ) => {
+        const signal = options.abortSignal
+        if (signal?.aborted) return 'The user stopped worker_wait; do not retry it this turn.'
+        const result = await callbacks.wait(input, signal ? { signal } : undefined)
+        if (signal?.aborted) return 'The user stopped worker_wait; do not retry it this turn.'
+        return stringify(result)
+      }
     }),
     worker_send: tool({
       description:
@@ -165,7 +177,7 @@ export interface HostedOrchestrationTool {
   name: string
   description: string
   inputSchema: Record<string, unknown>
-  execute(input: unknown): Promise<string>
+  execute(input: unknown, options?: { abortSignal?: AbortSignal }): Promise<string>
 }
 
 export async function buildOrchestrationHostedTools(
@@ -186,8 +198,12 @@ export async function buildOrchestrationHostedTools(
       name,
       description: candidate.description,
       inputSchema: json,
-      execute: async (input) => {
-        const value = await run(input, { toolCallId: `mcp-${name}`, messages: [] })
+      execute: async (input, options) => {
+        const value = await run(input, {
+          toolCallId: `mcp-${name}`,
+          messages: [],
+          ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {})
+        })
         return typeof value === 'string' ? value : stringify(value)
       }
     })

@@ -561,6 +561,40 @@ describe('orchestration · worker_wait 等待多个 worker（任一完成即返�
     expect(byTask.dispatch?.id).toBe(a.id)
   })
 
+  it('等待被中止信号打断时立刻收场，不等轮询也不拖到超时', async () => {
+    const { dispatch } = await startWorker()
+    const controller = new AbortController()
+    const pending = waitForOrchestrationDispatches([dispatch.id], 10_000, controller.signal)
+    controller.abort()
+    await expect(pending).resolves.toMatchObject({
+      dispatch: null,
+      settled: [],
+      running: [],
+      timedOut: false
+    })
+  })
+
+  it('callbacks.wait 透传中止信号并立即返回', async () => {
+    const callbacks = createOrchestrationToolCallbacks({
+      conversationId: 'conv',
+      workspaceId: 'ws'
+    })
+    const { dispatch } = await startWorker()
+    const controller = new AbortController()
+    const pending = callbacks.wait({ dispatchIds: [dispatch.id], timeoutMs: 10_000 }, {
+      signal: controller.signal
+    })
+    controller.abort()
+    const result = (await pending) as {
+      dispatch: unknown
+      running: string[]
+      timedOut: boolean
+    }
+    expect(result.dispatch).toBeNull()
+    expect(result.running).toEqual([])
+    expect(result.timedOut).toBe(false)
+  })
+
   it('callbacks.wait 单 taskId 且尚无 dispatch 时不等待', async () => {
     const callbacks = createOrchestrationToolCallbacks({
       conversationId: 'conv',

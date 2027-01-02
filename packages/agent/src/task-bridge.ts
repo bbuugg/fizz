@@ -54,8 +54,13 @@ export interface AgentTaskBridge {
   getTaskDetail: (id: string) => BackgroundTaskDetail | null
   /** 取消任务（走登记表，abort 任务 signal；已结束 / 不存在是 no-op） */
   cancelTask: (id: string) => Promise<BackgroundTaskView | null>
-  /** 等一批任务结束（any / all），最多等 timeoutMs */
-  waitTasks: (ids: string[], mode: 'any' | 'all', timeoutMs: number) => Promise<void>
+  /** 等一批任务结束（any / all），最多等 timeoutMs；整轮中止时立刻收场 */
+  waitTasks: (
+    ids: string[],
+    mode: 'any' | 'all',
+    timeoutMs: number,
+    signal?: AbortSignal
+  ) => Promise<void>
   /**
    * 标记这些后台子智能体的结果已经被主智能体领取（取消对应的自动唤醒通知）。
    * 可选：没有自动唤醒能力的实现（容器 / 单测）可不提供。

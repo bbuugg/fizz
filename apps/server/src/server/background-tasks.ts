@@ -650,9 +650,10 @@ export function getBackgroundTaskResult(id: string): string | undefined {
 export function waitForBackgroundTasks(
   ids: string[],
   mode: 'any' | 'all',
-  timeoutMs: number
+  timeoutMs: number,
+  signal?: AbortSignal
 ): Promise<void> {
-  if (ids.length === 0) return Promise.resolve()
+  if (ids.length === 0 || signal?.aborted) return Promise.resolve()
   const isFinished = (id: string): boolean => {
     const entry = tasks.get(id)
     return !entry || entry.status !== 'running'
@@ -667,12 +668,14 @@ export function waitForBackgroundTasks(
     const done = (): void => {
       changeWaiters.delete(onChange)
       if (timer) clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
       resolve()
     }
     const onChange = (): void => {
       if (conditionMet()) done()
     }
     changeWaiters.add(onChange)
+    signal?.addEventListener('abort', done, { once: true })
     timer = setTimeout(done, timeoutMs)
     ;(timer as { unref?: () => void }).unref?.()
   })

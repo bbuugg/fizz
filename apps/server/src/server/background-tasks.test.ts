@@ -134,6 +134,40 @@ describe('background-tasks · 硬上限与结果', () => {
     expect(Date.now() - started).toBeLessThan(500)
   })
 
+  it('waitForBackgroundTasks：等待方中止立刻返回，后台任务继续运行并保留结果', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    let release!: () => void
+    const taskGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const handle = startBackgroundTask({
+      id: 'wait-abort-test',
+      kind: 'agent-command',
+      title: '长命令',
+      run: async () => {
+        await taskGate
+        return { result: '仍然跑完了' }
+      }
+    })
+    const pending = waitForBackgroundTasks(['wait-abort-test'], 'all', 60_000, controller.signal)
+    controller.abort()
+    await pending
+    expect(handle.view().status).toBe('running')
+
+    release()
+    await waitForBackgroundTasks(['wait-abort-test'], 'all', 1_000)
+    expect(handle.view().status).toBe('done')
+    expect(getBackgroundTaskDetail('wait-abort-test')?.result).toBe('仍然跑完了')
+  })
+
+  it('waitForBackgroundTasks：已中止的信号不登记等待者直接返回', async () => {
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    controller.abort()
+    await waitForBackgroundTasks(['wait-abort-pretest'], 'all', 60_000, controller.signal)
+  })
+
   it('取消等任务收场后才回到 canceled', async () => {
     let cleaned = false
     const handle = startBackgroundTask({

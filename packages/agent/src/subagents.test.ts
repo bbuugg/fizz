@@ -241,11 +241,14 @@ type DelegationTool = {
 
 type WaitTool = {
   description: string
-  execute: (input: {
-    taskIds?: string[]
-    taskId?: string
-    mode?: 'any' | 'all'
-  }) => Promise<string>
+  execute: (
+    input: {
+      taskIds?: string[]
+      taskId?: string
+      mode?: 'any' | 'all'
+    },
+    options?: { abortSignal?: AbortSignal }
+  ) => Promise<string>
 }
 
 type CancelTool = {
@@ -433,8 +436,8 @@ function makeTestBridge() {
       if (!entry) return null
       return await cancelEntry(entry)
     },
-    waitTasks: (ids, mode, timeoutMs) => {
-      if (ids.length === 0) return Promise.resolve()
+    waitTasks: (ids, mode, timeoutMs, signal) => {
+      if (ids.length === 0 || signal?.aborted) return Promise.resolve()
       const finished = (id: string): boolean => {
         const entry = entries.get(id)
         return !entry || entry.status !== 'running'
@@ -447,12 +450,14 @@ function makeTestBridge() {
         const done = (): void => {
           waiters.delete(onChange)
           if (timer) clearTimeout(timer)
+          signal?.removeEventListener('abort', done)
           resolve()
         }
         const onChange = (): void => {
           if (ready()) done()
         }
         waiters.add(onChange)
+        signal?.addEventListener('abort', done, { once: true })
         timer = setTimeout(done, timeoutMs)
       })
     },
@@ -1096,6 +1101,46 @@ describe('后台任务等待与取消', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('task_wait 收到整轮停止信号立刻返回，只结束等待不取消后台任务', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    modelStream.mockClear()
+    modelStream.mockImplementation(
+      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
+    )
+    await delegate(built, '慢活', 'p1', { run_in_background: true })
+    const controller = new AbortController()
+    const pending = (built.tools.task_wait as WaitTool).execute(
+      { taskIds: ['p1'] },
+      { abortSignal: controller.signal }
+    )
+    controller.abort()
+    expect(await pending).toBe('The user stopped task_wait; do not retry it this turn.')
+    expect(test.view('p1')?.status).toBe('running')
+    await cancel(built, { taskIds: ['p1'] })
+    expect(test.view('p1')?.status).toBe('canceled')
+  })
+
+  it('task_wait 的整轮信号已中止时不进入等待', async () => {
+    const test = makeTestBridge()
+    const built = build({ taskBridge: test.bridge, permissionMode: 'full' })
+    modelStream.mockClear()
+    modelStream.mockImplementation(
+      ((args: { abortSignal?: AbortSignal }) => hangingStream(args.abortSignal)) as never
+    )
+    await delegate(built, '慢活', 'p1', { run_in_background: true })
+    const controller = new AbortController()
+    controller.abort()
+    expect(
+      await (built.tools.task_wait as WaitTool).execute(
+        { taskIds: ['p1'] },
+        { abortSignal: controller.signal }
+      )
+    ).toBe('The user stopped task_wait; do not retry it this turn.')
+    expect(test.view('p1')?.status).toBe('running')
+    await cancel(built, { taskIds: ['p1'] })
   })
 
   it('task_cancel 结束还在跑的后台子智能体，状态收成 canceled', async () => {
