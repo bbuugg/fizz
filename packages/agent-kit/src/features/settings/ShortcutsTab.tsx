@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, RotateCcw } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
-import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
+import { SettingsGroup, SettingsPage, SettingsRow } from '@fizz/ui/settings-navigation'
 import {
   Dialog,
   DialogContent,
@@ -32,6 +32,7 @@ import {
 } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { getAgentHost } from '@fizz/agent-client/host'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
+import { DesktopLauncherShortcutRow } from '@fizz/agent-kit/features/settings/DesktopLauncherSettings'
 
 /** 改键待确认：录制到新组合（或清除）不直接落盘，先弹二次确认；reset = 恢复默认 */
 type PendingChange =
@@ -49,6 +50,7 @@ export function ShortcutsTab({
   onRecordingChange: (recording: boolean) => void
 }) {
   const tr = useT()
+  const launcherHost = getAgentHost()
   const [recording, setRecording] = useState<AgentShortcutAction | null>(null)
   /** 录制被拒（裸字母等）时在对应行下方的行内提示 */
   const [warning, setWarning] = useState<string | null>(null)
@@ -167,28 +169,15 @@ export function ShortcutsTab({
           const isRecording = recording === meta.action
           const isConflict = conflicts.has(meta.action)
           const display = formatShortcut(accelerator)
+          const descriptionTone = isRecording
+            ? warning ? 'text-destructive' : 'text-primary'
+            : isConflict ? 'text-destructive' : 'text-muted-foreground'
           return (
-            <div
+            <SettingsRow
               key={meta.action}
-              className={cn(
-                'flex items-center justify-between gap-4 px-3 py-2.5',
-                isConflict && 'bg-destructive/5'
-              )}
-            >
-              <div className="min-w-0">
-                <div className="text-[0.8125rem] font-medium">{tr(meta.label)}</div>
-                <div
-                  className={cn(
-                    'mt-0.5 text-xs',
-                    isRecording
-                      ? 'text-primary'
-                      : isConflict
-                        ? 'text-destructive'
-                        : warning && isRecording
-                          ? 'text-destructive'
-                          : 'text-muted-foreground'
-                  )}
-                >
+              title={tr(meta.label)}
+              description={
+                <span className={descriptionTone}>
                   {isRecording
                     ? (warning ?? tr('按下按键组合…（Esc 取消）'))
                     : isConflict
@@ -196,23 +185,26 @@ export function ShortcutsTab({
                       : accelerator
                         ? tr('应用内生效（窗口在前台时）')
                         : tr('未绑定：该动作被禁用')}
-                </div>
-              </div>
-              <Button
-                onClick={() => {
-                  setWarning(null)
-                  setRecording(isRecording ? null : meta.action)
-                }}
-                title={accelerator || undefined}
-                variant={isRecording ? 'default' : 'outline'}
-                className={cn(
-                  'shrink-0 px-3 text-[0.75rem] font-medium tabular-nums',
-                  isConflict && !isRecording && 'border-destructive/50 text-destructive'
-                )}
-              >
-                {isRecording ? tr('按下按键组合…（Esc 取消）') : display || tr('点击设置')}
-              </Button>
-            </div>
+                </span>
+              }
+              className={cn(isConflict && 'bg-destructive/5')}
+              trailing={
+                <Button
+                  onClick={() => {
+                    setWarning(null)
+                    setRecording(isRecording ? null : meta.action)
+                  }}
+                  title={accelerator || undefined}
+                  variant={isRecording ? 'default' : 'outline'}
+                  className={cn(
+                    'min-w-28 shrink-0 justify-center text-[0.75rem] font-medium tabular-nums',
+                    isConflict && !isRecording && 'border-destructive/50 text-destructive'
+                  )}
+                >
+                  {isRecording ? tr('按下按键…') : display || tr('点击设置')}
+                </Button>
+              }
+            />
           )
         })}
       </div>
@@ -224,6 +216,17 @@ export function ShortcutsTab({
         </Button>
       </div>
       </SettingsGroup>
+
+      {/* 桌面专属：悬浮命令面板的系统级全局热键（主进程 globalShortcut，与应用内快捷键分开存） */}
+      {typeof launcherHost.loadDesktopLauncher === 'function' &&
+        typeof launcherHost.saveDesktopLauncher === 'function' && (
+          <SettingsGroup
+            title={tr('全局快捷键')}
+            footer={tr('系统级全局热键，应用不在前台时也生效。')}
+          >
+            <DesktopLauncherShortcutRow />
+          </SettingsGroup>
+        )}
 
       <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }}>
         <DialogContent>

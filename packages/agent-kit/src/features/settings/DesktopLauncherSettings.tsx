@@ -1,15 +1,19 @@
 /**
- * 设置 → 通用 → 「悬浮命令面板」（仅 desktop 宿主显示）。
+ * 悬浮命令面板（仅 desktop 宿主显示）。
  *
- * 开关与全局快捷键由主进程持有（`launcher-prefs.json` + `globalShortcut`），这里只
- * 通过 `AgentHost.loadDesktopLauncher / saveDesktopLauncher` 读写。录制新快捷键时
- * 通知主进程临时注销已注册的热键，否则按键会被系统直接截走（录 Alt+Space 时尤其明显）。
+ * - 开关与全局快捷键都由主进程持有（`launcher-prefs.json` + `globalShortcut`），这里只
+ *   通过 `AgentHost.loadDesktopLauncher / saveDesktopLauncher` 读写；
+ * - 开关留在「通用 → 悬浮命令面板」，全局快捷键录制行放到「快捷键 → 全局快捷键」：
+ *   它和快捷键页里的应用内快捷键不是一套存储（主进程 `globalShortcut` vs 渲染端配置），
+ *   但都属于「键位绑定」，放一起更好找；
+ * - 录制新快捷键时通知主进程临时注销已注册的热键，否则按键会被系统直接截走（录 Alt+Space 时尤其明显）。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Keyboard, RotateCcw, Search } from 'lucide-react'
+import { RotateCcw, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@fizz/ui/button'
-import { SettingsGroup, SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
+import { SettingsRow, SettingsSwitchRow } from '@fizz/ui/settings-navigation'
+import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import {
   getAgentHost,
   type DesktopLauncherSettings,
@@ -26,14 +30,12 @@ const EMPTY_SETTINGS: DesktopLauncherSettings = {
   defaultAccelerator: ''
 }
 
-export function DesktopLauncherSettings() {
+function useDesktopLauncher() {
   const tr = useT()
   const host = getAgentHost()
   const [settings, setSettings] = useState<DesktopLauncherSettings>(
     () => host.loadDesktopLauncher?.() ?? EMPTY_SETTINGS
   )
-  const [recording, setRecording] = useState(false)
-  const [warning, setWarning] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const apply = useCallback(
@@ -52,6 +54,33 @@ export function DesktopLauncherSettings() {
     },
     [host, tr]
   )
+
+  return { host, settings, busy, apply }
+}
+
+/** 通用 → 悬浮命令面板：只放启停开关 */
+export function DesktopLauncherSwitch() {
+  const tr = useT()
+  const { settings, busy, apply } = useDesktopLauncher()
+  return (
+    <SettingsSwitchRow
+      id="desktop-launcher-enabled"
+      icon={<Search className="size-3.5" />}
+      title={tr('桌面悬浮命令面板')}
+      description={tr('按全局快捷键在桌面上唤出搜索框，显示命令面板')}
+      checked={settings.enabled}
+      disabled={busy}
+      onCheckedChange={(checked) => void apply({ enabled: checked })}
+    />
+  )
+}
+
+/** 快捷键 → 全局快捷键：悬浮命令面板的全局热键录制行 */
+export function DesktopLauncherShortcutRow() {
+  const tr = useT()
+  const { host, settings, busy, apply } = useDesktopLauncher()
+  const [recording, setRecording] = useState(false)
+  const [warning, setWarning] = useState<string | null>(null)
 
   // 录制：主进程临时挂起全局热键；捕获到合法组合立即保存，Esc 取消
   useEffect(() => {
@@ -86,61 +115,53 @@ export function DesktopLauncherSettings() {
     }
   }, [recording, apply, host, tr])
 
+  const descriptionTone = recording
+    ? warning ? 'text-destructive' : 'text-primary'
+    : settings.error ? 'text-destructive' : 'text-muted-foreground'
+
   return (
-    <SettingsGroup title={tr('悬浮命令面板')}>
-      <SettingsSwitchRow
-        id="desktop-launcher-enabled"
-        icon={<Search className="size-3.5" />}
-        title={tr('桌面悬浮命令面板')}
-        description={tr('按全局快捷键在桌面上唤出搜索框，显示命令面板')}
-        checked={settings.enabled}
-        disabled={busy}
-        onCheckedChange={(checked) => void apply({ enabled: checked })}
-      />
+    <>
       <SettingsRow
-        icon={<Keyboard className="size-3.5" />}
         title={tr('唤起快捷键')}
         description={
-          recording ? (
-            (warning ?? tr('按下按键组合…（Esc 取消）'))
-          ) : settings.error ? (
-            <span className="text-destructive">{settings.error}</span>
-          ) : !settings.enabled ? (
-            tr('悬浮命令面板已关闭')
-          ) : (
-            tr('系统级全局热键，应用不在前台时也生效；点击右侧按钮录制')
-          )
-        }
-        trailing={
-          <span className="flex shrink-0 items-center gap-1.5">
-            {settings.accelerator !== settings.defaultAccelerator && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => void apply({ accelerator: settings.defaultAccelerator })}
-              >
-                <RotateCcw className="size-3.5" />
-                {tr('恢复默认')}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant={recording ? 'default' : 'outline'}
-              disabled={busy}
-              onClick={() => {
-                setWarning(null)
-                setRecording((current) => !current)
-              }}
-              className="min-w-28 justify-center tabular-nums"
-            >
-              {recording
-                ? tr('按下按键…')
-                : formatShortcut(settings.accelerator)}
-            </Button>
+          <span className={descriptionTone}>
+            {recording
+              ? (warning ?? tr('按下按键组合…（Esc 取消）'))
+              : settings.error
+                ? settings.error
+                : !settings.enabled
+                  ? tr('悬浮命令面板已关闭')
+                  : tr('系统级生效（应用不在前台时）')}
           </span>
         }
+        trailing={
+          <Button
+            size="sm"
+            variant={recording ? 'default' : 'outline'}
+            disabled={busy}
+            onClick={() => {
+              setWarning(null)
+              setRecording((current) => !current)
+            }}
+            className="min-w-28 shrink-0 justify-center text-[0.75rem] font-medium tabular-nums"
+          >
+            {recording ? tr('按下按键…') : formatShortcut(settings.accelerator) || tr('点击设置')}
+          </Button>
+        }
       />
-    </SettingsGroup>
+      {settings.accelerator !== settings.defaultAccelerator && (
+        <div className="flex justify-end px-3.5 py-2.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => void apply({ accelerator: settings.defaultAccelerator })}
+          >
+            <RotateCcw className="size-3.5" />
+            {tr('恢复默认')}
+          </Button>
+        </div>
+      )}
+    </>
   )
 }
