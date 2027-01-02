@@ -716,10 +716,20 @@ export function HostsSidebar({
                     <div className="min-w-0 flex-1">
                       <SearchField size="xs" className="px-0 py-0">
                         <input
+                          type="search"
+                          name="fizz-host-search"
                           value={searchQuery}
                           onChange={(event) => setSearchQuery(event.target.value)}
                           placeholder={t('搜索主机')}
                           aria-label={t('搜索主机')}
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          data-lpignore="true"
+                          data-1p-ignore="true"
+                          data-form-type="other"
+                          className="[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
                         />
                       </SearchField>
                     </div>

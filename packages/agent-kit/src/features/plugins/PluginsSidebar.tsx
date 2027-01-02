@@ -77,10 +77,19 @@ export function PluginsSidebar({
         <SearchField size="xs" className="min-w-0 flex-1 p-0">
           <input
             type="search"
+            name="fizz-plugin-search"
             value={query}
             onChange={event => setQuery(event.target.value)}
             placeholder={t('搜索插件')}
             aria-label={t('搜索插件')}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            data-lpignore="true"
+            data-1p-ignore="true"
+            data-form-type="other"
+            className="[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
           />
         </SearchField>
         <button

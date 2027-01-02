@@ -117,11 +117,21 @@ export function GithubOAuthSection({ app }: { app: GithubAuthApp }) {
         <Input
           variant="muted"
           type="password"
+          name="fizz-github-token"
           value={token}
           onChange={(e) => setToken(e.target.value)}
           placeholder={tr('GitHub token（可选，保存后优先于 GH_TOKEN 与 gh）')}
           aria-label={tr('GitHub token')}
-          autoComplete="off"
+          // 这是 API token 不是登录密码：用 new-password 阻止浏览器把已保存的站点密码回填进来，
+          // 再叠各密码管理器的忽略标记（Chrome 对 autoComplete="off" 的密码框不买账）。
+          autoComplete="new-password"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-bwignore="true"
+          data-form-type="other"
         />
         <div className="flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="secondary" disabled={busy || !token.trim()} onClick={() => void handleSave()}>

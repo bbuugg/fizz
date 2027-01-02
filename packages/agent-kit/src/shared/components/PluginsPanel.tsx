@@ -2419,7 +2419,6 @@ export function PluginsPanel({
   const configFromConfig = configPlugin ? !configPlugin.enabled && configEnabled : false
   const configHasActivity = Boolean(configPlugin?.manifest.client?.activity)
   const configShowInActivityBar = configPlugin ? !hiddenActivities.includes(configPlugin.id) : false
-  const configTags = configPlugin ? pluginTagsOf(configPlugin) : []
 
   /**
    * 二次确认后才真正启动安装任务。
@@ -2743,7 +2742,6 @@ export function PluginsPanel({
   )
 
   if (configPlugin) {
-    const runtime = data?.runtimeStatus?.[configPlugin.id]
     const configDeps = Object.entries(configPlugin.manifest.dependencies ?? {})
     if (sectionView) {
       const sectionItems = configSections.find(([key]) => key === sectionView)?.[1]
@@ -2805,24 +2803,6 @@ export function PluginsPanel({
               configPlugin.file
             }
           />
-          {configTags.length > 0 && (
-            <SettingsRow
-              title={tr('标签')}
-              value={
-                <span className="flex flex-wrap justify-end gap-1">
-                  {configTags.map((tag) => (
-                    <Badge
-                      key={tag}
-                      variant="outline"
-                      className="h-4 px-1.5 text-[0.625rem] font-normal text-muted-foreground"
-                    >
-                      {tag}
-                    </Badge>
-                  ))}
-                </span>
-              }
-            />
-          )}
           <SettingsSwitchRow
             id="plugin-detail-enabled"
             title={tr('启用插件')}
@@ -2840,24 +2820,18 @@ export function PluginsPanel({
               onCheckedChange={(next) => void toggleActivity(configPlugin.id, next)}
             />
           )}
+          {configPlugin.enabled && (
+            <SettingsRow
+              title={tr('重启插件')}
+              description={tr('将中断该插件的任务和连接，不影响其他插件。')}
+              value={
+                <Button variant="outline" size="xs" disabled={busy || !!restartingId} onClick={() => void restart(configPlugin.id)}>
+                  {restartingId === configPlugin.id ? tr('重启中…') : tr('重启插件')}
+                </Button>
+              }
+            />
+          )}
         </SettingsGroup>
-
-        {runtime && (
-          <SettingsGroup title={tr('插件运行状态')}>
-            <SettingsRow title={`${configPlugin.manifest.runtime ?? 'process'} · ${runtimeLabel(runtime)}`}
-              description={configPlugin.manifest.activationEvents?.join(' · ') || configPlugin.id}
-              value={<Button size="xs" variant="outline" disabled={loading || busy} onClick={() => void load()}>{tr('刷新')}</Button>} />
-            {runtime.mountMs !== undefined && <SettingsRow title={tr('挂载耗时')} value={`${runtime.mountMs} ms`} />}
-            {runtime.started !== undefined && <SettingsRow title={tr('运行时长')} value={`${Math.max(0, Math.floor((Date.now() - runtime.started) / 1000))} s`} />}
-            {runtime.rss !== undefined && <SettingsRow title={tr('插件进程内存')} value={`${(runtime.rss / 1048576).toFixed(1)} MiB`} />}
-            <SettingsRow title={tr('RPC 调用 / 失败 / 进行中')} value={`${runtime.calls} / ${runtime.failures} / ${runtime.active}`} />
-            {runtime.lastMs !== undefined && <SettingsRow title={tr('最近一次 RPC 耗时')} value={`${runtime.lastMs} ms`} />}
-            {configPlugin.enabled && <SettingsRow title={tr('重启插件')} description={tr('将中断该插件的任务和连接，不影响其他插件。')}
-              value={<Button variant="outline" size="xs" disabled={busy || !!restartingId} onClick={() => void restart(configPlugin.id)}>
-                {restartingId === configPlugin.id ? tr('重启中…') : tr('重启插件')}
-              </Button>} />}
-          </SettingsGroup>
-        )}
 
         {api && <PluginDiagnosticsPanel key={configPlugin.id} api={api} pluginId={configPlugin.id} copy={copyText} />}
         <SpeechProviderTest api={api} pluginId={configPlugin.id} />
@@ -3134,12 +3108,6 @@ export function PluginsPanel({
             <div className="line-clamp-2 text-xs leading-4 text-muted-foreground">{desc}</div>
           )}
           {tags.length > 0 && <div className="mt-1">{renderTagBadges(tags)}</div>}
-          <div
-            className="truncate text-[0.625rem] text-muted-foreground"
-            title={plugin.file}
-          >
-            {plugin.file}
-          </div>
         </div>
         <div
           className="flex shrink-0 items-center gap-1"
@@ -3197,15 +3165,15 @@ export function PluginsPanel({
     return (
       <div
         key={plugin.id}
-        // `min-w-0`：栅格项默认 `min-width:auto`，那条长路径会把格子撑破（两列时尤其明显）。
-        // 整张卡片点击进插件设置；开关、配置、卸载、复制路径各自 stopPropagation。
+        // `min-w-0`：栅格项默认 `min-width:auto`，长名字会把格子撑破（两列时尤其明显）。
+        // 整张卡片点击进插件设置；开关、配置、卸载各自 stopPropagation。
         onClick={() => {
           returnFocusPluginRef.current = plugin.id
           openPlugin(plugin)
         }}
-        className="flex min-w-0 cursor-pointer items-center gap-3 rounded-md border border-border/60 bg-card px-3 py-2.5 transition-colors hover:bg-primary-soft/40"
+        className="flex min-w-0 cursor-pointer items-center gap-3 rounded-lg border border-border/60 bg-card px-3.5 py-3 transition-colors hover:bg-primary-soft/40"
       >
-        {/* 40px：24px 时 logo 里的细节根本看不出来（插件作者找的图等于白画）。
+        {/* 48px：与右侧两行内容（标题行 + 状态/操作行）高度相当，图标不会被文字压得显小。
             `object-contain` 让非正方形（常见的横版 logo）不被拉变形；
             没声明图标时给**同尺寸**占位，免得有图标与没图标的两行文字左边界错开。 */}
         {pluginIcon ? (
@@ -3213,17 +3181,17 @@ export function PluginsPanel({
             src={pluginIcon}
             alt=""
             aria-hidden
-            className="size-10 shrink-0 rounded-lg object-contain"
+            className="size-12 shrink-0 rounded-xl object-contain"
           />
         ) : (
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-muted/40">
-            <Puzzle className="size-5 text-muted-foreground" />
+          <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-muted/40">
+            <Puzzle className="size-6 text-muted-foreground" />
           </div>
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="min-w-0 truncate text-sm text-foreground" title={pluginName}>
+              <span className="min-w-0 truncate text-sm font-medium text-foreground" title={pluginName}>
                 {pluginName}
               </span>
               <span className="shrink-0 font-mono text-[0.625rem] text-muted-foreground">
@@ -3250,33 +3218,20 @@ export function PluginsPanel({
             </div>
           </div>
 
-          {data?.runtimeStatus?.[plugin.id] && (
-            <div className="text-xs text-muted-foreground">
-              {plugin.manifest.runtime ?? 'process'} · {runtimeLabel(data.runtimeStatus[plugin.id])}
+          {/* 第二行：左侧运行状态 + 标签，右侧配置/卸载图标，避免内容纵向堆高 */}
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {data?.runtimeStatus?.[plugin.id] && (
+                <span className="text-xs text-muted-foreground">
+                  {plugin.manifest.runtime ?? 'process'} · {runtimeLabel(data.runtimeStatus[plugin.id])}
+                </span>
+              )}
+              {tags.length > 0 && renderTagBadges(tags)}
             </div>
-          )}
-          {tags.length > 0 && <div className="mt-1">{renderTagBadges(tags)}</div>}
-          {/* 路径 + 同一行右侧三个同规格图标：复制位置、配置、卸载 */}
-          <div className="flex min-w-0 items-center gap-1">
-            <span
-              className="min-w-0 flex-1 truncate font-mono text-[0.625rem] text-muted-foreground"
-              title={plugin.file}
-            >
-              {plugin.file}
-            </span>
             <div
               className="flex shrink-0 items-center gap-0.5"
               onClick={(event) => event.stopPropagation()}
             >
-              <button
-                type="button"
-                aria-label={tr('复制插件路径 {name}', { name: pluginName })}
-                title={tr('复制插件目录路径')}
-                className="rounded p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                onClick={() => void copyText(plugin.file, tr('插件路径'))}
-              >
-                <Copy className="size-3.5" />
-              </button>
               {declSettings.length > 0 && (
                 <button
                   type="button"
