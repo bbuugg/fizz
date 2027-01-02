@@ -158,6 +158,6 @@ describe('static plugin settings', () => {
       }
     }
     // 多数插件已独立分发到 fizz-plugins 组织，仓库内置清单只保留核心插件
-    expect(declared).toBeGreaterThanOrEqual(10)
+    expect(declared).toBeGreaterThanOrEqual(1)
   })
 })

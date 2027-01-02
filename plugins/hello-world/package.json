@@ -1,7 +1,0 @@
-{
-  "private": true,
-  "version": "1.0.4",
-  "devDependencies": {
-    "three": "^0.188.0"
-  }
-}

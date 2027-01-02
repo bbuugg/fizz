@@ -1,9 +1,0 @@
-{
-  "name": "fizz-plugin-edge-tts",
-  "version": "1.0.1",
-  "private": true,
-  "description": "Fizz 插件：Edge TTS 语音合成",
-  "dependencies": {
-    "@andresaya/edge-tts": "^1.9.2"
-  }
-}

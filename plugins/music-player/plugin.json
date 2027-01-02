@@ -1,23 +1,34 @@
 {
   "id": "music-player",
   "name": "音乐播放器",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "apiVersion": 1,
   "entry": "index.ts",
   "activationEvents": [],
   "runtime": "host",
   "icon": "icon.svg",
-  "description": "在底部状态栏悬停或点击音符，选择本机音频播放。播放列表仅在当前窗口中保留。",
+  "description": "在底部状态栏播放本机音乐，并在文件预览与侧面板中查看实时波形、音频标签和文件详情。播放列表仅在当前窗口中保留。",
   "tags": ["影音"],
   "i18n": {
     "en": {
       "name": "Music Player",
-      "description": "Hover over or click the music note in the status bar to play local audio. The queue is kept only in this window.",
-      "surface.player.title": "Music Player"
+      "description": "Play local music from the status bar and inspect audio in file previews and the side panel with a live waveform, track tags and file details. The queue is kept only in this window.",
+      "surface.player.title": "Music Player",
+      "surface.audio.title": "Audio Player"
     }
   },
   "client": {
     "entry": "client.js",
-    "surfaces": [{ "kind": "view", "id": "player", "title": "音乐播放器", "placement": "statusBar" }]
+    "surfaces": [
+      { "kind": "view", "id": "player", "title": "音乐播放器", "placement": "statusBar" },
+      { "kind": "view", "id": "audio", "title": "音频播放器", "placement": "sidePanel" }
+    ],
+    "fileOpeners": [{
+      "id": "audio",
+      "extensions": ["mp3", "wav", "ogg", "oga", "m4a", "aac", "flac", "opus", "weba"],
+      "surfaceId": "audio",
+      "preview": true,
+      "priority": 0
+    }]
   }
 }
