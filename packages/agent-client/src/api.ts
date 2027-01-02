@@ -38,6 +38,7 @@ import type { AgentWorkspace } from "@fizz/workspace/workspace-types"
 import type { AcpAgentInput, AcpAgentCheckResult, AcpAgentView, AcpProcessInfo, AcpTranscriptResult, DetectedAcpAgent } from "@fizz/acp"
 import type { AssistantSendInput, ChatActiveResult, ChatRequest, ChatStreamFrame, ConfirmReplyInput, ClientToolResultInput, FollowupReplyInput, BackgroundTasksResult, BackgroundTaskDetail, SteerResult, SteerRemoveResult, CommandStopResult, CommandDetachResult, PermissionSetResult, ContextWindowSetResult } from "@fizz/agent"
 import type { CommandHistoryEntry, HostKeyCheckReplyInput, TrustedHostKeyInput, TrustedHostKeyView, ConversationSummary, ConversationInput, ConversationTargetInput, ConversationTargetResult, ConversationQueueOperation, ConversationQueuePumpInput, ConversationQueuePumpResult, ConversationQueueState, UsageSummary, HostMetrics, FsDirsResult, FsListResult, FsSearchResult, FsMkdirInput, FsMkdirResult, FsWorkspaceMkdirInput, ModelInput, ModelView, UpstreamModelsInput, UpstreamModelsResult, UploadInput, UploadResult, WorkspaceCloneInput, WorkspaceCloneResult, WorkspaceDeleteInput, WorkspaceInput, ForkResult } from "@fizz/workspace"
+import type { ModelOAuthLoginState, ModelOAuthProviderStatus } from "@fizz/workspace/model-oauth"
 import type { HealthInfo } from "./api-contract"
 import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from "@fizz/mcp"
 import type { GitCommitMessageInput, GitCommitMessageResult, WorktreeInput, WorktreeLoadInput, WorktreeScanEntry } from "@fizz/workspace/git";
@@ -783,6 +784,40 @@ export function createApi(
       request<UpstreamModelsResult>(API_ROUTES.modelsProbe, {
         method: "POST",
         body: JSON.stringify(input),
+      }),
+
+    // ---------- 模型 OAuth ----------
+    /** 内置 OAuth 厂商及登录状态 */
+    listModelOAuthProviders: () =>
+      request<ModelOAuthProviderStatus[]>(API_ROUTES.modelsOAuthProviders),
+    /** 发起某个厂商的 OAuth 登录；返回登录会话状态（含 id） */
+    startModelOAuth: (providerId: string) =>
+      request<ModelOAuthLoginState>(API_ROUTES.modelsOAuthStart, {
+        method: "POST",
+        body: JSON.stringify({ providerId }),
+      }),
+    /** 轮询登录会话状态（授权链接 / 设备码 / 待答复提问） */
+    getModelOAuthSession: (id: string) =>
+      request<ModelOAuthLoginState>(
+        API_ROUTES.modelsOAuthSession.replace(":id", encodeURIComponent(id)),
+      ),
+    /** 回答登录流程的提问 */
+    respondModelOAuth: (id: string, value: string) =>
+      request<{ ok: true }>(
+        API_ROUTES.modelsOAuthSessionRespond.replace(":id", encodeURIComponent(id)),
+        { method: "POST", body: JSON.stringify({ value }) },
+      ),
+    /** 取消登录会话 */
+    cancelModelOAuth: (id: string) =>
+      request<{ ok: true }>(
+        API_ROUTES.modelsOAuthSessionCancel.replace(":id", encodeURIComponent(id)),
+        { method: "POST" },
+      ),
+    /** 退出某个厂商的 OAuth 登录；返回最新厂商状态 */
+    logoutModelOAuth: (providerId: string) =>
+      request<ModelOAuthProviderStatus[]>(API_ROUTES.modelsOAuthLogout, {
+        method: "POST",
+        body: JSON.stringify({ providerId }),
       }),
 
     // ---------- 工作区 / 会话 ----------

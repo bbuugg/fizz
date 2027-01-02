@@ -174,7 +174,7 @@ export function SettingsGroup({
     <section data-slot="settings-group" className={cn('space-y-2', className)}>
       {(title || description) && (
         <div className="flex items-center justify-between gap-3 px-1">
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 flex-1 space-y-0.5">
             {title && <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>}
             {description && <p className="text-xs leading-4 text-muted-foreground">{description}</p>}
           </div>

@@ -116,6 +116,45 @@ describe('浮层高度过渡', () => {
     expect(element.style.transition).toBe('')
   })
 
+  it('高度过渡期间临时裁切溢出，避免由低变高时闪出内部滚动条', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(120)
+    element.style.overflow = 'auto'
+    first.attach(element.node)
+    first.commit()
+
+    element.resize(320)
+    host.render().commit()
+    expect(element.style.overflow).toBe('clip')
+
+    vi.runAllTimers()
+    expect(element.style.overflow).toBe('auto')
+    expect(element.style.height).toBe('')
+  })
+
+  it('高度过渡中关闭再重开时，恢复的是原始 overflow 而不是裁切值', () => {
+    const host = owner()
+    const first = host.render()
+    const element = panel(120)
+    element.style.overflow = 'auto'
+    first.attach(element.node)
+    first.commit()
+
+    element.resize(320)
+    host.render().commit()
+    expect(element.style.overflow).toBe('clip')
+
+    element.close()
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.overflow).toBe('clip')
+
+    element.reopen()
+    mutationCallbacks.forEach((callback) => callback())
+    expect(element.style.overflow).toBe('auto')
+    expect(element.style.height).toBe('')
+  })
+
   it('同步挂载也不播放入场高度动画，后续内容变化才过渡', () => {
     const host = owner()
     const first = host.render()

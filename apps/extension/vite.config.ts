@@ -137,6 +137,14 @@ export default defineConfig({
         REPO_ROOT,
         'packages/agent-kit/src/features/settings/MobileSettingsPanel.tsx'
       ),
+      '@fizz/agent-kit/features/settings/ModelOAuthLoginPanel': resolve(
+        REPO_ROOT,
+        'packages/agent-kit/src/features/settings/ModelOAuthLoginPanel.tsx'
+      ),
+      '@fizz/agent-kit/features/settings/useModelOAuth': resolve(
+        REPO_ROOT,
+        'packages/agent-kit/src/features/settings/useModelOAuth.ts'
+      ),
       // 手机设置页独立副本：必须排在下面通用 features 之前
       '@fizz/agent-kit/features/settings': resolve(MOBILE_ROOT, 'src/features/settings'),
       // 领域组件包：`features/*` / `shared/*` / `shell/*` 三段前缀必须排在包名本体之前

@@ -22,6 +22,8 @@ import {
 } from '@fizz/agent-kit/shared/lib/wake-lock'
 import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoicePopover'
 import { DefaultFileOpenersTab } from '@fizz/agent-kit/features/settings/DefaultFileOpenersTab'
+import { DesktopLauncherSettings } from '@fizz/agent-kit/features/settings/DesktopLauncherSettings'
+import { getAgentHost } from '@fizz/agent-client/host'
 
 const WAKE_LOCK_OPTIONS: ReadonlyArray<{ value: WakeLockMode; label: string }> = [
   { value: 'off', label: '关闭' },
@@ -35,6 +37,7 @@ export function GeneralTab({ app }: { app: AgentApp }) {
   const wakeMode = useWakeLockMode()
   const wakeDesired = useWakeLockDesired()
   const lockState = useWakeLockState()
+  const launcherHost = getAgentHost()
 
   return (
     <SettingsPage>
@@ -89,6 +92,12 @@ export function GeneralTab({ app }: { app: AgentApp }) {
           />
         )}
       </SettingsGroup>
+
+      {/* 桌面专属：悬浮命令面板（全局快捷键搜索窗）的开关与快捷键 */}
+      {typeof launcherHost.loadDesktopLauncher === 'function' &&
+        typeof launcherHost.saveDesktopLauncher === 'function' && (
+          <DesktopLauncherSettings />
+        )}
 
       <SettingsGroup
         title={tr('默认打开方式')}

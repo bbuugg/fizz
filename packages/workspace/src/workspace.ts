@@ -9,6 +9,7 @@
  */
 import { promises as fs } from 'node:fs'
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import type { AgentCommandShell } from './prefs'
 
 /** 列表 / 搜索默认跳过的目录名（任意层级命中即跳过整棵子树） */
 export const DEFAULT_IGNORE_DIRS = new Set([
@@ -302,6 +303,12 @@ export interface WorkspaceExecOptions {
    * 远端工作区首期忽略它：远端要在**远端主机**上包 bwrap，属于另一个阶段的能力。
    */
   sandbox?: SandboxPolicy
+  /**
+   * 本次命令用哪个 shell（`fizz.web.commandShell` 偏好）。不传 = 自动判定。
+   *
+   * 只对本地后端有意义；远端工作区忽略它（远端永远是 POSIX shell）。
+   */
+  shell?: AgentCommandShell
 }
 
 export interface WorkspaceExecResult {

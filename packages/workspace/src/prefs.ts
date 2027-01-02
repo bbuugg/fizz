@@ -44,6 +44,8 @@ export const PREF_KEYS = [
   'fizz.web.permissionMode',
   /** 命令沙箱：off（默认）/ workspace-write（Linux bwrap / macOS sandbox-exec） */
   'fizz.web.sandboxMode',
+  /** Agent 的 run_command 用哪个 shell：auto（默认，跟随平台自动判定）/ gitbash / powershell / cmd / bash / sh */
+  'fizz.web.commandShell',
   /** 审批超时（**分钟**，0 = 一直等）；前端存分钟，服务端用时再换成毫秒 */
   'fizz.web.confirmTimeout',
   /** 超时转后台的命令硬上限（**分钟**，默认 30）；到点杀整棵进程树 */
@@ -530,10 +532,27 @@ function fileOpenerDefaultsCodec(raw: unknown): string | null {
   } catch { return null }
 }
 
+/**
+ * Agent 的 `run_command` 使用哪个 shell：
+ * - `auto` = 跟随平台自动判定（Windows 优先 Git Bash，沙箱下强制 PowerShell）；
+ * - 其余为**服务端检测到的 shell id**（与终端选择同一份清单：pwsh / powershell / cmd /
+ *   gitbash / wsl / bash / zsh / fish / sh …）。未知 id 在执行时回落 auto。
+ */
+export type AgentCommandShell = string
+
+/** shell id 只认字母数字与路径常用符号：挡住换行与控制字符；空串 / auto = 自动判定 */
+const commandShellId: PrefCodec = (raw) => {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim()
+  if (value === '' || value === 'auto') return 'auto'
+  return /^[\w.:\\/\- ]{1,260}$/.test(value) ? value : null
+}
+
 const CODECS: Record<PrefKey, PrefCodec> = {
   'fizz.web.permissionMode': oneOf(['full', 'confirm', 'readonly']),
   // 沙箱是**显式开启**的能力：默认 off，且没有可用后端的平台保持 off（见 CommandSandboxMode）
   'fizz.web.sandboxMode': oneOf(['off', 'workspace-write']),
+  'fizz.web.commandShell': commandShellId,
   // 上限刻意放宽：设置页是自由输入（只有 `min={0}`），用户填 7 天 / 100 次这种也该原样生效，
   // 这里的区间只用来挡 `Infinity` / 负数 / 天文数字，不做体验上的「替用户决定」
   'fizz.web.confirmTimeout': intInRange(0, 365 * 24 * 60),
@@ -599,6 +618,7 @@ const CODECS: Record<PrefKey, PrefCodec> = {
 export const DEFAULT_PREFS: PrefsSnapshot = {
   'fizz.web.permissionMode': 'confirm',
   'fizz.web.sandboxMode': 'off',
+  'fizz.web.commandShell': 'auto',
   'fizz.web.confirmTimeout': '10',
   'fizz.web.backgroundHardTimeout': String(DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN),
   'fizz.web.maxRetries': '2',

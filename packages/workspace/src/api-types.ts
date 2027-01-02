@@ -4,6 +4,7 @@
  */
 import type { AcpConfigOptionsState, AcpModesState, AcpPermissionMode, AcpThoughtLevelState } from '@fizz/acp/session-types'
 import type { AgentBackend, AiApiStyle, AiModelConfig, AiModelEntry, AiProviderKind, AiReasoningEffort } from './model-settings'
+import type { ModelAuthMode } from './model-oauth'
 import type { AgentChatMessage, AgentFsEntry, AgentFsFile, FileLinkInfo, LocalLinkMetadata, QueuedMessage } from './message-types'
 import type { AgentConversation } from './conversation-types'
 import type { AgentWorkspace, RemoteWorkspaceRef } from './workspace-types'
@@ -82,6 +83,10 @@ export interface ModelInput {
   id?: string;
   name: string;
   kind: AiProviderKind;
+  /** 认证方式；缺省 = apiKey（编辑时缺省 = 保留原方式） */
+  authMode?: ModelAuthMode;
+  /** OAuth 厂商 id（authMode === 'oauth' 时必填） */
+  oauthProvider?: string;
   /**
    * 该配置下的模型清单（**多个**）：同一网关 + 同一 key 的多个模型共用一个配置。
    * 每个条目带自己的 `contextWindow` / `settings`，整份替换语义（不传 = 清空）。
@@ -98,9 +103,11 @@ export interface ModelInput {
   contextMessages?: number;
 }
 
-/** 返回给客户端的模型配置：**永远不含明文 apiKey** */
-export type ModelView = Omit<AiModelConfig, "apiKey"> & {
+/** 返回给客户端的模型配置：**永远不含明文 apiKey / OAuth 凭据** */
+export type ModelView = Omit<AiModelConfig, "apiKey" | "oauthStore"> & {
   hasApiKey: boolean;
+  /** OAuth 配置：该厂商当前是否已登录（凭据仍在服务端） */
+  oauthSignedIn?: boolean;
   /**
    * 插件注册的模型配置：
    * - `readOnly` = 设置页里不能编辑 / 删除 / 增删模型（真源在插件，改插件才会变）；

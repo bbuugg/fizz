@@ -23,6 +23,13 @@ export const API_ROUTES = {
    * 各家的 /models 长什么样见 `@fizz/agent` 的 `probeUpstreamModels`。
    */
   modelsProbe: "/api/models/probe",
+  /** 模型厂商 OAuth 登录：内置厂商状态 / 发起 / 查询 / 答复 / 取消 / 注销 */
+  modelsOAuthProviders: "/api/models/oauth/providers",
+  modelsOAuthStart: "/api/models/oauth/start",
+  modelsOAuthLogout: "/api/models/oauth/logout",
+  modelsOAuthSession: "/api/models/oauth/sessions/:id",
+  modelsOAuthSessionRespond: "/api/models/oauth/sessions/:id/respond",
+  modelsOAuthSessionCancel: "/api/models/oauth/sessions/:id/cancel",
   workspaces: "/api/workspaces",
   /**
    * 从 Git 导入项目：POST /api/workspaces/clone（body: `WorkspaceCloneInput`）

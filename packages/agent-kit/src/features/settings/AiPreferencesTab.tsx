@@ -20,7 +20,7 @@
  * 留在「通用」组里的：结束通知 / 屏幕常亮 / 语音输入静音超时 / 远程访问 / 软件更新
  * （它们是宿主环境与提醒的事，不是 AI 的行为）。
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   Box,
   Brain,
@@ -29,6 +29,7 @@ import {
   MessageSquareText,
   RotateCcw,
   Shrink,
+  SquareTerminal,
   Timer,
   Wrench
 } from 'lucide-react'
@@ -36,7 +37,9 @@ import { LoopGuardSettingsGroup } from '@fizz/agent-kit/shared/components/LoopGu
 import { NumberField } from '@fizz/ui/number-field'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import type { CommandSandboxMode } from '@fizz/workspace/model-settings'
-import { DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, MAX_BACKGROUND_HARD_TIMEOUT_MIN, MAX_COMPACTION_MAX_OUTPUT_TOKENS, MIN_BACKGROUND_HARD_TIMEOUT_MIN, MIN_COMPACTION_MAX_OUTPUT_TOKENS } from '@fizz/workspace/prefs'
+import type { ShellDetectResult } from '@fizz/workspace/shells'
+import { DEFAULT_BACKGROUND_HARD_TIMEOUT_MIN, DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS, MAX_BACKGROUND_HARD_TIMEOUT_MIN, MAX_COMPACTION_MAX_OUTPUT_TOKENS, MIN_BACKGROUND_HARD_TIMEOUT_MIN, MIN_COMPACTION_MAX_OUTPUT_TOKENS, normalizePref, type AgentCommandShell } from '@fizz/workspace/prefs'
+import { readPref, subscribePrefs, writePref } from '@fizz/agent-kit/shared/lib/prefs-sync'
 import { DEFAULT_MAX_STEPS, DEFAULT_TOOL_CALL_CONCURRENCY, MAX_MAX_STEPS, MIN_MAX_STEPS } from '@fizz/workspace/turn-limits'
 import {
   type SettingsChoicePopoverOption,
@@ -83,6 +86,11 @@ const REASONING_COLLAPSE_OPTIONS: ReadonlyArray<SettingsChoicePopoverOption<Reas
   { value: 'reasoning-end', label: '思考结束后' },
   { value: 'turn-end', label: '整轮结束后' }
 ]
+
+/** Agent `run_command` 使用哪个 shell（服务端偏好，随 PREF_KEYS 跨端同步） */
+const COMMAND_SHELL_KEY = 'fizz.web.commandShell'
+const readCommandShell = (): AgentCommandShell =>
+  normalizePref(COMMAND_SHELL_KEY, readPref(COMMAND_SHELL_KEY)) as AgentCommandShell
 
 function MessageFoldPreferenceRow<T extends string>({
   title,
@@ -131,6 +139,44 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
   const tr = useT()
   const messageDisplayPrefs = useMessageDisplayPrefs()
   const saveMessageDisplay = (next: MessageDisplayPrefs): void => saveMessageDisplayPrefs(next)
+  const [commandShell, setCommandShell] = useState<AgentCommandShell>(readCommandShell)
+  useEffect(
+    () => subscribePrefs(COMMAND_SHELL_KEY, () => setCommandShell(readCommandShell())),
+    []
+  )
+  const selectCommandShell = (next: AgentCommandShell): void => {
+    setCommandShell(next)
+    writePref(COMMAND_SHELL_KEY, next)
+  }
+  /** 服务端检测到的可用 shell（与终端设置同一份清单） */
+  const [shells, setShells] = useState<ShellDetectResult | null>(null)
+  const { listTerminalShells } = app
+  useEffect(() => {
+    let cancelled = false
+    void listTerminalShells()
+      .then((result) => {
+        if (!cancelled) setShells(result)
+      })
+      .catch(() => {
+        if (!cancelled) setShells(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [listTerminalShells])
+  /**
+   * Windows 开启命令沙箱时 Agent 的 shell 被后端强制成 PowerShell，这里同步锁定不可改
+   * （与服务端 `resolveAgentShell` 的判定一致）。
+   */
+  const windowsSandboxLocked = app.sandboxMode === 'workspace-write' && shells?.platform === 'win32'
+  const forcedShellLabel =
+    shells?.shells.find((shell) => shell.id === 'pwsh')?.name ??
+    shells?.shells.find((shell) => shell.id === 'powershell')?.name ??
+    'PowerShell'
+  const commandShellLabel =
+    commandShell === 'auto'
+      ? tr('自动（跟随平台）')
+      : (shells?.shells.find((shell) => shell.id === commandShell)?.name ?? commandShell)
   /** 根页 + 四个钻取页：执行、上下文显示、上下文压缩、超时重试。 */
   const view = subpage === 'execution' || subpage === 'context' || subpage === 'compaction' || subpage === 'timeout'
     ? subpage
@@ -201,6 +247,34 @@ export function AiPreferencesTab({ app, subpage }: { app: AgentApp; subpage?: st
               { value: 'workspace-write', label: tr('仅工作区') }
             ]}
           />
+          {shells === null ? (
+            <SettingsRow
+              icon={<SquareTerminal className="size-3.5" />}
+              title={tr('执行命令的 Shell')}
+              description={tr('仅影响 AI 的 run_command，不改终端')}
+              value={tr('检测中…')}
+            />
+          ) : windowsSandboxLocked ? (
+            <SettingsRow
+              icon={<SquareTerminal className="size-3.5" />}
+              title={tr('执行命令的 Shell')}
+              description={tr('Windows 文件沙箱下自动使用 PowerShell，不可修改')}
+              value={tr(forcedShellLabel)}
+            />
+          ) : (
+            <SettingsChoicePopover
+              title={tr('执行命令的 Shell')}
+              icon={<SquareTerminal className="size-3.5" />}
+              description={tr('仅影响 AI 的 run_command，不改终端；选项来自服务端检测到的 shell')}
+              valueLabel={tr(commandShellLabel)}
+              value={commandShell}
+              onSelect={selectCommandShell}
+              options={[
+                { value: 'auto', label: tr('自动（跟随平台）') },
+                ...(shells?.shells ?? []).map((shell) => ({ value: shell.id, label: shell.name }))
+              ]}
+            />
+          )}
           <SettingsRow
             icon={<Layers className="size-3.5" />}
             title={tr('工具调用并发')}

@@ -36,24 +36,44 @@ const nativeApis = {
 
 export async function piTransport(runtime: ModelRuntime, config: AiModelConfig, options: Pick<AgentEngineOptions, 'modelSettings'>,
   tools: ToolDefinition[], window: number, images: boolean, reasoning: boolean, session?: ReturnType<typeof piHistory>) {
-  const endpoint = provider(config)
-  if (!endpoint) return
-  const api = nativeApis[endpoint.api as keyof typeof nativeApis]
   const id = config.model
-  // 用户配置的展示名是扩展看到的 provider 身份；缺省仍落在内部占位 provider。
-  const providerId = config.name?.trim() || 'fizz-upstream'
-  // 实际 key 只随本次请求传递，不放进扩展可见的 provider 注册表。
-  runtime.registerProvider(providerId, { ...endpoint, streamSimple: (model, context, opts) =>
-    api.streamSimple(model, context, { ...opts, fetch: debugHttpFetch, maxRetries: opts?.maxRetries ?? 0 }), models: [{
-    id, name: id, reasoning, input: images ? ['text', 'image'] : ['text'], contextWindow: window,
-    maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
-    // Pi 的 xhigh / max 只有显式映射后才可选；原样映射，不做降级。
-    thinkingLevelMap: { xhigh: 'xhigh', max: 'max' },
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-  }] })
-  await runtime.setRuntimeApiKey(providerId, config.apiKey || 'EMPTY')
-  const model = runtime.getModel(providerId, id)
-  if (!model) throw new Error('Pi: upstream model unavailable')
+  const oauthProvider = config.authMode === 'oauth' ? config.oauthProvider : undefined
+  let model: NonNullable<ReturnType<ModelRuntime['getModel']>>
+  if (oauthProvider) {
+    // OAuth 配置直接用 Pi 内置 provider / 模型目录：认证头、令牌刷新、厂商专属协议都在 SDK 里
+    const catalogModel = runtime.getModelOfType('chat', oauthProvider, id)
+    if (!catalogModel) {
+      throw new Error(
+        `OAuth 厂商「${config.name || oauthProvider}」的模型目录里没有「${id}」：请到设置 →「模型」里用「从上游拉取」选择模型`
+      )
+    }
+    model = {
+      ...catalogModel,
+      contextWindow: window,
+      maxTokens: options.modelSettings?.maxOutputTokens ?? catalogModel.maxTokens ?? 8192,
+      input: images ? ['text', 'image'] : ['text'],
+      reasoning: catalogModel.reasoning && reasoning
+    }
+  } else {
+    const endpoint = provider(config)
+    if (!endpoint) return
+    const api = nativeApis[endpoint.api as keyof typeof nativeApis]
+    // 用户配置的展示名是扩展看到的 provider 身份；缺省仍落在内部占位 provider。
+    const providerId = config.name?.trim() || 'fizz-upstream'
+    // 实际 key 只随本次请求传递，不放进扩展可见的 provider 注册表。
+    runtime.registerProvider(providerId, { ...endpoint, streamSimple: (requestModel, context, opts) =>
+      api.streamSimple(requestModel, context, { ...opts, fetch: debugHttpFetch, maxRetries: opts?.maxRetries ?? 0 }), models: [{
+      id, name: id, reasoning, input: images ? ['text', 'image'] : ['text'], contextWindow: window,
+      maxTokens: options.modelSettings?.maxOutputTokens ?? 8192,
+      // Pi 的 xhigh / max 只有显式映射后才可选；原样映射，不做降级。
+      thinkingLevelMap: { xhigh: 'xhigh', max: 'max' },
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    }] })
+    await runtime.setRuntimeApiKey(providerId, config.apiKey || 'EMPTY')
+    const registered = runtime.getModel(providerId, id)
+    if (!registered) throw new Error('Pi: upstream model unavailable')
+    model = registered
+  }
   function project(messages: Message[]) {
     const input = messages.map(m => m.role === 'assistant' && m.api === 'fizz-history'
       ? { ...m, api: model!.api, provider: model!.provider, model: model!.id } : m)
@@ -69,7 +89,10 @@ export async function piTransport(runtime: ModelRuntime, config: AiModelConfig, 
       return stream(model, normalizeContext(context), {
         ...hooks,
         sessionId: session?.manager.getSessionId(),
-        signal, apiKey: config.apiKey || 'EMPTY', fetch: debugHttpFetch, maxRetries: 0,
+        signal,
+        // OAuth 配置不显式传 key：交给 Pi 运行时按凭据存储解析 / 刷新令牌
+        ...(oauthProvider ? {} : { apiKey: config.apiKey || 'EMPTY' }),
+        fetch: debugHttpFetch, maxRetries: 0,
         maxTokens: options.modelSettings?.maxOutputTokens, temperature: options.modelSettings?.temperature,
         toolChoice: context.tools?.length ? 'auto' : undefined
       })

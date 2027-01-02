@@ -209,6 +209,14 @@ export default defineConfig(({ mode }) => {
           import.meta.dirname,
           '../../packages/agent-kit/src/features/settings/MobileSettingsPanel.tsx'
         ),
+        '@fizz/agent-kit/features/settings/ModelOAuthLoginPanel': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/ModelOAuthLoginPanel.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/useModelOAuth': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/useModelOAuth.ts'
+        ),
         // 手机设置页独立副本：与 web 端 `packages/agent-kit/.../settings` 不再共用，
         // 两端可以各自调整布局、背景与交互，不会互相牵动。必须排在下面通用 features 之前。
         '@fizz/agent-kit/features/settings': resolve(

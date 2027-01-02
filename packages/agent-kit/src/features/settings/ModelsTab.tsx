@@ -64,11 +64,15 @@ import {
   TooltipTrigger
 } from '@fizz/ui/tooltip'
 import { cn, formatContextWindow } from '@fizz/agent-kit/shared/lib/utils'
+import { Segmented } from '@fizz/agent-kit/shared/components/Segmented'
 import { ConfirmDeleteDialog } from '@fizz/agent-kit/shared/components/ConfirmDeleteDialog'
 import { ModelIdInfo } from '@fizz/agent-kit/features/settings/ModelIdInfo'
+import { ModelOAuthLoginPanel } from '@fizz/agent-kit/features/settings/ModelOAuthLoginPanel'
+import { useModelOAuth } from '@fizz/agent-kit/features/settings/useModelOAuth'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { DEFAULT_CONTEXT_WINDOW, findModelEntry, type AiApiStyle, type AiModelEntry, type AiModelSettings, type AiProviderKind } from '@fizz/workspace/model-settings'
+import { MODEL_OAUTH_PROVIDERS, findModelOAuthProvider, type ModelAuthMode } from '@fizz/workspace/model-oauth'
 import type { ModelView, UpstreamModelsInput } from '@fizz/workspace'
 import { mergePickedModels } from './model-entries'
 
@@ -196,6 +200,7 @@ export function ModelsTab({
 }) {
   const tr = useT()
   const fieldId = useId()
+  const oauth = useModelOAuth(app)
 
   /**
    * 会话标题生成模型：复用消息输入框的 ModelPicker（先选 Agent，再选它的模型）。
@@ -242,6 +247,8 @@ export function ModelsTab({
   const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [kind, setKind] = useState<AiProviderKind>('openai-compatible')
+  const [authMode, setAuthMode] = useState<ModelAuthMode>('apiKey')
+  const [oauthProviderId, setOauthProviderId] = useState<string>(MODEL_OAUTH_PROVIDERS[0]?.id ?? '')
   const [baseURL, setBaseURL] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -320,11 +327,16 @@ export function ModelsTab({
     'chat-completions': 'Chat Completions（/v1/chat/completions）',
     responses: 'Responses（/v1/responses）'
   }
+  const oauthProviderItems = Object.fromEntries(
+    MODEL_OAUTH_PROVIDERS.map((provider) => [provider.id, tr(provider.label)])
+  )
 
   const resetForm = (): void => {
     setEditingId(null)
     setName('')
     setKind('openai-compatible')
+    setAuthMode('apiKey')
+    setOauthProviderId(MODEL_OAUTH_PROVIDERS[0]?.id ?? '')
     setBaseURL('')
     setApiKey('')
   }
@@ -353,12 +365,19 @@ export function ModelsTab({
     setEditingId(item.id)
     setName(item.name)
     setKind(item.kind)
+    setAuthMode(item.authMode === 'oauth' ? 'oauth' : 'apiKey')
+    setOauthProviderId(
+      item.oauthProvider && findModelOAuthProvider(item.oauthProvider)
+        ? item.oauthProvider
+        : (MODEL_OAUTH_PROVIDERS[0]?.id ?? '')
+    )
     setBaseURL(item.baseURL ?? '')
     setApiKey('')
     setAdding(true)
   }
 
   const closeDialog = (): void => {
+    oauth.cancel()
     setAdding(false)
   }
 
@@ -384,17 +403,24 @@ export function ModelsTab({
   const saveConfig = async (): Promise<void> => {
     setBusy(true)
     try {
+      const isOAuth = authMode === 'oauth'
+      const oauthProvider = isOAuth ? findModelOAuthProvider(oauthProviderId) : undefined
       const ok = await app.saveModel({
         ...(editingId ? { id: editingId } : {}),
         // 名字留空交给服务端兜底（第一个模型 id > 原名字 > 占位名）；
         // 新配置还没有模型，这里落到空串即可（别把 undefined 传过去）
         name: name.trim() || editingConfig?.models?.[0]?.id || '',
-        kind,
+        kind: oauthProvider ? oauthProvider.kind : kind,
+        ...(oauthProvider
+          ? { authMode: 'oauth' as const, oauthProvider: oauthProvider.id }
+          : {
+              authMode: 'apiKey' as const,
+              ...(baseURL.trim() ? { baseURL: baseURL.trim() } : {}),
+              // 编辑时若没动 key（留空），server 会保留原密钥；新建时空 key 不传
+              ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {})
+            }),
         // 模型清单不在这个弹窗里管：编辑时原样带回（否则等于把模型全删了），新建时为空
-        models: editingConfig?.models ?? [],
-        ...(baseURL.trim() ? { baseURL: baseURL.trim() } : {}),
-        // 编辑时若没动 key（留空），server 会保留原密钥；新建时空 key 不传
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {})
+        models: editingConfig?.models ?? []
       })
       if (ok) closeDialog()
     } finally {
@@ -582,6 +608,14 @@ export function ModelsTab({
         : ''
   const selectedProvider =
     selectedProviderId ? app.models.find((item) => item.id === selectedProviderId) ?? null : null
+  const selectedOAuthProvider = selectedProvider
+    ? findModelOAuthProvider(selectedProvider.oauthProvider)
+    : undefined
+  const selectedOAuthSignedIn =
+    selectedProvider?.authMode === 'oauth'
+      ? (oauth.providers.find((item) => item.id === selectedProvider.oauthProvider)?.signedIn ??
+        Boolean(selectedProvider.oauthSignedIn))
+      : false
   const detailActions = selectedProvider ? (
     <>
       <button
@@ -636,7 +670,9 @@ export function ModelsTab({
                     ? item.sourceName
                       ? tr('由插件「{name}」注册', { name: item.sourceName })
                       : tr('由插件注册')
-                    : `${tr(KIND_LABELS[item.kind] ?? item.kind)}${item.baseURL ? ` · ${item.baseURL}` : ''}`
+                    : item.authMode === 'oauth'
+                      ? `${tr('OAuth 登录')} · ${tr(findModelOAuthProvider(item.oauthProvider)?.label ?? item.oauthProvider ?? '')}${item.oauthSignedIn ? '' : ` · ${tr('未登录')}`}`
+                      : `${tr(KIND_LABELS[item.kind] ?? item.kind)}${item.baseURL ? ` · ${item.baseURL}` : ''}`
                 }
                 value={tr('{count} 个模型', { count })}
                 ariaLabel={item.readOnly
@@ -707,17 +743,36 @@ export function ModelsTab({
           />
           <SettingsPageHeaderPortal side="right">{detailActions}</SettingsPageHeaderPortal>
           <SettingsGroup title={tr('网关')}>
-            <SettingsRow
-              title={tr('类型')}
-              value={tr(KIND_LABELS[selectedProvider.kind] ?? selectedProvider.kind)}
-            />
-            {selectedProvider.baseURL && (
-              <SettingsRow title={tr('Base URL')} description={selectedProvider.baseURL} />
+            {selectedProvider.authMode === 'oauth' ? (
+              <>
+                <SettingsRow title={tr('认证方式')} value={tr('OAuth 登录')} />
+                <SettingsRow
+                  title={tr('OAuth 厂商')}
+                  value={tr(selectedOAuthProvider?.label ?? selectedProvider.oauthProvider ?? '—')}
+                />
+                <SettingsRow
+                  title={tr('登录状态')}
+                  value={selectedOAuthSignedIn ? tr('已登录') : tr('未登录')}
+                  description={
+                    selectedOAuthSignedIn ? undefined : tr('点右上角编辑配置，完成 OAuth 登录。')
+                  }
+                />
+              </>
+            ) : (
+              <>
+                <SettingsRow
+                  title={tr('类型')}
+                  value={tr(KIND_LABELS[selectedProvider.kind] ?? selectedProvider.kind)}
+                />
+                {selectedProvider.baseURL && (
+                  <SettingsRow title={tr('Base URL')} description={selectedProvider.baseURL} />
+                )}
+                <SettingsRow
+                  title={tr('API key')}
+                  value={selectedProvider.hasApiKey ? tr('已配置') : tr('未配置')}
+                />
+              </>
             )}
-            <SettingsRow
-              title={tr('API key')}
-              value={selectedProvider.hasApiKey ? tr('已配置') : tr('未配置')}
-            />
           </SettingsGroup>
 
           <SettingsGroup
@@ -825,46 +880,90 @@ export function ModelsTab({
               void saveConfig()
             }}
           >
-            {/* 名称与提供商类型上下排：并排两列时右侧控件与下面几行的右缘对不齐 */}
-            <>
-              <Input
-                variant="muted"
-                placeholder={tr('名称（可选）')}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-              <Select
-                value={kind}
-                items={Object.fromEntries(
-                  Object.entries(KIND_LABELS).map(([value, label]) => [value, tr(label)])
-                )}
-                onValueChange={(v) => setKind(v as AiProviderKind)}
-              >
-                <SelectTrigger variant="muted" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(KIND_LABELS).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>
-                      {tr(label)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </>
+            {/* 名称与认证方式上下排：并排两列时右侧控件与下面几行的右缘对不齐 */}
             <Input
               variant="muted"
-              placeholder={tr('Base URL（OpenAI 兼容网关才需要），如 http://127.0.0.1:7919/v1')}
-              value={baseURL}
-              onChange={(e) => setBaseURL(e.target.value)}
+              placeholder={tr('名称（可选）')}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
-            <Input
-              variant="muted"
-              type="password"
-              placeholder={isEditing ? tr('API Key（留空保留原密钥）') : tr('API Key（服务端会加密存）')}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+            <Segmented
+              ariaLabel={tr('认证方式')}
+              fullWidth
+              value={authMode}
+              onChange={(value) => {
+                if (value === 'apiKey') oauth.cancel()
+                setAuthMode(value as ModelAuthMode)
+              }}
+              options={[
+                { value: 'apiKey', label: 'API Key' },
+                { value: 'oauth', label: 'OAuth 登录' }
+              ]}
             />
+            {authMode === 'oauth' ? (
+              <>
+                <Select
+                  value={oauthProviderId}
+                  items={oauthProviderItems}
+                  onValueChange={(id) => {
+                    oauth.cancel()
+                    setOauthProviderId(id)
+                  }}
+                >
+                  <SelectTrigger variant="muted" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {MODEL_OAUTH_PROVIDERS.map((provider) => (
+                      <SelectItem key={provider.id} value={provider.id}>
+                        {oauthProviderItems[provider.id]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <ModelOAuthLoginPanel
+                  oauth={oauth}
+                  providerId={oauthProviderId}
+                  signedIn={Boolean(
+                    editingConfig?.oauthProvider === oauthProviderId && editingConfig?.oauthSignedIn
+                  )}
+                />
+              </>
+            ) : (
+              <>
+                <Select
+                  value={kind}
+                  items={Object.fromEntries(
+                    Object.entries(KIND_LABELS).map(([value, label]) => [value, tr(label)])
+                  )}
+                  onValueChange={(v) => setKind(v as AiProviderKind)}
+                >
+                  <SelectTrigger variant="muted" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(KIND_LABELS).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {tr(label)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Input
+                  variant="muted"
+                  placeholder={tr('Base URL（OpenAI 兼容网关才需要），如 http://127.0.0.1:7919/v1')}
+                  value={baseURL}
+                  onChange={(e) => setBaseURL(e.target.value)}
+                />
+                <Input
+                  variant="muted"
+                  type="password"
+                  placeholder={isEditing ? tr('API Key（留空保留原密钥）') : tr('API Key（服务端会加密存）')}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+              </>
+            )}
             <p className="text-[0.6875rem] text-muted-foreground">
               {tr('模型不在这里加：保存后到列表里用「添加模型」或「从上游拉取」。')}
             </p>

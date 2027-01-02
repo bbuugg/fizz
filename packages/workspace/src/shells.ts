@@ -12,6 +12,7 @@
 import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import type { AgentCommandShell } from './prefs'
 
 /** 检测到的本地可用 shell */
 export interface ShellProfile {
@@ -30,6 +31,8 @@ export interface ShellDetectResult {
   shells: ShellProfile[]
   /** 平台默认 shell 的 id（用户存 `'default'` 时使用） */
   defaultId: string
+  /** 运行探测的机器平台（win32 时开启命令沙箱会把 Agent 的 shell 锁定为 PowerShell） */
+  platform: 'win32' | 'other'
 }
 
 /** 解析好的「可 spawn 的命令 + 参数」 */
@@ -188,7 +191,7 @@ function detectWindows(): ShellDetectResult {
 
   // 默认固定是 cmd（= 改造前的 COMSPEC 行为），探测不到才退到第一项
   const defaultId = shells.some((s) => s.id === 'cmd') ? 'cmd' : (shells[0]?.id ?? 'cmd')
-  return { shells, defaultId }
+  return { shells, defaultId, platform: 'win32' }
 }
 
 /** shell 名的展示形态（POSIX 下就是可执行文件名，只把大小写规范化） */
@@ -209,7 +212,7 @@ function detectPosix(): ShellDetectResult {
   const seen = new Set<string>()
 
   const push = (command: string): void => {
-    const base = command.split('/').pop() ?? command
+    const base = command.split(/[\\/]/).pop() ?? command
     if (!base || seen.has(base)) return
     seen.add(base)
     shells.push({ id: base, name: POSIX_NAMES[base] ?? base, command })
@@ -236,11 +239,11 @@ function detectPosix(): ShellDetectResult {
   }
 
   // 默认沿用「平台默认登录 shell」的判定：$SHELL 有就用它，否则 bash
-  const preferred = envShell ? (envShell.split('/').pop() ?? '') : ''
+  const preferred = envShell ? (envShell.split(/[\\/]/).pop() ?? '') : ''
   const defaultId =
     (preferred && seen.has(preferred) ? preferred : null) ??
     (seen.has('bash') ? 'bash' : (shells[0]?.id ?? 'bash'))
-  return { shells, defaultId }
+  return { shells, defaultId, platform: 'other' }
 }
 
 /**
@@ -255,7 +258,11 @@ export function detectShells(): ShellDetectResult {
 
   const command = defaultShell()
   const base = command.split(/[\\/]/).pop() ?? command
-  return { shells: [{ id: 'default', name: base, command }], defaultId: 'default' }
+  return {
+    shells: [{ id: 'default', name: base, command }],
+    defaultId: 'default',
+    platform: process.platform === 'win32' ? 'win32' : 'other'
+  }
 }
 
 /**
@@ -340,12 +347,7 @@ export function gitBashPath(): string | null {
  * 那是交互式终端的选择，与 agent 跑命令用什么是两件事。
  */
 export function commandShellPath(options: CommandShellOptions = {}): string {
-  if (process.platform !== 'win32') return '/bin/bash'
-  if (options.noMsys !== true) {
-    const bash = gitBashPath()
-    if (bash !== null) return bash
-  }
-  return findPwsh() ?? 'powershell.exe'
+  return resolveAgentShell('auto', { sandboxed: options.noMsys === true }).command
 }
 
 export interface CommandShellOptions {
@@ -358,4 +360,71 @@ export interface CommandShellOptions {
    * 所以命令一旦要进沙箱，就只能在 PowerShell 里跑。
    */
   noMsys?: boolean
+}
+
+/** Agent 一次性命令最终会用到的 shell 种类与可执行文件 */
+export interface ResolvedAgentShell {
+  kind: 'gitbash' | 'powershell' | 'cmd' | 'wsl' | 'nu' | 'posix' | 'fish' | 'csh'
+  command: string
+}
+
+/** 可执行文件名（兼容 Windows 反斜杠路径，不依赖 path 平台判定） */
+function executableBase(command: string): string {
+  return (command.split(/[\\/]/).pop() ?? '').toLowerCase()
+}
+
+/** 按检测到的 ShellProfile 判断该用哪种参数形状（id 或可执行文件名都能认） */
+function shellKindOf(profile: ShellProfile): ResolvedAgentShell['kind'] {
+  const base = executableBase(profile.command)
+  const id = profile.id.toLowerCase()
+  if (id === 'pwsh' || id === 'powershell' || base === 'pwsh' || base === 'powershell.exe' || base === 'pwsh.exe') return 'powershell'
+  if (id === 'cmd' || base === 'cmd' || base === 'cmd.exe') return 'cmd'
+  if (id === 'gitbash') return 'gitbash'
+  if (id === 'wsl' || base === 'wsl' || base === 'wsl.exe') return 'wsl'
+  if (id === 'nu' || base === 'nu' || base === 'nu.exe') return 'nu'
+  if (id === 'fish' || base === 'fish') return 'fish'
+  if (id === 'csh' || id === 'tcsh' || base === 'csh' || base === 'tcsh') return 'csh'
+  return 'posix'
+}
+
+/**
+ * 按用户偏好（`fizz.web.commandShell`）解析 Agent 的 `run_command` 该用哪个 shell。
+ *
+ * - `auto`：沿用平台默认（Windows 优先 Git Bash，没装才 PowerShell；POSIX 恒 bash）；
+ * - 其余值是**检测到的 shell id**（与终端选择同一份 `detectShells()` 清单）：执行该
+ *   profile 对应的可执行文件并按 shell 家族选参数形状；选中的 shell 已不可用时回落 auto；
+ * - **Windows 开启命令沙箱时一律强制 PowerShell，且不接受修改**（MSYS2 / 其它 shell
+ *   在限制性令牌下不可靠，统一用 PowerShell 最稳）；
+ * - POSIX：按选中的 shell profile 判定参数形状（bash/zsh/sh 等 `-lc`、fish、csh）。
+ *
+ * 工具层（shellNote 提示词）与执行层（resolveShellSpawn）共用这一份判定，别各写一份。
+ */
+export function resolveAgentShell(
+  shell: AgentCommandShell = 'auto',
+  options: { sandboxed?: boolean } = {}
+): ResolvedAgentShell {
+  const detected = detectShells()
+  const isWin = detected.platform === 'win32'
+  const powershellProfile = (): ResolvedAgentShell => {
+    const command =
+      detected.shells.find((s) => s.id === 'pwsh')?.command ??
+      findPwsh() ??
+      detected.shells.find((s) => s.id === 'powershell')?.command ??
+      'powershell.exe'
+    return { kind: 'powershell', command }
+  }
+  if (isWin && options.sandboxed === true) return powershellProfile()
+  const wanted = shell && shell !== 'auto' ? shell : null
+  if (wanted) {
+    const profile = detected.shells.find((s) => s.id === wanted)
+    if (profile) return { kind: shellKindOf(profile), command: profile.command }
+    // 选中的 shell 当前检测不到（卸了 / 不是这台机器的 id）：回落 auto，不让命令起不来
+  }
+  if (!isWin) {
+    const bash = detected.shells.find((s) => s.id === 'bash')?.command
+    return { kind: 'posix', command: bash ?? '/bin/bash' }
+  }
+  const gitbash = detected.shells.find((s) => s.id === 'gitbash')?.command ?? gitBashPath()
+  if (gitbash) return { kind: 'gitbash', command: gitbash }
+  return powershellProfile()
 }

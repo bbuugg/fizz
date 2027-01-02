@@ -6,6 +6,7 @@
  */
 import type { ZoomAction } from './keys'
 import type { WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/plugin'
+import type { LauncherCommand } from '@fizz/agent-kit/shared/lib/launcher-command'
 
 export type WidgetRect = { x: number; y: number; width: number; height: number }
 export type WidgetRequest =
@@ -29,6 +30,22 @@ export type WidgetEvent =
 export const WINDOW_IPC = {
   widgetInfo: 'fizz:widget-info',
   widget: 'fizz:widget',
+  /** 悬浮命令面板：隐藏自己（Esc / 选中命令后） */
+  launcherHide: 'agent-window:launcherHide',
+  /** 悬浮命令面板 → 主进程：把选中的命令交给主窗口执行 */
+  launcherCommand: 'agent-window:launcherCommand',
+  /** 主进程 → 悬浮命令面板：被全局快捷键唤出（重挂面板、聚焦输入框） */
+  launcherShown: 'agent-window:launcherShown',
+  /** 悬浮命令面板：挂载时查询当前是否可见（防止 show 早于监听注册而丢事件） */
+  launcherVisible: 'agent-window:launcherVisible',
+  /** 主进程 → 主窗口：执行悬浮命令面板转发来的命令 */
+  launcherExecute: 'agent-window:launcherExecute',
+  /** 同步读悬浮命令面板设置（开关 / 快捷键 / 注册状态） */
+  launcherLoadPrefs: 'agent-window:launcherLoadPrefs',
+  /** 写悬浮命令面板设置（改开关 / 改快捷键），返回最新状态 */
+  launcherSavePrefs: 'agent-window:launcherSavePrefs',
+  /** 录制新快捷键期间挂起 / 恢复全局热键 */
+  launcherCapture: 'agent-window:launcherCapture',
   minimize: 'agent-window:minimize',
   toggleMaximize: 'agent-window:toggleMaximize',
   close: 'agent-window:close',
@@ -224,6 +241,24 @@ export interface DesktopWindowBridge {
   widgetInfo(): Promise<{ bounds: WidgetRect; displays: WidgetRect[] }>
   widgetRequest(request: WidgetRequest): void
   onWidget(listener: (event: WidgetEvent) => void): () => void
+  /** 是否是桌面悬浮命令面板窗口（`--fizz-launcher`，由主进程的独立 BrowserWindow 加载） */
+  launcher: boolean
+  /** 悬浮面板：隐藏自己（Esc / 动作已转发给主窗口） */
+  launcherHide(): void
+  /** 悬浮面板：把选中的命令交给主进程 → 主窗口执行（主窗口会先被拉回前台） */
+  launcherCommand(command: LauncherCommand): void
+  /** 悬浮面板：挂载时查询当前是否可见（避免 show 早于监听注册而丢事件） */
+  launcherVisible(): Promise<boolean>
+  /** 悬浮面板：订阅「被唤出」；返回退订函数 */
+  onLauncherShown(cb: () => void): () => void
+  /** 主窗口：订阅悬浮面板转发来的命令；返回退订函数 */
+  onLauncherCommand(cb: (command: LauncherCommand) => void): () => void
+  /** 同步读悬浮命令面板设置（开关 / 快捷键 / 注册状态） */
+  loadDesktopLauncher(): DesktopLauncherSettings
+  /** 改悬浮命令面板设置（开关 / 快捷键），返回最新状态 */
+  saveDesktopLauncher(input: DesktopLauncherUpdate): Promise<DesktopLauncherSettings>
+  /** 录制新快捷键期间临时挂起 / 恢复全局热键 */
+  setLauncherCapture(capturing: boolean): Promise<void>
   minimize(): Promise<void>
   toggleMaximize(): Promise<void>
   close(): Promise<void>
@@ -296,6 +331,20 @@ export interface DesktopWindowBridge {
   appUpdateInstall(): Promise<boolean>
   /** 订阅更新状态变化；返回退订函数 */
   onAppUpdateChange(cb: (status: AppUpdateStatus) => void): () => void
+}
+
+/** 悬浮命令面板设置与注册状态（与 `@fizz/agent-client/host` 的同名接口保持结构一致） */
+export interface DesktopLauncherSettings {
+  enabled: boolean
+  accelerator: string
+  registered: boolean
+  error?: string
+  defaultAccelerator: string
+}
+
+export interface DesktopLauncherUpdate {
+  enabled?: boolean
+  accelerator?: string
 }
 
 /** 已安装 IDE 的展示信息 */

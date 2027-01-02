@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import type { AiModelConfig } from '@fizz/workspace/model-settings'
+import { modelOAuthCredentialStoreFor } from './model-oauth'
 
 /** 最多保留的运行时数量；超出按最近最少使用淘汰并释放。 */
 const MAX_SHARED_RUNTIMES = 8
@@ -17,7 +18,8 @@ const runtimes = new Map<string, Promise<ModelRuntime>>()
 function runtimeKey(config: AiModelConfig): string {
   return createHash('sha256').update(JSON.stringify([
     config.id ?? '', config.kind, config.baseURL ?? '', config.model,
-    config.apiStyle ?? '', config.apiKey ?? ''
+    config.apiStyle ?? '', config.apiKey ?? '',
+    config.authMode ?? 'apiKey', config.oauthProvider ?? ''
   ])).digest('hex')
 }
 
@@ -31,7 +33,8 @@ export async function sharedPiRuntime(config: AiModelConfig): Promise<ModelRunti
     return hit
   }
   const created = ModelRuntime.create({
-    credentials: new InMemoryCredentialStore(), modelsPath: null,
+    credentials: modelOAuthCredentialStoreFor(config) ?? new InMemoryCredentialStore(),
+    modelsPath: null,
     refreshOnCreate: false, allowModelNetwork: false
   }).catch(error => {
     runtimes.delete(key)

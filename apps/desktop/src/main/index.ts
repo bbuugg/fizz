@@ -13,6 +13,7 @@
 // ⚠️ 必须排在所有 `@fizz/*` 与 host/env 导入之前：dev-profile 要在 host/env 读取 FIZZ_DATA_DIR 之前求值
 import { IS_DEV_INSTANCE } from './dev-profile'
 import { registerDesktopWidgets } from './desktop-widgets'
+import { registerDesktopLauncher } from './launcher'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
@@ -904,6 +905,9 @@ function createWindow(): void {
   })
   mainWindow.on('closed', () => {
     mainWindow = null
+    // 悬浮命令面板窗口常驻（初始隐藏），会让 window-all-closed 永远等不到 ——
+    // 主窗口真的被关掉（closeToTray = false / 没有托盘）时在这里补退出，保持原行为。
+    if (!quitting && process.platform !== 'darwin') app.quit()
   })
   blockPageReload(mainWindow)
   bindFullScreenShortcut(mainWindow)
@@ -967,6 +971,14 @@ void app.whenReady().then(() => {
   // 后端装配失败不阻塞 UI（渲染端只会看到请求报错），与根应用一致
   void backendManager.start()
   createWindow()
+  // 悬浮命令面板（Alt+Space）：全局快捷键 + 独立透明小窗；动作转发给主窗口执行
+  registerDesktopLauncher({
+    preferences: sharedWebPreferences,
+    load: loadRenderer,
+    revealMain: showMainWindow,
+    getMainWindow: () => mainWindow,
+    isQuitting: () => quitting
+  })
 
   // 电源请求：托盘常驻意味着「没有可见窗口」是常态，别让系统把后台的我们冻掉
   keepAppAwake()

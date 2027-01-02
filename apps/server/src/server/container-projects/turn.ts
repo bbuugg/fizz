@@ -403,6 +403,9 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
   } catch (err) {
     return rejectTurn(400, describeError(err).message)
   }
+  if (modelConfig.authMode === 'oauth') {
+    return rejectTurn(400, '容器型项目暂不支持 OAuth 登录的模型配置，请改用 API Key 配置')
+  }
 
   // 首轮自动标题：与本地一轮同一份口径（后台润色；状态 / 失败原因走后台任务）
   // 用哪档模型只认设置里的「标题生成模型」，没选就不发请求

@@ -597,6 +597,7 @@ export interface BuildDelegationToolsOptions {
   permissionMode?: AgentToolOptions['permissionMode']
   getPermissionMode?: AgentToolOptions['getPermissionMode']
   sandboxMode?: AgentToolOptions['sandboxMode']
+  commandShell?: AgentToolOptions['commandShell']
   requestConfirm?: AgentToolOptions['requestConfirm']
   /** 父轮可用的技能：传了才挂 `skill` 工具（否则模型拿着一份空清单乱试） */
   skills?: AgentToolOptions['skills']
@@ -752,6 +753,7 @@ export function buildDelegationTools(
         permissionMode: opts.permissionMode ?? 'readonly',
         ...(opts.getPermissionMode ? { getPermissionMode: opts.getPermissionMode } : {}),
         ...(opts.sandboxMode ? { sandboxMode: opts.sandboxMode } : {}),
+        ...(opts.commandShell ? { commandShell: opts.commandShell } : {}),
         ...(opts.requestConfirm ? { requestConfirm: opts.requestConfirm } : {}),
         ...(opts.skills?.length ? { skills: opts.skills } : {}),
         ...(opts.backend ? { backend: opts.backend } : {}),

@@ -698,6 +698,31 @@ export const SETTINGS: Record<string, string> = {
   '主区域标签页的外观样式': 'Appearance style of workspace tabs',
   '新会话执行引擎、命令沙箱、工具并发、最大步数与防循环': 'Engine for new chats, command sandbox, tool concurrency, step limit, and loop guard',
   '命令沙箱、工具并发、最大步数与防循环': 'Command sandbox, tool concurrency, step limit, and loop guard',
+  '执行命令的 Shell': 'Command shell',
+  '仅影响 AI 的 run_command，不改终端': 'Only affects the AI run_command tool, not the terminal',
+  '仅影响 AI 的 run_command，不改终端；选项来自服务端检测到的 shell':
+    'Only affects the AI run_command tool, not the terminal; options come from shells detected on the server',
+  'Windows 文件沙箱下自动使用 PowerShell，不可修改':
+    'Automatically uses PowerShell under the Windows file sandbox and cannot be changed',
+  '悬浮命令面板': 'Floating command palette',
+  '桌面悬浮命令面板': 'Desktop floating command palette',
+  '按全局快捷键在桌面上唤出搜索框，显示命令面板':
+    'Open a floating search box with the command palette from anywhere using a global shortcut',
+  '唤起快捷键': 'Toggle shortcut',
+  '请至少带上 Ctrl 或 Alt；也可用功能键（如 F1–F12）':
+    'Include Ctrl or Alt; function keys (F1–F12) are also allowed',
+  '按下按键…': 'Press keys…',
+  '系统级全局热键，应用不在前台时也生效；点击右侧按钮录制':
+    'System-wide global hotkey that works while the app is in the background; click the button to record',
+  '悬浮命令面板已关闭': 'Floating command palette is disabled',
+  '仅影响 AI 的 run_command，不改终端；Windows 默认优先 Git Bash，沙箱下强制 PowerShell':
+    'Only affects the AI run_command tool, not the terminal; Windows prefers Git Bash by default and forces PowerShell under the command sandbox',
+  '自动（跟随平台）': 'Auto (platform default)',
+  'Git Bash（Windows）': 'Git Bash (Windows)',
+  'PowerShell（Windows）': 'PowerShell (Windows)',
+  'CMD（Windows）': 'CMD (Windows)',
+  'Bash（macOS / Linux）': 'Bash (macOS / Linux)',
+  'sh（macOS / Linux）': 'sh (macOS / Linux)',
   '消息展开、折叠与过程组显示': 'Message expansion, collapsing, and process group display',
   '触发阈值、压缩目标与摘要长度上限': 'Thresholds, compaction target, and summary length limit',
   '审批超时、后台硬上限与模型重试': 'Approval timeout, background hard limit, and model retries',

@@ -26,6 +26,7 @@ vi.mock('react', async (original) => ({
   },
   useRef: (current: unknown) => ({ current }),
   useId: () => 'models-test',
+  useEffect: () => {},
 }))
 vi.mock('./navigation', () => ({
   SettingsInlineSubpageHeader: ({ right }: { right?: ReactNode }) => right ?? null,

@@ -10,6 +10,7 @@ import { workspacePaletteModule } from '@fizz/agent-kit/features/chat/workspace-
 import { hostPaletteModule } from '@fizz/agent-kit/features/hosts/host-palette'
 import { scriptPaletteModule } from '@fizz/agent-kit/features/scripts/script-palette'
 import { pluginPaletteModule, usePluginPaletteContext } from '@fizz/agent-kit/features/plugins/plugin-palette'
+import type { PaletteResultItem, PluginPaletteProviderView } from '@fizz/plugin/plugin-palette'
 import { CommandPalette } from './CommandPalette'
 
 // 只在装配时注册稳定声明；关掉任一行，该模块的命令 / 搜索 / 页面一起撤下。
@@ -29,11 +30,18 @@ export interface AgentCommandPaletteProps extends Pick<AgentPaletteContext, 'app
   initialPage?: CommandPaletteEntry
   /** 宿主可提供独立注册表，避免不同工作台 / 测试之间互相覆盖。 */
   registry?: PaletteRegistry<AgentPaletteContext>
+  /** 可选：由宿主接管插件命令的执行（桌面悬浮面板把动作转发给主窗口）。 */
+  onExecutePluginItem?: (view: PluginPaletteProviderView, item: PaletteResultItem) => Promise<void>
 }
-export function AgentCommandPalette({ registry = agentPaletteRegistry, ...props }: AgentCommandPaletteProps) {
+export function AgentCommandPalette({ registry = agentPaletteRegistry, onExecutePluginItem, ...props }: AgentCommandPaletteProps) {
   const t = useT()
   const compact = useIsMobile()
-  const plugins = usePluginPaletteContext({ app: props.app, onOpenChange: props.onOpenChange, registry })
+  const plugins = usePluginPaletteContext({
+    app: props.app,
+    onOpenChange: props.onOpenChange,
+    registry,
+    ...(onExecutePluginItem ? { executePluginItem: onExecutePluginItem } : {})
+  })
   return <CommandPalette registry={registry} context={{ ...props, t, compact, ...plugins }}
     open={props.open} onOpenChange={props.onOpenChange} initialPage={props.initialPage} compact={compact}
     onError={error => toast.error(error instanceof Error ? error.message : t('命令执行失败'))} />

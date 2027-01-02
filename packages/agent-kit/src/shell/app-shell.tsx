@@ -68,6 +68,8 @@ import { TransferBadge } from "@fizz/agent-kit/shared/components/TransferBadge";
 import { TunnelBadge } from "@fizz/agent-kit/features/tunnels/TunnelBadge";
 import { TerminalSessionsBadge } from "@fizz/agent-kit/features/terminal/TerminalSessionsBadge";
 import { AgentCommandPalette } from "@fizz/agent-kit/shell/AgentCommandPalette";
+import { LauncherCommandBridge } from "@fizz/agent-kit/shell/LauncherCommandBridge";
+import type { HostConfig } from "@fizz/workspace/host-types";
 import { PluginOverlays } from "@fizz/agent-kit/features/plugins/PluginOverlays";
 import { ScriptRunHost } from "@fizz/agent-kit/features/scripts/RunScriptDialog";
 import { useWorkspaceAddActions } from "@fizz/agent-kit/features/chat/workspace-add-actions";
@@ -286,6 +288,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     的门控唯一来源是 `useWorkspaceAddActions`（命令面板「新建工作区」页照它画）。
  */
   const workspaceAdd = useWorkspaceAddActions(app, (ws) => selectNewWorkspace(app, ws));
+
+  /**
+   * 命令面板里选中一台主机 / 本机终端配置后的打开动作（主窗口内的命令面板与悬浮面板
+   * 转发过来的 `open-host` 共用同一份，别两边各写一遍）。
+   */
+  const openHostFromPalette = useCallback((host: HostConfig): void => {
+    if (host.kind === "local") {
+      openLocalTerminalTab({
+        hostId: host.id,
+        cwd: host.cwd ?? "",
+        shellId: host.shellId ?? null,
+        shellName: host.shellName,
+        label: host.name,
+        args: host.args,
+        autoCommand: host.autoCommand,
+      });
+    } else {
+      openHostTab(host);
+    }
+  }, []);
 
   // ---- 可配置快捷键：配置在共享存储里（设置页写、这里分发），分发监听也在这里 ----
   const shortcuts = useShortcuts();
@@ -595,6 +617,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* 命令式确认弹窗（`useConfirm()`）：标签关闭守卫等需要「弹框问一句再答复」的地方用。
           挂在这里 —— web / desktop 共用同一个外壳，不必各处再挂一个 Provider。 */}
       <ConfirmProvider>
+        {/* 桌面悬浮命令面板转发来的动作在这里落到主窗口已有的动作上 */}
+        <LauncherCommandBridge
+          app={app}
+          openConversation={openConversation}
+          openHost={openHostFromPalette}
+          workspaceAdd={workspaceAdd}
+        />
         {/*
         **唯一**的 react-dnd 后端：活动栏重排、主区域标签拖拽、对话面板的队列 / 插话排序
         共用同一个 DragDropManager，靠 item type 隔离不同语义。
@@ -756,26 +785,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               initialPage={paletteEntry}
               onOpenConversation={openConversation}
               shortcuts={shortcuts}
-              onOpenHost={(host) => {
-                // 与「主机」侧栏点一行同一条路：SSH 主机 → 开主机终端标签（可多开）；
-                // 本机终端配置 → 按它存下的 shell / 参数开一条宿主本机终端标签。
-                // 都不进右侧面板，只是主区域的内容标签，并确保用户站在会渲染面板的视图上。
-                // ⚠️ 本机终端与当前项目无关：目录来自这条配置自己的 cwd（留空 = 主目录），
-                // 别把 activeWorkspace 传进去。
-                if (host.kind === "local") {
-                  openLocalTerminalTab({
-                    hostId: host.id,
-                    cwd: host.cwd ?? "",
-                    shellId: host.shellId ?? null,
-                    shellName: host.shellName,
-                    label: host.name,
-                    args: host.args,
-                    autoCommand: host.autoCommand,
-                  });
-                } else {
-                  openHostTab(host);
-                }
-              }}
+              onOpenHost={openHostFromPalette}
+              workspaceAdd={workspaceAdd}
+            />
+            <LauncherCommandBridge
+              app={app}
+              openConversation={openConversation}
+              openHost={openHostFromPalette}
               workspaceAdd={workspaceAdd}
             />
 

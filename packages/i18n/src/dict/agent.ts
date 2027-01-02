@@ -999,5 +999,25 @@ export const AGENT: Record<string, string> = {
   '新增': 'Added',
   '覆盖': 'Updated',
   '跳过': 'Skipped',
-  '已完成': 'Done'
+  '已完成': 'Done',
+  'API Key': 'API Key',
+  'OAuth 登录': 'OAuth sign-in',
+  'OAuth 登录成功': 'Signed in with OAuth',
+  'OAuth 登录失败': 'OAuth sign-in failed',
+  'OAuth 厂商': 'OAuth provider',
+  '认证方式': 'Authentication',
+  '登录状态': 'Sign-in status',
+  '已登录': 'Signed in',
+  '未登录': 'Not signed in',
+  '重新登录': 'Sign in again',
+  '取消登录': 'Cancel sign-in',
+  '已退出登录': 'Signed out',
+  '在浏览器打开授权页面': 'Open sign-in page in browser',
+  '在浏览器打开下面的地址，并输入设备码：': 'Open the address below in a browser and enter the device code:',
+  '浏览器无法访问本机回调时，把地址栏完整 URL 粘贴到上方输入框提交。':
+    'If the browser cannot reach the local callback, paste the full URL from the address bar above.',
+  '点右上角编辑配置，完成 OAuth 登录。': 'Edit this configuration from the top right to sign in.',
+  'Anthropic（Claude Pro/Max）': 'Anthropic (Claude Pro/Max)',
+  'OpenAI（ChatGPT Plus/Pro）': 'OpenAI (ChatGPT Plus/Pro)',
+  'xAI（Grok / X 订阅）': 'xAI (Grok / X subscription)'
 }

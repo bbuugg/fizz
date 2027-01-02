@@ -208,6 +208,20 @@ describe('normalizePrefs（读侧 / 落盘）', () => {
     expect(normalizePref('fizz.web.sandboxMode', 'on')).toBe('off')
   })
 
+  it('命令执行 shell：默认 auto，接受检测到的 shell id，挡住换行等注入串', () => {
+    expect(DEFAULT_PREFS['fizz.web.commandShell']).toBe('auto')
+    for (const value of ['auto', 'pwsh', 'powershell', 'gitbash', 'cmd', 'wsl', 'nu', 'zsh', 'fish']) {
+      expect(normalizePref('fizz.web.commandShell', value)).toBe(value)
+    }
+    // 空串归一成 auto（跟随平台）
+    expect(normalizePref('fizz.web.commandShell', '')).toBe('auto')
+    expect(normalizePrefsPatch({ 'fizz.web.commandShell': 'wsl' })).toEqual({
+      'fizz.web.commandShell': 'wsl'
+    })
+    // 非法值丢弃，不覆盖用户原来的选择
+    expect(normalizePrefsPatch({ 'fizz.web.commandShell': 'pwsh\nrm -rf /' })).toEqual({})
+  })
+
   it('语音合成服务支持 browser，不会在 POST /api/prefs 归一化时被静默丢弃', () => {
     expect(normalizePrefsPatch({ 'fizz.agent.ttsProvider': 'browser' })).toEqual({
       'fizz.agent.ttsProvider': 'browser'

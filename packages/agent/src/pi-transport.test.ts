@@ -818,3 +818,42 @@ describe('Pi native transport', () => {
     expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end' }))
   })
 })
+
+describe('Pi OAuth transport', () => {
+  it('uses the builtin provider catalog and resolves the OAuth token from the credential store', async () => {
+    const { InMemoryCredentialStore } = await import('@earendil-works/pi-ai')
+    const { ModelRuntime } = await import('@earendil-works/pi-coding-agent')
+    const catalogRuntime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(), modelsPath: null,
+      refreshOnCreate: false, allowModelNetwork: false
+    })
+    const catalogModel = catalogRuntime.getModelsOfType('chat', 'openrouter')
+      .find((model) => model.api === 'openai-completions')
+    expect(catalogModel).toBeDefined()
+    const credential = {
+      type: 'oauth' as const, access: 'oauth-access-token', refresh: '', expires: Date.now() + 3_600_000
+    }
+    const { opts } = options()
+    opts.piModel = {
+      id: 'oauth-cfg', name: 'OAuth Gateway', kind: 'openai-compatible',
+      authMode: 'oauth', oauthProvider: 'openrouter',
+      model: catalogModel!.id, models: [{ id: catalogModel!.id }],
+      createdAt: 0, updatedAt: 0,
+      oauthStore: {
+        read: async (providerId: string) => (providerId === 'openrouter' ? credential : undefined),
+        modify: async (_providerId: string, update: (current: unknown) => Promise<unknown>) =>
+          (await update(credential)) as typeof credential,
+        delete: async () => {},
+        list: async () => [{ providerId: 'openrouter', type: 'oauth' as const }]
+      }
+    } as unknown as AiModelConfig
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const result = await runPiEngine(opts).done
+    expect(result.error).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledOnce()
+    const [input, init] = fetchMock.mock.calls[0]
+    const request = new Request(input, init)
+    expect(new URL(request.url).origin).toBe('https://openrouter.ai')
+    expect(request.headers.get('authorization')).toBe('Bearer oauth-access-token')
+  })
+})

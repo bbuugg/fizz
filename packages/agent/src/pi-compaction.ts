@@ -144,7 +144,8 @@ export async function withPiCompaction(opts: CompactOptions,
                 opts.onDelta(lead, before)
               }
             }
-            const source = await providerStream(model, context, { signal, apiKey: config.apiKey || 'EMPTY',
+            const source = await providerStream(model, context, { signal,
+              ...(config.authMode === 'oauth' ? {} : { apiKey: config.apiKey || 'EMPTY' }),
               sessionId: request?.sessionId, fetch: debugHttpFetch, cacheRetention: 'none', maxRetries: 0, maxTokens: limit })
             let completed = false
             for await (const part of interruptibleStream(source, signal)) {
