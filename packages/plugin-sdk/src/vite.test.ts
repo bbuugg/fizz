@@ -2,6 +2,11 @@
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as React from 'react'
+import * as ReactDOM from 'react-dom'
+import * as ReactJsxDevRuntime from 'react/jsx-dev-runtime'
+import * as ReactJsxRuntime from 'react/jsx-runtime'
+import { renderToString } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
 import { build } from 'vite'
 import { fizzPluginPreset, validateBundle } from './vite.mjs'
@@ -44,4 +49,50 @@ it('默认仍输出单文件，分包切回单文件后移除清单', async () =
   await build({ ...await fizzPluginPreset({ root }), configFile: false })
   expect(validateBundle(join(root, 'client.js'), root)).not.toContain('loadModule')
   expect(await readdir(root)).not.toContain('client.manifest.json')
+})
+
+it('JSX shim 走宿主 jsx-runtime，开发态渲染静态兄弟节点不误报缺失 key', async () => {
+  root = await mkdtemp(join(tmpdir(), 'fizz-jsx-'))
+  await writeFile(join(root, 'plugin.json'), JSON.stringify({ id: 'jsx-demo' }))
+  await writeFile(
+    join(root, 'client.tsx'),
+    `export function render() { return <ul><li>one</li><li>two</li></ul> }`
+  )
+  await build({ ...await fizzPluginPreset({ root }), configFile: false })
+  const code = validateBundle(join(root, 'client.js'), root)
+
+  let pluginModule: { render: () => React.ReactNode } | undefined
+  new Function('window', code)({
+    __FIZZ_PLUGIN__: (_id: string, factory: (host: unknown) => { render: () => React.ReactNode }) => {
+      pluginModule = factory({
+        React,
+        ReactDOM,
+        jsxRuntime: {
+          Fragment: ReactJsxRuntime.Fragment,
+          jsx: ReactJsxRuntime.jsx,
+          jsxs: ReactJsxRuntime.jsxs,
+          jsxDEV: ReactJsxDevRuntime.jsxDEV ?? ReactJsxRuntime.jsx
+        },
+        ui: {},
+        icons: {},
+        lib: {}
+      })
+    }
+  })
+
+  function Surface() {
+    return pluginModule!.render()
+  }
+
+  const errors: string[] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map(String).join(' '))
+  }
+  try {
+    expect(renderToString(React.createElement(Surface))).toContain('<li>one</li>')
+  } finally {
+    console.error = originalError
+  }
+  expect(errors.filter((line) => line.includes('unique "key" prop'))).toEqual([])
 })

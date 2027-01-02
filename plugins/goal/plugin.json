@@ -1,7 +1,7 @@
 {
   "id": "goal",
   "name": "目标长任务",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 1,
   "entry": "index.ts",
   "runtime": "host",

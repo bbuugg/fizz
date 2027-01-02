@@ -1,7 +1,7 @@
 {
   "id": "aquarium",
   "name": "摸鱼水族馆",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 1,
   "runtime": "host",
   "entry": "index.ts",

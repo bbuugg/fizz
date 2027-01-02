@@ -83,25 +83,20 @@ function reactShimCode(names) {
   return lines.join('\n')
 }
 
-/** 生成 JSX runtime shim（自动 JSX 转换用；不用打包一份 react/jsx-runtime） */
+/**
+ * 生成 JSX runtime shim（自动 JSX 转换用；不用打包一份 react/jsx-runtime）
+ *
+ * 必须直接委托宿主那份 `jsx-runtime`，不要拿 `React.createElement` 模拟：
+ * 插件构建固定按生产模式压缩，`createElement` 不会像开发版 `jsxs` 那样把静态
+ * children 数组里的元素逐个标记为已校验；宿主是开发构建时，这些元素经过
+ * Base UI 等组件重排成列表后会误报缺失 key。
+ */
 function jsxRuntimeShimCode() {
-  return `const __R = __FIZZ_HOST__.React;
-export const Fragment = __R.Fragment;
-function create(type, props, key) {
-  const input = props || {};
-  const out = {};
-  let children;
-  for (const k in input) {
-    if (k === 'children') children = input[k];
-    else if (k === 'key') continue;
-    else out[k] = input[k];
-  }
-  if (key !== undefined && key !== null) out.key = key;
-  return children !== undefined ? __R.createElement(type, out, children) : __R.createElement(type, out);
-}
-export const jsx = (type, props, key) => create(type, props, key);
-export const jsxs = jsx;
-export const jsxDEV = jsx;`
+  return `const __J = __FIZZ_HOST__.jsxRuntime;
+export const Fragment = __J.Fragment;
+export const jsx = __J.jsx;
+export const jsxs = __J.jsxs;
+export const jsxDEV = __J.jsxDEV || __J.jsx;`
 }
 
 /** 生成 ReactDOM shim（只暴露宿主那一份） */

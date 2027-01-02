@@ -46,6 +46,8 @@
 
 import * as React from 'react'
 import * as ReactDOM from 'react-dom'
+import * as ReactJsxRuntime from 'react/jsx-runtime'
+import * as ReactJsxDevRuntime from 'react/jsx-dev-runtime'
 import * as Recharts from 'recharts'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { PluginClientI18n, PluginMessages } from '@fizz/agent-kit/shared/lib/plugin-i18n'
@@ -90,6 +92,16 @@ export interface PluginClientHost {
   ReactDOM: typeof ReactDOM
   /** `React.createElement` 的别名，写起来短一点 */
   h: typeof React.createElement
+  /**
+   * 宿主那份 JSX runtime。插件 bundle 按生产模式编译，JSX 会转成 `jsx` / `jsxs`；
+   * 必须直接用它做元素（保留宿主开发态对静态 children 数组的校验）
+   */
+  jsxRuntime: {
+    Fragment: typeof ReactJsxRuntime.Fragment
+    jsx: typeof ReactJsxRuntime.jsx
+    jsxs: typeof ReactJsxRuntime.jsxs
+    jsxDEV: typeof ReactJsxDevRuntime.jsxDEV
+  }
   /**
    * `@fizz/ui` 根入口的完整命名空间。插件构建产物把 `@fizz/ui` 及子路径整体当成
    * 外部模块，从这里按属性取组件，所以不需要任何逐组件映射表。
@@ -357,6 +369,13 @@ function buildHost(pluginId: string, ui: HostUi, icons: HostIcons): PluginClient
     React,
     ReactDOM,
     h: React.createElement,
+    jsxRuntime: {
+      Fragment: ReactJsxRuntime.Fragment,
+      jsx: ReactJsxRuntime.jsx,
+      jsxs: ReactJsxRuntime.jsxs,
+      // 生产版 react-jsx-dev-runtime 的 jsxDEV 是 undefined，回落到 jsx
+      jsxDEV: ReactJsxDevRuntime.jsxDEV ?? ReactJsxRuntime.jsx
+    },
     ui,
     Recharts,
     icons,

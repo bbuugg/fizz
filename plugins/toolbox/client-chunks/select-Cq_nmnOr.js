@@ -1,1 +1,0 @@
-let e=require("@fizz/plugin-sdk/components/select");const t=require("./utils-BoUwLAWd.js"),n=require("./jsx-runtime-B68C7JjI.js");function r({className:r,position:i,...a}){return n.n(e.SelectContent,{...a,className:t.t(`fizz-toolbox-portal`,r)})}Object.defineProperty(exports,"t",{enumerable:!0,get:function(){return r}});

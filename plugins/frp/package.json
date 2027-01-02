@@ -1,6 +1,6 @@
 {
   "name": "fizz-plugin-frp",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "files": [
     "plugin.json",
