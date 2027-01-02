@@ -230,6 +230,19 @@ function fizzPluginWrapPlugin({ id, root }) {
       }
       const extra = Object.keys(bundle).filter(name => name !== 'client.js' && name !== 'client.css')
       if (extra.length) throw new Error(`插件必须是单文件，请内联额外资源：${extra.join('、')}`)
+      /*
+       * 单文件产物只允许宿主注入的 `@fizz/ui` / `lucide-react` 两个外部模块。
+       * 其它外部依赖（例如没装依赖时的 `three`）会被 Rollup 当成全局变量参数传进去
+       * （`(function(..., three){...})(..., three)`），在浏览器里一执行就 `ReferenceError`，
+       * 而 unresolved import 的报错发生在 writeBundle 之后 —— 不拦的话坏产物会先落盘。
+       */
+      const unresolved = chunk.imports.filter(name => !isHostUiModule(name) && !isHostIconModule(name))
+      if (unresolved.length) {
+        throw new Error(
+          `${root} 的前端产物引用了没打进包的外部模块：${unresolved.join('、')}` +
+            '（先在插件目录安装依赖再构建；单文件产物只允许宿主提供的 @fizz/ui 与 lucide-react）'
+        )
+      }
       const code = chunk.code
       const css = bundle['client.css']?.source?.toString() ?? ''
       const finalCode = wrapBundle(id, code, css)
