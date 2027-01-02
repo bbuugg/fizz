@@ -57,6 +57,24 @@ export function useHeightTransition<T extends HTMLElement>(
     const el = ref.current
     if (!el) return
 
+    // 隐藏标签页（`display: none`，ViewPanel 里切走的会话）没有布局盒：
+    // `offsetHeight` 读成 0，若照常过渡会把输入卡片动画着压扁，切回来再从 0 弹开。
+    // 这里只丢弃基准与过渡状态，切回可见时按当前自然高度直接落定。
+    if (el.getClientRects().length === 0) {
+      if (timer.current !== null) {
+        window.clearTimeout(timer.current)
+        timer.current = null
+      }
+      if (locked.current) {
+        el.style.overflow = locked.current.overflow
+        locked.current = null
+      }
+      el.style.height = ''
+      el.style.transition = ''
+      lastHeight.current = null
+      return
+    }
+
     if (isClosingHost(el)) {
       if (locked.current) return
       const height = timer.current !== null
@@ -141,7 +159,9 @@ export function useHeightTransition<T extends HTMLElement>(
     }
     locked.current = null
     ref.current = el
-    lastHeight.current = el?.offsetHeight ?? null
+    // 挂载时元素可能还藏在 `display: none` 的标签页里（读成 0）：不能把 0 记成基准，
+    // 否则第一次切到这颗标签会从 0 动画长出来。
+    lastHeight.current = el && el.getClientRects().length > 0 ? el.offsetHeight : null
     if (!el) return
 
     const stateObserver = new MutationObserver(update)
@@ -161,7 +181,9 @@ export function useHeightTransition<T extends HTMLElement>(
         contentHeight = height
         update()
       } else if (isClosingHost(el)) update()
-      else if (timer.current === null && !locked.current) lastHeight.current = el.offsetHeight
+      else if (timer.current === null && !locked.current && el.getClientRects().length > 0) {
+        lastHeight.current = el.offsetHeight
+      }
     })
     sizeObserver.observe(content ?? el, { box: 'border-box' })
     disconnect.current = () => {

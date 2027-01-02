@@ -25,6 +25,7 @@ vi.mock('react', async (importOriginal) => ({
 function panel(initialHeight: number, attributes: string[] = []) {
   let naturalHeight = initialHeight
   let height = ''
+  let hidden = false
   const writes: string[] = []
   const style = {
     get height() { return height },
@@ -34,8 +35,9 @@ function panel(initialHeight: number, attributes: string[] = []) {
   }
   const node = {
     style,
-    get offsetHeight() { return height ? Number.parseFloat(height) : naturalHeight },
-    getBoundingClientRect: () => ({ height: height ? Number.parseFloat(height) : naturalHeight }),
+    get offsetHeight() { return hidden ? 0 : (height ? Number.parseFloat(height) : naturalHeight) },
+    getBoundingClientRect: () => ({ height: hidden ? 0 : (height ? Number.parseFloat(height) : naturalHeight) }),
+    getClientRects: () => (hidden ? [] : [{}]) as unknown as DOMRectList,
     hasAttribute: (name: string) => attributes.includes(name),
   } as unknown as HTMLDivElement
   return {
@@ -43,6 +45,9 @@ function panel(initialHeight: number, attributes: string[] = []) {
     style,
     writes,
     resize: (value: number) => { naturalHeight = value },
+    /** 模拟标签页被 `hidden`（display:none） */
+    hide: () => { hidden = true },
+    show: () => { hidden = false },
     /** 进入关场（Base UI 关闭浮层时挂 `data-closed`） */
     close: () => { attributes.push('data-closed') },
     reopen: () => { attributes.splice(0, attributes.length) },
@@ -383,5 +388,48 @@ describe('输入卡片的内容高度过渡', () => {
     expect(element.style.height).toBe('')
     expect(element.style.transition).toBe('')
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('切走隐藏标签页（display:none）不播放收起动画，切回来直接落定', () => {
+    const content = panel(120)
+    const host = owner({ current: content.node })
+    const first = host.render()
+    const element = panel(120)
+    first.attach(element.node)
+    first.commit()
+
+    // 切到别的会话：标签页变 display:none，内容层量到 0。
+    element.hide()
+    content.resize(0)
+    resizeCallbacks.forEach((callback) => callback())
+    expect(element.writes).not.toContain('0px')
+    expect(element.style.height).toBe('')
+    expect(element.style.transition).toBe('')
+
+    // 切回来，且另一条会话的草稿高度不同：直接落定，不补高度过渡。
+    element.show()
+    content.resize(184)
+    element.resize(184)
+    resizeCallbacks.forEach((callback) => callback())
+    expect(element.writes.filter(Boolean)).toEqual([])
+    expect(element.style.transition).toBe('')
+  })
+
+  it('标签页挂载时就在隐藏状态，第一次切过去也不从 0 过渡', () => {
+    const content = panel(120)
+    const host = owner({ current: content.node })
+    const first = host.render()
+    const element = panel(120)
+    element.hide()
+    content.hide()
+    first.attach(element.node)
+    first.commit()
+
+    // 第一次切到这颗标签：元素从 display:none 变成可见。
+    element.show()
+    content.show()
+    resizeCallbacks.forEach((callback) => callback())
+    expect(element.writes.filter(Boolean)).toEqual([])
+    expect(element.style.transition).toBe('')
   })
 })
