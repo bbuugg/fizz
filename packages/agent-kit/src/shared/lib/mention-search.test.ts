@@ -1,6 +1,6 @@
 /** 防回归：@ 连打不排队，空结果 / 断线不挡重试，旧工作区的迟到结果不污染缓存。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { FsSearchResult } from '@fizz/contracts/agent-api'
+import type { FsSearchResult } from '@fizz/workspace'
 import { createMentionSearcher, mentionPanelResult, shouldShowMentionList } from './mention-search'
 
 function hit(path: string): FsSearchResult {

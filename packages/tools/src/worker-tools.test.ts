@@ -7,6 +7,7 @@
  * 工具本身没错——错在提示词没有告诉模型这个列表会变、必须现查。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { validateToolArguments } from '@earendil-works/pi-ai'
 import { ORCHESTRATION_HINT, buildOrchestrationTools, buildOrchestrationHostedTools } from './worker-tools'
 
 describe('orchestration worker tool guidance', () => {
@@ -71,10 +72,11 @@ describe('worker_agents 参数传递', () => {
     expect(callbacks.agents.mock.calls).toEqual([[{}], [{ all: true }]])
   })
 
-  it('非法 all 类型在调用回调前拒绝', async () => {
+  it('非法 all 类型由 Pi 工具校验在调用回调前拒绝', () => {
     const callbacks = agentCallbacks()
     const tools = buildOrchestrationTools(callbacks)
-    await expect(tools.worker_agents!.execute!({ all: 'true' }, { toolCallId: 'agents', messages: [] })).rejects.toThrow()
+    const definition = { name: 'worker_agents', description: '', parameters: tools.worker_agents!.parameters }
+    expect(() => validateToolArguments(definition as never, { type: 'toolCall', id: 'agents', name: 'worker_agents', arguments: { all: 123 } } as never)).toThrow()
     expect(callbacks.agents).not.toHaveBeenCalled()
   })
 })

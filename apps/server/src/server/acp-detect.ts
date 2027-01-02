@@ -5,7 +5,7 @@
  * 改之前先确认。
  */
 import { spawn } from 'node:child_process'
-import type { DetectedAcpAgent } from '@fizz/contracts/agent-api'
+import type { DetectedAcpAgent } from '@fizz/acp'
 
 /**
  * 已知 ACP agent 的候选清单：命令在 PATH 上命中才列出，用户点「添加」才落库。

@@ -4,7 +4,7 @@
  * 三块内容：
  * - `types.ts` —— 跨包共享的运行时契约（对话流事件 / 工作区 / 会话 / 确认 / 任务）；
  *   各域包自己的类型（ACP / MCP / 技能 / git）在对应包的 `src/types.ts`，这里 type-only 反向引用；
- * - `agent-api.ts` —— HTTP/SSE 端点常量与请求 / 应答 DTO；
+ * - `api.ts` —— HTTP/SSE 端点常量与共享助手；请求 / 应答 DTO 在各自领域包；
  * - `workspace-config.ts` —— 工作区快捷操作配置（含浏览器也要用的归一化函数）。
  *
  * `resolve-model`（AI provider 构造）已迁 `@fizz/agent`、`env`（.env 加载）已迁
@@ -15,7 +15,8 @@
  */
 export * from './types'
 export * from './workspace-config'
-export * from './agent-api'
+export * from './api'
+export * from './archive'
 export * from './plugin-data'
 export * from './browser'
 export * from './prefs'

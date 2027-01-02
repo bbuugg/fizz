@@ -1,6 +1,6 @@
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import type { ConversationTerminal, TerminalServerMessage, TerminalSessionDetail, TerminalSessionList, TerminalSessionSummary } from '@fizz/contracts/agent-api'
+import type { ConversationTerminal, TerminalServerMessage, TerminalSessionDetail, TerminalSessionList, TerminalSessionSummary } from '@fizz/workspace'
 import type { TerminalChannelOptions, TerminalChannelSession, TerminalChannelSink } from './channel'
 import { readTerminalBufferText } from './screen-text'
 

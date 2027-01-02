@@ -5,7 +5,7 @@
  * 结果正文由服务端任务表保存（已截断到合理长度），这里原样带上；
  * 没有结果时退回错误原因 / 明确说明没有输出，避免给模型一条空消息。
  */
-import type { BackgroundTaskStatus, BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskStatus, BackgroundTaskView } from '@fizz/agent'
 
 const STATUS_TEXT: Record<Exclude<BackgroundTaskStatus, 'running'>, string> = {
   done: '已完成',

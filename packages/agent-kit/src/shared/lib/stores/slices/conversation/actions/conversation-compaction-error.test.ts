@@ -1,5 +1,5 @@
 /** 防回归：压缩流的失败提示要在历史刷新之后上报，不能随临时助手占位消息一起消失。 */
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationManageActions } from './conversation-manage'
 import type { ConvInternals } from '../internals/context'

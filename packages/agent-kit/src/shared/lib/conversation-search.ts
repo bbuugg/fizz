@@ -1,5 +1,5 @@
 /** 会话标题从已同步的摘要即时匹配；正文异步补充，二者按会话去重。 */
-import type { ConversationSearchHit, ConversationSummary } from '@fizz/contracts/agent-api'
+import type { ConversationSearchHit, ConversationSummary } from '@fizz/workspace'
 
 export function conversationTitleHits(conversations: readonly ConversationSummary[], keyword: string, limit: number): ConversationSearchHit[] {
   const query = keyword.trim().toLowerCase()

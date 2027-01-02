@@ -5,7 +5,8 @@
  */
 import type { AgentChatMessage } from '@fizz/contracts/types'
 import { ERROR_TEXT_PREFIX } from '@fizz/contracts/types'
-import type { AcpTranscriptResult, ChatRunSummary } from '@fizz/contracts/agent-api'
+import type { AcpTranscriptResult } from '@fizz/acp'
+import type { ChatRunSummary } from '@fizz/agent'
 import { acpTranscripts, domain } from './state'
 
 /** 取一份快照（只读；调用方不要原地修改消息）。没有记录时返回 undefined */

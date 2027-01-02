@@ -65,7 +65,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { formatCountdown, remainingMs } from '@fizz/agent-kit/shared/lib/confirm-countdown'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import type { AgentConfirmOption } from '@fizz/contracts/types'
-import type { AgentConfirmRequest } from '@fizz/contracts/agent-api'
+import type { AgentConfirmRequest } from '@fizz/contracts/types'
 
 /**
  * 一个选项：**整宽一行**，只有 agent 给的那句文案，鼠标指向才浮出一层夜色和一个 `→`。

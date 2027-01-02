@@ -1,4 +1,4 @@
-import type { BackgroundTaskDetail, BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskDetail, BackgroundTaskView } from '@fizz/agent'
 
 export interface TaskPanelState {
   open: boolean

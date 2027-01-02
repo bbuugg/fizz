@@ -9,7 +9,7 @@ import { SettingsManager } from '@earendil-works/pi-coding-agent'
 import { runPiEngine } from './pi-engine'
 import { runAgent } from './agent'
 import { currentPluginCallContext, withPluginCallContext } from '@fizz/plugin'
-import { assistantSliceId } from '@fizz/contracts/agent-api'
+import { assistantSliceId } from '@fizz/contracts/api'
 import type { PiSessionState } from './pi-history'
 import type { AiModelConfig } from '@fizz/contracts/types'
 
@@ -247,29 +247,6 @@ describe('Pi SDK', () => {
       else expect(body.reasoning_effort).toBe(level)
     }
   )
-
-  it('Pi 复用 Fizz 压缩钩子与摘要事件，不由 SDK 二次压缩', async () => {
-    fetchMock.mockResolvedValue(completion('done'))
-    const onEvent = vi.fn()
-    const compact = vi.fn(() => ({ summary: 'compressed' }))
-    await runAgent({
-      scope: { kind: 'global', id: 'w1', name: 'W' },
-      history: [
-        { id: 'old', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'old task' }] },
-        { id: 'u', role: 'user', createdAt: 2, parts: [{ type: 'text', text: 'read x' }] }
-      ],
-      model: piModel,
-      skills: [], maxRetries: 0, onEvent,
-      assemble: () => ({ instructions: 'SYS', plugins: [{ plugin(ctx) {
-        ctx.tools.register('read', fixture().options.tools.read)
-        ctx.hooks.on('context:should-compact', () => true)
-        ctx.hooks.on('context:compact', compact)
-      } }] })
-    })
-    expect(compact).toHaveBeenCalledOnce()
-    expect(compact).toHaveBeenCalledWith(expect.objectContaining({ engine: 'pi' }), expect.any(Function))
-    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u' }))
-  })
 
   it('routes a Pi call through the live Fizz approval gate, including tools named like SDK builtins', async () => {
     const { options, execute } = fixture()

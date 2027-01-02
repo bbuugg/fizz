@@ -87,7 +87,7 @@ import {
   type MessageFollowupBridge
 } from '@fizz/agent-kit/features/chat/message-parts'
 import { scheduleTextPause, waitingIndicatorSlot } from '@fizz/agent-kit/shared/lib/waiting-indicator'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import type { AgentConfirmRequest } from '@fizz/contracts/types'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'

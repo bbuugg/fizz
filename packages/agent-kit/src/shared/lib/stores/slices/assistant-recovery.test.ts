@@ -1,6 +1,6 @@
 /** 防回归：断线必须接回原任务；旧轮的迟到帧和收尾不能修改同一会话的新轮。 */
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 import { createAssistantSlice, type AssistantSlice } from './assistant'
 
 const terminal = vi.hoisted(() => ({ callTerminalTool: vi.fn().mockResolvedValue('done') }))

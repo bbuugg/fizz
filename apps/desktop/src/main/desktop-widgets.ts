@@ -2,7 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, screen, type Rectangle } from 'electron'
-import type { WidgetSpec, WidgetState, WidgetStatus } from '@fizz/contracts/agent-api'
+import type { WidgetSpec, WidgetState, WidgetStatus } from '@fizz/plugin'
 import { WINDOW_IPC, type WidgetEvent, type WidgetRequest } from '../shared/window'
 
 type Pref = { enabled: boolean; bounds?: Rectangle; pinned?: boolean; pass?: WidgetState['pass'] }

@@ -6,7 +6,7 @@ import type { AgentApp as View } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { sessionAcp, type SessionAcpSource } from '@fizz/agent-kit/shared/lib/session-acp'
 type AgentApp = View & SessionAcpSource
 function acpFor(this: AgentApp, agentId?: string) { return sessionAcp(this, agentId) }
-import type { AcpAgentView } from '@fizz/contracts/agent-api'
+import type { AcpAgentView } from '@fizz/acp'
 
 const disclosureState = vi.hoisted(() => ({
   expanded: null as string | null,

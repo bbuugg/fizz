@@ -1,7 +1,7 @@
 /** 防回归：SFTP 预览只读取远端分片，不触发另存为；限量、串行且关闭后不继续拉取。 */
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentApi } from '@fizz/agent-client/api'
-import { SFTP_CHUNK_BYTES } from '@fizz/contracts/agent-api'
+import { SFTP_CHUNK_BYTES } from '@fizz/contracts/api'
 import { createSftpPreviewSource, SFTP_PREVIEW_MEDIA_LIMIT, SFTP_PREVIEW_TEXT_LIMIT } from './sftp-preview'
 
 function setup(bytes: Uint8Array) {

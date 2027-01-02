@@ -16,13 +16,9 @@
  * 客户端偏好（主题 / 权限档 / 面板宽度 / 终端字号…）**不在这里**：它们直接落
  * localStorage —— Electron 渲染进程同样有 localStorage，两个宿主行为一致，不需要抽象。
  */
-import type { SshConnectProgress, TerminalServerMessage } from '@fizz/contracts/agent-api'
+import type { SshConnectProgress, TerminalServerMessage } from '@fizz/workspace'
 import { SPEECH_WS_PATH } from '@fizz/contracts'
-import {
-  PLUGIN_WS_PATH,
-  TERMINAL_WS_PATH,
-  sshTerminalWsPath
-} from '@fizz/contracts/agent-api'
+import { PLUGIN_WS_PATH, TERMINAL_WS_PATH, sshTerminalWsPath } from '@fizz/contracts/api'
 import { agentBrowserSessionId } from '@fizz/contracts'
 import { createApi, reportUnauthorized, type Connection } from './api'
 import { normalizeServerBase, getServerBaseOverride } from './server-base'

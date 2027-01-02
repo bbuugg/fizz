@@ -86,9 +86,6 @@ export { HOOKS, HooksService, hookValue } from './hooks'
 export type {
   CompactTriggerInput,
   CompactTriggerListener,
-  CompactHookInput,
-  CompactHookResult,
-  CompactHookListener,
   ConversationConfirmListener,
   ConversationConfirmPayload,
   ConversationConfirmResolvedListener,
@@ -120,3 +117,4 @@ export type {
 } from './hooks'
 
 export * from './tool-definition'
+export * from './api-types'

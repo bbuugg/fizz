@@ -20,11 +20,6 @@ import {
   defaultContextWindowFromEnv
 } from './context'
 import {
-  compactContext,
-  compactionThresholdTokens,
-  type CompactResult
-} from './compaction'
-import {
   createAppContext,
   HOOKS,
   HooksService,
@@ -49,9 +44,9 @@ import {
   type AgentPromptMode,
   type ResolveAttachment
 } from './prompt'
-import { compactionSummaryMessage } from './model-messages'
+import { nativeSessionOf } from '@fizz/contracts'
 import { applyStepContext } from './step-context'
-import type { CompactTriggerInput, StepContextInput, StepTiming } from '@fizz/plugin'
+import type { StepContextInput, StepTiming } from '@fizz/plugin'
 import {
   fileToolsPlugin,
   rawToolsPlugin,
@@ -68,14 +63,14 @@ import {
 } from './subagents'
 import type { AgentTaskBridge } from './task-bridge'
 import { runPiEngine } from './pi-engine'
-import { piCompactionPolicy, type PiSessionState } from './pi-history'
+import type { PiSessionState } from './pi-history'
 import { assertEngineSucceeded } from './engine'
 import { LoopGuard } from './loop-guard'
 import { normalizeUsage, type RawUsage } from './usage'
 export type { RawUsage } from './usage'
 import type { LoopGuardSettings } from '@fizz/contracts'
 import { agentLog } from './log'
-import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/agent-api'
+import { resolveMaxRetries, resolveToolCallConcurrency } from '@fizz/contracts/api'
 import {
   resolveModelSettings,
   withModelApiStyle,
@@ -296,11 +291,6 @@ export interface RunAgentOptions {
    * 0 = 关闭。缺省 120000（设置 → 子智能体）。
    */
   subagentIdleTimeoutMs?: number
-  /**
-   * 本轮是否已经压缩过、且不该再压（断点续跑时从外部带上）。普通调用不需要传。
-   * 运行中的「压过之后能不能再压」由 `compactedTo` 判，不走这个开关。
-   */
-  compactedThisTurn?: boolean
 }
 
 function describeError(err: unknown): string {
@@ -921,9 +911,10 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       ? opts.model.temperature
       : undefined
   const piSession: PiSessionState = {
-    id: opts.traceTarget?.conversationId, history: opts.history, onSave: opts.onNativeHistory, assistantMessageId: opts.assistantMessageId, extensionDir: opts.piExtensionDir
+    id: opts.traceTarget?.conversationId, history: opts.history,
+    ...(nativeSessionOf(opts.history) ? { session: nativeSessionOf(opts.history) } : {}),
+    onSave: opts.onNativeHistory, assistantMessageId: opts.assistantMessageId, extensionDir: opts.piExtensionDir
   }
-  const piPolicy = piCompactionPolicy
   /**
    * 整轮的**生成窗口**计时器（TPS 的分母，见 `TurnGenClock`）：只累计「有输出增量」
    * 的时间片，工具执行 / 等审批的空窗不算。
@@ -1264,17 +1255,13 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
    *
    * 压完仍在触发线以上（尾部最后一步自己就超了）时不再压：再切也是同一个切点。
    */
-  let compactedTo: number | undefined = opts.compactedThisTurn ? Number.POSITIVE_INFINITY : undefined
   /**
    * `compactedTo` 是按**压缩当时**的窗口估出来的抑制状态。运行中图改窗口后，新窗口的
    * 触发线更低、尾部预算更小，旧抑制不再适用 —— 记着那次压缩对应的窗口值，变了就作废，
    * 否则「调低窗口立即生效」会被卡死（60k 的旧占用永远比不过 40k 窗口的 32k 触发线）。
    * undefined = 本轮还没压过 / 抑制已作废。
    */
-  let compactedAtWindow: number | undefined = undefined
   /** 首步失败没有续跑断点，但成功压缩后的输入仍必须跨重试保留。 */
-  let pluginCompactRequested = false
-  let compactedInput: EngineMessages | null = null
   let userMessageIds: string[] = []
 
   // 一轮只有一个 Pi 会话；连续失败计数、退避与请求恢复由 Pi 管理。
@@ -1303,11 +1290,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        */
       const windowOf = (): number =>
         opts.getContextWindow?.() ?? opts.contextWindow ?? defaultContextWindowFromEnv()
-      // compactedThisTurn=true 时抑制状态来自上一轮 / 上一条 run，按本轮起始窗口锚定；
-      // 否则等本轮真压过一次再记（见 runCompaction 里对 compactedAtWindow 的赋值）。
-      if (compactedTo !== undefined && compactedAtWindow === undefined) {
-        compactedAtWindow = windowOf()
-      }
       /**
        * 内联附件（base64）的**整轮**预算：主历史的组装与运行中插话共用一份，
        * 同一张图跨多次组装只扣一次（见 `createInlineBudget`）。
@@ -1325,87 +1307,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
        * 圆环至少还有个数。真正显示的值在收尾时用上游 usage 覆盖。
        */
       contextTokens = baseTokens + estimateMessagesTokens(messages)
-
-      /** 本轮还能不能再压一次（判据见 `compactedTo`） */
-      const mayCompactAgain = (): boolean => {
-        const window = windowOf()
-        if (compactedTo !== undefined && compactedAtWindow !== window) {
-          // 运行中图改了窗口：旧抑制是按旧窗口算的，作废，按新窗口从头判一次
-          compactedTo = undefined
-        }
-        if (compactedTo === undefined) return true
-        return !piPolicy(window).shouldCompact(compactedTo)
-      }
-      const compactScope = {
-        engine: 'pi' as const,
-        ...(opts.traceTarget?.conversationId ? { conversationId: opts.traceTarget.conversationId } : {})
-      }
-      // 提前触发每轮至多一次，避免插件恒返回 true 导致每步压缩。正常阈值与再压保护不受插件影响。
-      const compactReason = async (usedTokens: number, phase: CompactTriggerInput['phase']) => {
-        const contextWindow = windowOf()
-        const policy = piPolicy(contextWindow)
-        if (policy.shouldCompact(usedTokens)) return 'threshold' as const
-        if (pluginCompactRequested || !mayCompactAgain()) return
-        const info: CompactTriggerInput = {
-          ...compactScope, usedTokens, contextWindow, phase, thresholdTokens: policy.threshold
-        }
-        if (await agentSetup.hooks.waterfallAsync(HOOKS.contextShouldCompact, [info], () => false) === true) {
-          pluginCompactRequested = true
-          return 'plugin' as const
-        }
-      }
-      /**
-       * 跑一次上下文压缩：摘要逐帧推给前端（与思考同一套折叠块），压缩后的消息 =
-       * 一条带框题的 user 摘要消息 + 原样保留的尾部。失败返回 undefined，保持原上下文。
-       *
-       * 框题必须写清「这是压缩摘要、不是新任务」，否则模型会把它当用户新指令、
-       * 丢掉原本在做的事（与运行中插话踩过同一个坑，见 onStepBoundary 的 steer 框题）。
-       */
-      const runCompaction = async (input: EngineMessages, reason: 'threshold' | 'plugin'): Promise<EngineMessages | undefined> => {
-        if (runSignal.aborted || !mayCompactAgain()) return undefined
-        // 这次压缩按同一个窗口值算：摘要请求是异步的，滑块途中再改也不能让预算与锚点错配
-        const compactionWindow = windowOf()
-        let started = false
-        const result: CompactResult | undefined = await compactContext({
-          piModel: effectiveModel, piWindow: compactionWindow, piTokens: contextTokens,
-          piSession, piExtensions: opts.piExtensions,
-          messages: input,
-          plugin: { ...compactScope, hooks: agentSetup.hooks, reason },
-          // 文本压缩与图片附件压缩统一走 withPiCompaction，Pi 预算在其内部生效。
-          maxTailTokens: 0,
-          maxContextTokens: compactionThresholdTokens(compactionWindow),
-          baseTokens,
-          ...(opts.compactionMaxOutputTokens !== undefined ? { maxOutputTokens: opts.compactionMaxOutputTokens } : {}),
-          userMessageIds,
-          signal: runSignal,
-          /**
-           * 摘要请求一发出就先推一帧空的 delta（带 before）：前端据此立刻立起「正在压缩」块，
-           * 消息底部那行「正在思考…」随之撤掉 —— 不必等摘要的第一个字
-           * （思考型模型的首字要等十几秒，那期间底部一直转着「正在思考」，用户报的）。
-           */
-          onStart: (before) => {
-            started = true
-            emitEvent({ type: 'compaction-delta', delta: '', before })
-          },
-          onDelta: (delta) => emitEvent({ type: 'compaction-delta', delta }),
-          onFailure: (message) => emitEvent({ type: 'error', message })
-        })
-        if (!result) {
-          if (started) emitEvent({ type: 'compaction-abort' })
-          return undefined
-        }
-        compactedInput = [compactionSummaryMessage(result.text), ...result.kept]
-        compactedTo = baseTokens + result.afterTokens
-        compactedAtWindow = compactionWindow
-        emitEvent({
-          type: 'compaction-end',
-          after: result.afterTokens,
-          retainedFrom: result.retainedFrom,
-          ...(result.compactedThrough ? { compactedThrough: result.compactedThrough } : {}),
-          ...(result.tailBudgetMet !== undefined ? { tailBudgetMet: result.tailBudgetMet } : {})
-        })
-        return [...compactedInput]
-      }
 
       /**
        * 子智能体：每个 id 一个 `agent-<id>` 工具，`execute` 里跑一条独立的子 run
@@ -1574,29 +1475,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
             size: windowOf(),
             base: baseTokens
           })
-          /**
-           * 轮中自动压缩：步边界发现占用到了触发线，就把切点之前的历史换成摘要。
-           * 一轮里可以压多次 —— 前提是上一次压缩把占用压回了触发线以下、或窗口变过（见 `compactedTo`）。
-           *
-           * 必须在 `checkpoint(next)` 之前更新请求上下文，避免原生重试恢复已压掉的旧历史。
-           */
-          const stepReason = await compactReason(observedContextTokens, !stepNumber ? 'start' : 'step')
-          if (stepReason) {
-            const compacted = await runCompaction(next, stepReason)
-            if (compacted) {
-              next = compacted
-              contextTokens = compactedTo !== undefined ? compactedTo : baseTokens + estimateMessagesTokens(next)
-              // 前缀已经改写：校准基线换成压缩后的这份，下一步的占用 = 这个数 + 新增尾巴的估算
-              // （不换的话下一步只能退回全量估算）
-              requestContext = { messages: [...next], used: contextTokens }
-              emitEvent({
-                type: 'context-usage',
-                used: contextTokens,
-                size: windowOf(),
-                base: baseTokens
-              })
-            }
-          }
           // 插件只返回文本，不接触完整历史；无插件 = 无注入，预算硬闸仍独立生效。
           // 在压缩之后、checkpoint 之前挂：续跑带实际发出的内容，合成 user 消息不作压缩轮边界。
           const stepInfo: StepContextInput = {

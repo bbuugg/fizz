@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { PluginClientChunk, PluginClientChunkManifest } from '@fizz/contracts/agent-api'
+import type { PluginClientChunk, PluginClientChunkManifest } from '@fizz/plugin'
 
 export const MAX_CLIENT_BYTES = 10 * 1024 * 1024
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024

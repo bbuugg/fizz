@@ -9,9 +9,9 @@
  * 通用弹窗（新建 / 改名 / 删除确认 / 属性 / 压缩 / 解压 / 远程下载）也在这里，避免两个
  * 面板各写一套文案与按钮。
  */
-import { fmArchiveFormat } from '@fizz/contracts/agent-api'
+import { fmArchiveFormat } from '@fizz/contracts'
 import { useBrowserArchives } from './use-browser-archives'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { OpenWithDialog } from '@fizz/agent-kit/features/files/OpenWithDialog'
 import { matchingFileOpeners, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { useId, useMemo, useRef, useState } from 'react'

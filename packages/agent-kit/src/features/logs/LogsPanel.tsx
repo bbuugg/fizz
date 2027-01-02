@@ -24,7 +24,7 @@ import {
   TriangleAlert
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { AppLogEntry, AppLogLevel } from '@fizz/contracts/agent-api'
+import type { AppLogEntry, AppLogLevel } from '@fizz/workspace'
 import { Tabs, TabsList, TabsTrigger } from '@fizz/ui/tabs'
 import { Button } from '@fizz/ui/button'
 import { Input } from '@fizz/ui/input'

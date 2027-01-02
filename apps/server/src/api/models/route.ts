@@ -1,5 +1,5 @@
 ﻿import { probeUpstreamModels } from '@fizz/agent'
-import type { ModelInput, UpstreamModelsInput } from '@fizz/contracts/agent-api'
+import type { ModelInput, UpstreamModelsInput } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'
 import { refreshPluginModels } from '@/lib/server/plugin-models'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'

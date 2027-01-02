@@ -5,7 +5,7 @@
  * 描述就是模型读到的使用说明，「默认值 / 上限 / 什么时候别调」这类会直接影响它怎么用
  * 工具的约束必须写进去，别只写「目标终端 id」这种名字级别的废话。
  */
-import type { ClientToolSpec } from '@fizz/contracts/agent-api'
+import type { ClientToolSpec } from '@fizz/agent'
 
 /**
  * 顺序 = 模型先看到清单再动手（`list_terminal_sessions` 排最前）。

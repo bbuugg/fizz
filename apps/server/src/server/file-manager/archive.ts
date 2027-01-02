@@ -2,14 +2,16 @@
 import { createReadStream, promises as fs } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { finished, pipeline } from 'node:stream/promises'
-import { fmArchiveFormat, type FmArchiveEntry, type FmExtractOptions } from '@fizz/contracts/agent-api'
+import type { FmExtractOptions } from '@fizz/contracts'
+import { fmArchiveFormat } from '@fizz/contracts'
+import type { FmArchiveEntry } from '@fizz/workspace'
 import { withArchiveCodec } from './archive-codecs'
 import { archiveByteLimit, ensureArchiveDirectory, extractionName, MAX_ARCHIVE_BYTES, openArchiveOutput,
   validateExtractOptions, type ArchiveContext } from './archive-paths'
 import { visitTar } from './archive-tar'
 import { visitZip, type ArchiveVisitor } from './archive-zip'
 
-export { fmArchiveFormat as formatOf } from '@fizz/contracts/agent-api'
+export { fmArchiveFormat as formatOf } from '@fizz/contracts'
 
 async function visitArchive(path: string, visit: ArchiveVisitor, context: ArchiveContext = {}) {
   const format = fmArchiveFormat(path)

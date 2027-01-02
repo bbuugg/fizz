@@ -1,7 +1,7 @@
 /** 防回归：清单加载维持骨架屏时序，命令树需进入注册表参与搜索，并随停用撤下。 */
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { PluginSurfacesResult } from '@fizz/contracts/agent-api'
+import type { PluginSurfacesResult } from '@fizz/plugin'
 import type { PluginPaletteProviderView } from '@fizz/contracts'
 import { localizePaletteProvider, pluginPaletteProvider } from './palette-plugin-provider'
 import { searchPaletteTree } from './palette-data'

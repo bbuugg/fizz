@@ -29,7 +29,7 @@ import { validateToolArguments } from '@earendil-works/pi-ai'
 import { z } from 'zod'
 import { SUBAGENT_MAX_STEPS, SUBAGENT_META } from '@fizz/contracts/types'
 import type { AgentStreamEvent, AiModelConfig, SubagentDefinition, SubagentId } from '@fizz/contracts/types'
-import type { BackgroundTaskDetail, BackgroundTaskView, BackgroundTaskStatus } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskDetail, BackgroundTaskView, BackgroundTaskStatus } from './api-types'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 import {
   applyBuiltinOverride,

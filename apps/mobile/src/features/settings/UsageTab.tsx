@@ -14,7 +14,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Gauge, Loader2, MessageSquare, RefreshCw } from 'lucide-react'
-import type { UsageSummary } from '@fizz/contracts/agent-api'
+import type { UsageSummary } from '@fizz/workspace'
 import { Button } from '@fizz/ui/button'
 import { SettingsGroup, SettingsPage } from '@fizz/ui/settings-navigation'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'

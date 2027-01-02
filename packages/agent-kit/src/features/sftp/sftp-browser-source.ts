@@ -16,7 +16,7 @@ import { createBlobSink } from '@fizz/agent-kit/shared/lib/file-transfer/sink'
 import { joinSftpPath, normalizeSftpPath } from '@fizz/agent-kit/shared/lib/sftp-path'
 import { dirOf, nameOf } from '@fizz/agent-kit/features/file-browser/paths'
 import { createSftpPreviewSource } from './sftp-preview'
-import type { SftpEntry } from '@fizz/contracts/agent-api'
+import type { SftpEntry } from '@fizz/workspace'
 import type { SshHostConfig } from '@fizz/contracts/types'
 import type {
   BrowserEntry,

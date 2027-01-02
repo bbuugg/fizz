@@ -22,7 +22,7 @@ import { WorkspaceBadge } from './WorkspaceBadge'
 import { Archive, MessageSquare } from 'lucide-react'
 import { CommandList } from '@fizz/ui/command'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { ConversationSearchHit, ConversationSummary } from '@fizz/contracts/agent-api'
+import type { ConversationSearchHit, ConversationSummary } from '@fizz/workspace'
 function text(node: ReactNode): string {
   return Children.toArray(node).map(child => isValidElement<{ children?: ReactNode }>(child) ? text(child.props.children) : String(child)).join(' ')
 }

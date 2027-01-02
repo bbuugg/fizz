@@ -4,7 +4,7 @@
  * 抽成纯函数是**为了能测**：默认面取 `order` 最小的 `view`，写错了的表现是「点了没反应」
  * 或者「打开错的面」，在界面上很难一眼看出来。渲染在 `PluginsSidebar.tsx`，判定全在这里。
  */
-import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
+import type { PluginSurfaceView } from '@fizz/plugin'
 import { localizePluginText, type PluginClientLanguage } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 
 /** 列表里的一行 = 一个插件 */

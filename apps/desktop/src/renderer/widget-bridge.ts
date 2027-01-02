@@ -1,5 +1,5 @@
 import type { DesktopWidgets } from '@fizz/agent-client/host'
-import type { WidgetState } from '@fizz/contracts/agent-api'
+import type { WidgetState } from '@fizz/plugin'
 
 /** 只有工作台持有管理接口；子窗口的窄接口由桌面壳消费，不注入插件上下文。 */
 export function widgetBridge(): DesktopWidgets | undefined {

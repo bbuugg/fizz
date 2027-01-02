@@ -13,7 +13,7 @@
  * - `prompt()` 的语义统一成「整轮结束才 resolve」（v2 把 idle `state_update` 折算成 stop）。
  * - 权限选项 / 答复结构两个版本本来就同形，直接复用。
  */
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 
 /** 支持的 ACP 协议版本 */
 export type AcpProtocolVersion = 'v1' | 'v2'

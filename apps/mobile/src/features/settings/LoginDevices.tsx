@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MonitorSmartphone } from 'lucide-react'
 import { toast } from 'sonner'
-import type { LoginSessionsResult, RevokeLoginInput } from '@fizz/contracts/agent-api'
+import type { LoginSessionsResult, RevokeLoginInput } from '@fizz/workspace'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Button } from '@fizz/ui/button'

@@ -4,15 +4,11 @@
  * ⚠️ 这里十个函数是**互递归**的（`runRound → attachRun → handleFrame → pump → runRound`），
  * 硬拆只会得到一堆循环 import。「一轮对话推进到哪了」的全部状态机就收在这一个文件里。
  */
-import type {
-  AgentChatMessage,
-  ConversationHistoryResult,
-  ChatRunSummary,
-  ChatStreamFrame,
-  UploadFileRef,
-} from "@fizz/contracts/agent-api";
+import type { AgentChatMessage, UploadFileRef } from "@fizz/contracts/types"
+import type { ConversationHistoryResult } from "@fizz/workspace"
+import type { ChatRunSummary, ChatStreamFrame } from "@fizz/agent";
 import type { QueuedMessage } from "@fizz/contracts/types";
-import { assistantSliceId, buildUserParts } from "@fizz/contracts/agent-api";
+import { assistantSliceId, buildUserParts } from "@fizz/contracts/api";
 import { resolveEffectiveContextWindow } from "@fizz/contracts/types";
 import {
   applyEvent,
@@ -992,7 +988,7 @@ export function createConversationRunLoop(ctx: ConvCore) {
   const patchQueue = (
     conversationId: string,
     next: QueuedMessage[],
-    extra: import('@fizz/contracts/agent-api').ConversationQueueOperation[] = [],
+    extra: import('@fizz/workspace').ConversationQueueOperation[] = [],
   ): void => {
     const previous = readSlice(conversationId).queuedMessages;
     writeSlice(conversationId, (s) => ({ ...s, queuedMessages: next }));

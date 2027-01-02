@@ -22,7 +22,7 @@ import {
   builtinSlashCommands,
   resolveSlashDispatchFor,
 } from "@fizz/agent-kit/shared/lib/slash-commands";
-import type { UploadFileRef } from "@fizz/contracts/agent-api";
+import type { UploadFileRef } from "@fizz/contracts/types";
 import type { MentionItem, MentionSearchResult } from "@fizz/agent-kit/shared/lib/mention-types";
 import { ComposerToolbar } from "@fizz/agent-kit/features/chat/ComposerToolbar";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";

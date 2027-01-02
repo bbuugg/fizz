@@ -4,7 +4,7 @@
  *   `lib/server/projects.ts` 的 `removeProject`,与 AI 工具 `remove_project` 共用;
  * - PATCH:改名 / 改图标(body: `WorkspaceUpdateInput`，两者至少给一个)
  */
-import type { WorkspaceDeleteInput, WorkspaceUpdateInput } from '@fizz/contracts/agent-api'
+import type { WorkspaceDeleteInput, WorkspaceUpdateInput } from '@fizz/workspace'
 import { projectError, removeProject } from '@/lib/server/projects'
 import { domain } from '@/lib/server/state'
 import { normalizeIconData } from '@/lib/server/lib/workspace-icon'

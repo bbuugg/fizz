@@ -3,7 +3,7 @@
  * 且日志行里的 `[step:N]` 标记展示前必须剥掉。
  */
 import { describe, expect, it } from 'vitest'
-import type { BackgroundTaskLogLine } from '@fizz/contracts'
+import type { BackgroundTaskLogLine } from '@fizz/agent'
 import { cleanInstallLogText, resolveInstallStepStates } from './plugin-install-steps'
 
 function lines(...texts: string[]): BackgroundTaskLogLine[] {

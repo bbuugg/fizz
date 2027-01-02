@@ -2,7 +2,7 @@
 import { toast } from "sonner";
 import { t } from "@fizz/i18n";
 import type { AgentApp } from "@fizz/agent-kit/shared/hooks/useAgentApp";
-import type { AgentWorkspace } from "@fizz/contracts/agent-api";
+import type { AgentWorkspace } from "@fizz/contracts/types";
 import { openNewConversationTab } from "@fizz/agent-kit/features/chat/conversation-tabs";
 
 /**

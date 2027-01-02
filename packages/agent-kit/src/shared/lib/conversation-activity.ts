@@ -21,7 +21,7 @@
  * 渲染层的用法见 `useConversationActivity`。
  */
 import { useSyncExternalStore } from 'react'
-import type { ChatRunSummary } from '@fizz/contracts/agent-api'
+import type { ChatRunSummary } from '@fizz/agent'
 import type { ServerEvent } from '@fizz/contracts/types'
 import { getSnapshot, initStateClient, subscribe, subscribeServerEvent } from '@fizz/agent-kit/shared/lib/state-ws'
 

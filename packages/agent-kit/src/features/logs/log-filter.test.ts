@@ -1,6 +1,6 @@
 /** 防回归：日志面板的「错误」虚拟分组必须聚合所有命名空间的 error 级条目，且不影响命名空间筛选与搜索。 */
 import { describe, expect, it } from 'vitest'
-import type { AppLogEntry } from '@fizz/contracts/agent-api'
+import type { AppLogEntry } from '@fizz/workspace'
 import { filterLogEntries, LOG_ALL_SCOPE, LOG_ERRORS_SCOPE } from './log-filter'
 
 const entry = (

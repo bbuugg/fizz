@@ -17,11 +17,8 @@
  *
  * 鉴权由根中间件统一兜底（`/api/*` 全走 JWT），这里不重复判。
  */
-import {
-  SFTP_CHUNK_BYTES,
-  type SftpDownloadChunkInput,
-  type SftpDownloadChunkResult
-} from '@fizz/contracts/agent-api'
+import { SFTP_CHUNK_BYTES } from '@fizz/contracts/api'
+import type { SftpDownloadChunkInput, SftpDownloadChunkResult } from '@fizz/workspace'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { sftpService } from '@/lib/server/ssh/sftp'
 import { isEof } from '@/lib/server/ssh/sftp-chunk'

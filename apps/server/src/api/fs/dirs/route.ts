@@ -1,7 +1,7 @@
 /**
  * 目录浏览 / 建目录的路由壳:逻辑在 `lib/server/projects.ts`
  */
-import type { FsMkdirInput } from '@fizz/contracts/agent-api'
+import type { FsMkdirInput } from '@fizz/workspace'
 import { listDirs, mkdirIn, projectError } from '@/lib/server/projects'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

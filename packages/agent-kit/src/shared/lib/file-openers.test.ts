@@ -3,7 +3,7 @@
  * 大小写必须无关、优先级高的必须赢，且不能用路径里的目录点号误判扩展名。
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { findFileOpener, findFilePreview, getFileOpeners, openerExtensionOf, setFileOpeners } from './file-openers'
 
 const opener = (patch: Partial<PluginFileOpenerView>): PluginFileOpenerView => ({

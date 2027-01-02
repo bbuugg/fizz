@@ -184,7 +184,7 @@ export interface PrefsResult {
 }
 
 /**
- * 数值上下限**直接用 agent-api 的常量**，不在这里重写一遍：
+ * 数值上下限**直接用 api.ts 的常量**，不在这里重写一遍：
  * 两边一旦漂移，就会出现「服务端允许 10、prefs 卡在 16」或反之，夹紧逻辑互相打架。
  */
 import {
@@ -192,7 +192,7 @@ import {
   MAX_TOOL_CALL_CONCURRENCY,
   MIN_MAX_STEPS,
   MIN_TOOL_CALL_CONCURRENCY
-} from './agent-api'
+} from './api'
 
 /** 归一化器：返回 `null` = 这个值不合法，**不要**用它覆盖已有配置 */
 type PrefCodec = (raw: unknown) => string | null

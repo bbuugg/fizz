@@ -10,7 +10,7 @@
  */
 import { MIN_CONTEXT_WINDOW } from '@fizz/contracts/types'
 import { defaultContextWindowFromEnv } from '@fizz/agent'
-import type { ContextWindowSetInput, ContextWindowSetResult } from '@fizz/contracts/agent-api'
+import type { ContextWindowSetInput, ContextWindowSetResult } from '@fizz/agent'
 import { getRun } from '@/lib/server/chat-run'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

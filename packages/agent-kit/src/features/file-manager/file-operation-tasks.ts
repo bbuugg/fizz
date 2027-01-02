@@ -2,7 +2,7 @@
  * 状态栏统一轮询的文件任务收尾。无需文件管理面板存活，也不依赖提交时的组件闭包。
  * 失败/取消可能已完成部分文件，同样刷新；首次读到已结束的快任务也不能漏掉。
  */
-import type { BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskView } from '@fizz/agent'
 import { directoryChanged } from '../../shared/lib/file-transfer/jobs'
 
 const finished = new Set<string>()

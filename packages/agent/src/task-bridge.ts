@@ -6,11 +6,7 @@
  * 任务表；单测 / 容器运行时没有任务登记表时可以不传（退回本地的子智能体任务表）。
  * 形状直接复用 contracts 的后台任务视图，服务端那边用 `startBackgroundTask` 一行适配。
  */
-import type {
-  BackgroundTaskDetail,
-  BackgroundTaskLogLevel,
-  BackgroundTaskView
-} from '@fizz/contracts/agent-api'
+import type { BackgroundTaskDetail, BackgroundTaskLogLevel, BackgroundTaskView } from './api-types'
 
 /** 子智能体任务体的收场结果（映射到后台任务的 done / failed / canceled） */
 export interface SubagentTaskOutcome {

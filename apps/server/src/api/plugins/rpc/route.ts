@@ -9,7 +9,7 @@
  * - `payload` 只有**形状**约束（JSON、体积封顶），语义由插件自己验 —— 这里不做业务猜测；
  * - 插件的错误原话回给前端：作者写「请先配置 API Key」就是给用户看的，别吞成 500。
  */
-import type { PluginRpcResponse } from '@fizz/contracts/agent-api'
+import type { PluginRpcResponse } from '@fizz/plugin'
 import { invokePluginRpc } from '@/lib/server/plugin-ui'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

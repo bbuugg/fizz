@@ -28,11 +28,8 @@
 import type { StateCreator } from 'zustand'
 import { httpStatusOf } from '@fizz/agent-client/api'
 import { tr } from '@fizz/i18n'
-import type {
-  AgentChatMessage,
-  AgentConfirmRequest,
-  ChatStreamFrame
-} from '@fizz/contracts/agent-api'
+import type { AgentChatMessage, AgentConfirmRequest } from '@fizz/contracts/types'
+import type { ChatStreamFrame } from '@fizz/agent'
 import type { AiPermissionMode } from '@fizz/contracts/types'
 import { applyEvent } from '@fizz/agent-kit/shared/lib/parts'
 import { errorMessage, nextLocalId } from '@fizz/agent-kit/shared/lib/stores/shared'

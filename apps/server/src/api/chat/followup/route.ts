@@ -2,7 +2,7 @@
  * ask 的答复（上行）：解开对应那条提问工具的 await。
  * POST /api/chat/followup
  */
-import type { FollowupReplyInput } from '@fizz/contracts/agent-api'
+import type { FollowupReplyInput } from '@fizz/agent'
 import { pendingFollowups } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

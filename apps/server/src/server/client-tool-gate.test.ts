@@ -1,6 +1,6 @@
 /** 防回归：客户端调用串行下发、超时/结束会通知客户端取消，并与普通工具共用三档审批语义。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ClientToolSpec } from '@fizz/contracts/agent-api'
+import type { ClientToolSpec } from '@fizz/agent'
 import type { ChatRun } from './chat-run'
 
 const mocks = vi.hoisted(() => ({

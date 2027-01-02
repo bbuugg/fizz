@@ -18,7 +18,7 @@
  * 判定在 `output-settle.ts`：快命令很快返回，长命令在跑完的那一刻返回。安静 ≠ 跑完，
  * 所以工具说明里让模型看末尾有没有提示符，交互式程序用 `send_keys` 退出。
  */
-import type { ClientToolSpec } from '@fizz/contracts/agent-api'
+import type { ClientToolSpec } from '@fizz/agent'
 import { toTerminalInput } from '@fizz/agent-kit/shared/lib/terminal-input'
 import { TERMINAL_EMPTY, TERMINAL_NO_OUTPUT } from '@fizz/agent-kit/shared/lib/terminal/display'
 import {

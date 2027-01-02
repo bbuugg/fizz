@@ -89,7 +89,7 @@ describe('installedPiExtensions', () => {
       }
     `)
     const loader = await resources('SYS', [], root)
-    expect(loader.getExtensions().extensions.map(ext => ext.path)).toEqual(['<inline:fizz-base>', file])
+    expect(loader.getExtensions().extensions.map(ext => ext.path)).toEqual([file])
 
     const inline = vi.fn()
     vi.stubEnv('FIZZ_SAFE_MODE', '1')

@@ -23,7 +23,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
-import type { ConversationQueueOperation, ConversationQueueState } from '@fizz/contracts/agent-api'
+import type { ConversationQueueOperation, ConversationQueueState } from '@fizz/workspace'
 import { ApiError } from '@fizz/agent-client/api'
 
 const FOCUS = 'conv-a'
@@ -44,7 +44,7 @@ function makeStore() {
     activeRun: vi.fn(async () => ({ run: null as null | { conversationId: string; requestId: string; assistantMessageId?: string } })),
     setConversationTarget: vi.fn(async () => ({ ok: true })),
     abort: vi.fn(async (): Promise<{ aborted?: boolean; ok?: boolean }> => ({ ok: true })),
-    removeSteer: vi.fn(async (_conversationId: string, _id: string, _requeue?: boolean): Promise<import('@fizz/contracts/agent-api').SteerRemoveResult> => ({ ok: true, removed: true })),
+    removeSteer: vi.fn(async (_conversationId: string, _id: string, _requeue?: boolean): Promise<import('@fizz/agent').SteerRemoveResult> => ({ ok: true, removed: true })),
     // 兜底停止成功后要拉权威历史（`stopConversation` 的「本地没有 request」分支）
     getConversation: vi.fn(async () => ({ messages: [], backend: 'builtin' as const })),
     // 运行中「点队列发送」= 插话：投进服务端收件箱，回一条带 id 的消息

@@ -51,3 +51,4 @@ export {
 export { loadEnvFile, type EnvFileResult } from './env'
 // PTY 进程树的收掉方式（server 终端的「停止」/ 关标签都走它；agent-host 的桌面终端另有实现）
 export { killPtyTree, type KillablePty } from './host-process'
+export * from './api-types'

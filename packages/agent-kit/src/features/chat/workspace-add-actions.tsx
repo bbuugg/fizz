@@ -43,7 +43,7 @@ import { useStateValue } from '@fizz/agent-kit/shared/lib/state-ws'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { ContainerProjectsSnapshot, HostConfig } from '@fizz/contracts/types'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 
 /**
  * 「选择文件夹…」这条入口的动作 id。

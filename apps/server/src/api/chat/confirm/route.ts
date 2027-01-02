@@ -2,7 +2,7 @@
  * 审批答复（confirm 模式）：解开对应那条 shell 的 await。
  * POST /api/chat/confirm
  */
-import type { ConfirmReplyInput } from '@fizz/contracts/agent-api'
+import type { ConfirmReplyInput } from '@fizz/agent'
 import { pendingConfirms } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

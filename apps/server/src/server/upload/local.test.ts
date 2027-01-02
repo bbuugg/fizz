@@ -13,7 +13,7 @@ vi.mock('@fizz/workspace', () => ({ resolveDataDir: () => '/test-data' }))
 import { join } from 'node:path'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { LocalUploadAdapter } from './local'
-import { UPLOAD_EXT_BY_MIME } from '@fizz/contracts/agent-api'
+import { UPLOAD_EXT_BY_MIME } from '@fizz/contracts/api'
 
 describe('LocalUploadAdapter.put cancellation', () => {
   beforeEach(() => vi.clearAllMocks())

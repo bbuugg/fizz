@@ -18,11 +18,8 @@ import type {
   TerminalProcess,
   WorkbenchSocket
 } from '@fizz/agent-client/host'
-import {
-  TERMINAL_WS_PATH,
-  sshTerminalWsPath,
-  type SshConnectProgress
-} from '@fizz/contracts/agent-api'
+import { TERMINAL_WS_PATH, sshTerminalWsPath } from '@fizz/contracts/api'
+import type { SshConnectProgress } from '@fizz/workspace'
 import { SPEECH_WS_PATH, agentBrowserSessionId } from '@fizz/contracts'
 import { widgetBridge } from './widget-bridge'
 import { invokeWithAbort } from '@fizz/agent-host/channels'

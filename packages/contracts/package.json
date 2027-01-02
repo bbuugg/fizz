@@ -18,10 +18,6 @@
       "types": "./src/workspace-config.ts",
       "default": "./src/workspace-config.ts"
     },
-    "./agent-api": {
-      "types": "./src/agent-api.ts",
-      "default": "./src/agent-api.ts"
-    },
     "./workspace": {
       "types": "./src/workspace.ts",
       "default": "./src/workspace.ts"
@@ -33,6 +29,14 @@
     "./quote-pointer": {
       "types": "./src/quote-pointer.ts",
       "default": "./src/quote-pointer.ts"
+    },
+    "./api": {
+      "types": "./src/api.ts",
+      "default": "./src/api.ts"
+    },
+    "./archive": {
+      "types": "./src/archive.ts",
+      "default": "./src/archive.ts"
     }
   },
   "files": [

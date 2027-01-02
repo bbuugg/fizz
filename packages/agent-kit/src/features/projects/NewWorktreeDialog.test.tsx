@@ -6,7 +6,7 @@ import { Children, isValidElement, type ReactElement, type ReactNode } from 'rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Button } from '@fizz/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@fizz/ui/dialog'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { NewWorktreeDialog } from './NewWorktreeDialog'
 import { NewWorktreePage } from './NewWorktreePage'

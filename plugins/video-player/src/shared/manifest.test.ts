@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { findFilePreview } from '../../../../packages/agent-kit/src/shared/lib/file-openers'
 import { previewKindOf } from '../../../../packages/agent-kit/src/shared/lib/preview'
-import type { PluginFileOpenerView } from '../../../../packages/contracts/src/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 
 const manifest = JSON.parse(readFileSync(new URL('../../plugin.json', import.meta.url), 'utf8'))
 const openers: PluginFileOpenerView[] = manifest.client.fileOpeners.map((opener: PluginFileOpenerView) => ({

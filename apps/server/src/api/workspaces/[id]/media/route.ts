@@ -4,7 +4,7 @@
  * 本地工作区直接流式读 fs；远端工作区经 SFTP `readRange` **分片**读（每次 ≤ 4MB），
  * 内存峰值与文件大小脱钩。Range 语义两边一致：`206` + `content-range`，视频可以拖动。
  */
-import { SFTP_CHUNK_BYTES } from '@fizz/contracts/agent-api'
+import { SFTP_CHUNK_BYTES } from '@fizz/contracts/api'
 import { domain } from '@/lib/server/state'
 import { workspaceFilesBackend } from '@/lib/workspace-files'
 import { mediaResponse, mimeOf, parseRangeHeader } from '@/lib/server/lib/media'

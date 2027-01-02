@@ -123,7 +123,7 @@ import {
 import { setWordWrap, useLineNumbers, useWordWrap } from '@fizz/agent-kit/shared/lib/editor-view-prefs'
 import { setFilesPaneCollapsed, useFilesPaneCollapsed } from '@fizz/agent-kit/shared/lib/files-pane-collapsed'
 import { FileTextActions } from '@fizz/agent-kit/features/files/FileTextActions'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { OpenWithDialog } from '@fizz/agent-kit/features/files/OpenWithDialog'
 import { findFileOpener, findFilePreview, getFileOpeners, matchingFileOpeners, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { previewKindOf, isEditable, isMediaKind, hasDualView, canOpenInPreview } from '@fizz/agent-kit/shared/lib/preview'
@@ -159,7 +159,8 @@ import { formatPanelFindShortcut, isPanelFindKey } from '@fizz/agent-kit/shared/
 import { useShortcuts } from '@fizz/agent-kit/shared/lib/shortcuts'
 import { useShowIgnored, setShowIgnored } from '@fizz/agent-kit/shared/lib/fs-tree-prefs'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentFsEntry, FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult, FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
+import type { AgentFsEntry } from '@fizz/contracts/types'
+import type { FsContentSearchFile, FsContentSearchHit, FsContentSearchResult, FsListResult, FsSearchHit, FsSearchResult } from '@fizz/workspace'
 import type { GitChange } from '@fizz/git'
 import {
   ContextMenu,

@@ -6,7 +6,7 @@
  * 也没有 N 个订阅者 N 次 `stat` 的开销。
  */
 import { appLog, appLogNamespaces, appLogUnregisteredScopes, clearTerminalLogs } from '@fizz/workspace'
-import type { AppLogFrame, AppLogResult } from '@fizz/contracts/agent-api'
+import type { AppLogFrame, AppLogResult } from '@fizz/workspace'
 
 /** 当前全量快照（`GET /api/app-log` 的应答） */
 export function appLogSnapshot(): AppLogResult {

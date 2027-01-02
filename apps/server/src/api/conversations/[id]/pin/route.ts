@@ -7,7 +7,7 @@
  * 应答回**整份会话清单**（与归档 / 重命名 / 删除一致）：前端 store 直接
  * `set({ conversations })`，跨标签页仍由全局状态 WS 的 `conversations` 快照同步。
  */
-import type { ConversationPinInput } from '@fizz/contracts/agent-api'
+import type { ConversationPinInput } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

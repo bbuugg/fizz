@@ -4,7 +4,7 @@
  * 服务端 `/files/search` 只收 `q` 与 `limit`（上限 50），不认 `path` 范围参数；
  * 面板的「搜索范围」在客户端按目录前缀再过滤一次（`src` 不会误伤 `src-old/...`）。
  */
-import type { FsSearchHit } from '@fizz/contracts/agent-api'
+import type { FsSearchHit } from '@fizz/workspace'
 import { normalizeSearchPath } from './content-search-path'
 
 /** 文件名子序列匹配 1 个字符就有意义，不必像正文搜索那样凑够 2 个字符 */

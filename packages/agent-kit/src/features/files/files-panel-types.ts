@@ -1,4 +1,4 @@
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import type { PreviewKind } from '@fizz/agent-kit/shared/lib/preview'
 import type { DiffHunk } from '@fizz/agent-kit/shared/lib/diff'
 import type { ReactNode } from 'react'

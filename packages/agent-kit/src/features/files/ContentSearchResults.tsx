@@ -12,11 +12,7 @@ import { Loader2, Search } from 'lucide-react'
 import { AutoHideScrollbar } from '@fizz/agent-kit/shared/components/AutoHideScrollbar'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
-import type {
-  FsContentSearchFile,
-  FsContentSearchHit,
-  FsContentSearchResult
-} from '@fizz/contracts/agent-api'
+import type { FsContentSearchFile, FsContentSearchHit, FsContentSearchResult } from '@fizz/workspace'
 
 const MAX_HITS_PER_FILE = 5
 

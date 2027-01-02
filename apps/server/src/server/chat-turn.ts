@@ -18,7 +18,10 @@
  *
  * ⚠️ 这里刻意**只放内存**：服务端进程重启后 run 全丢（半截正文不再恢复，用户消息仍在）。
  */
-import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency, type ChatRequest, type ConversationQueuePumpInput, type UploadFileRef } from '@fizz/contracts/agent-api'
+import { assistantSliceId, buildUserParts, resolveMaxSteps, resolveToolCallConcurrency } from '@fizz/contracts/api'
+import type { ChatRequest } from '@fizz/agent'
+import type { ConversationQueuePumpInput } from '@fizz/workspace'
+import type { UploadFileRef } from '@fizz/contracts/types'
 import { defaultContextWindowFromEnv, rawToolsPlugin, runAgent, type AgentConfirmInput, type MountedPlugin, type RunAgentResult } from '@fizz/agent'
 import {
   isRemoteWorkspace,
@@ -29,7 +32,7 @@ import {
   type AgentStopInfo
 } from '@fizz/contracts/types'
 import type { NativeTurnHistory } from '@fizz/contracts'
-import { DEFAULT_BROWSER_SETTINGS } from '@fizz/contracts'
+import { DEFAULT_BROWSER_SETTINGS, nativeSessionOf, withNativeSession } from '@fizz/contracts'
 import { buildMcpToolset } from '@fizz/mcp'
 import {
   browserRuntimeInfo,
@@ -130,7 +133,7 @@ export function historyForTurn(
   conversation: AgentConversation,
   userMessage: AgentChatMessage
 ): AgentChatMessage[] {
-  return [...conversation.messages, userMessage]
+  return withNativeSession([...conversation.messages, userMessage], nativeSessionOf(conversation.messages) ?? null)
 }
 
 /**

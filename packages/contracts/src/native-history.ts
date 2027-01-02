@@ -48,14 +48,45 @@ export function isNativeHistory(value: unknown): value is NativeHistory {
   })
 }
 
-/** 原生正文只保存一份；layout 仅记录展示顺序和 Fizz 的业务补充信息。 */
+/**
+ * 磁盘 v2：Pi 原生条目按**单份扁平列表**保存，时间线只留业务注解与条目引用。
+ * 旧版按消息分桶的 NativeHistory 信封不再读取，也不做迁移。
+ */
+export interface NativeSessionFile {
+  /** Pi 会话 id（进程内身份，不是会话 UUID）。 */
+  id: string
+  /** Pi SessionEntry 列表（不含 header）；模型语义由 packages/agent 解释。 */
+  entries: unknown[]
+}
+type NativeMessageRef = {
+  /** 这条展示消息拥有的原生条目 id（按写入顺序）。 */
+  entryIds: string[]
+  /** 生成这些条目时的会话 / 端点身份，用于切换端点时不借用签名与测量。 */
+  session: string
+  endpoint?: string
+  /** 助手消息 usage 对应的请求前缀（entryId → 摘要），不是正文。 */
+  prefixes?: Record<string, string>
+}
 type StoredPart = { native: number; extra?: ObjectValue; omit?: string[] } | { domain: AgentMessagePart }
 type StoredMessage = Omit<AgentChatMessage, 'parts' | typeof NATIVE_HISTORY> & {
-  content: { native: NativeHistory; layout: StoredPart[] } | { domain: AgentMessagePart[] }
+  content: { domain: AgentMessagePart[] } | { native: NativeMessageRef; layout: StoredPart[] }
 }
 export interface ConversationHistoryFile {
-  version: 1
+  version: 2
   timeline: StoredMessage[]
+  session: NativeSessionFile | null
+}
+/** 会话消息数组上的扁平 Pi 会话快照（进程内，不随浏览器 JSON 发送）。 */
+export const NATIVE_SESSION = Symbol.for('fizz.native-session.v2')
+export type AgentChatMessageList = AgentChatMessage[] & { [NATIVE_SESSION]?: NativeSessionFile }
+
+export function nativeSessionOf(messages: readonly AgentChatMessage[]): NativeSessionFile | undefined {
+  return (messages as AgentChatMessageList)[NATIVE_SESSION]
+}
+
+export function withNativeSession<T extends AgentChatMessage[]>(messages: T, session: NativeSessionFile | null): T {
+  if (session) Object.defineProperty(messages, NATIVE_SESSION, { value: session, enumerable: false, configurable: true, writable: true })
+  return messages
 }
 
 function toolOutput(content: unknown): unknown {
@@ -137,13 +168,89 @@ export function projectNativeConversationMessage(message: AgentChatMessage): Age
   return { ...message, parts: assistantProjection(message.parts, nativeHistoryParts(history)) }
 }
 
+type EntryRecord = { id: string; value: ObjectValue }
+function entryOf(value: unknown, fallbackId: string): EntryRecord {
+  if (object(value) && typeof value.id === 'string' && value.id) return { id: value.id, value }
+  return { id: fallbackId, value: { ...(object(value) ? value : {}), id: fallbackId } }
+}
+
+
+/** 从时间线的原生消息分桶构建扁平 Pi 会话快照（与 encode 的条目顺序一致）。 */
+export function buildNativeSession(messages: readonly AgentChatMessage[]): NativeSessionFile | null {
+  const entries: ObjectValue[] = []
+  const usedEntryIds = new Set<string>()
+  let sessionId = ''
+  let counter = 0
+  const uniqueId = (preferred: string): string => {
+    let id = preferred || `entry-${counter++}`
+    while (usedEntryIds.has(id)) id = `entry-${counter++}`
+    usedEntryIds.add(id)
+    return id
+  }
+  for (const message of messages) {
+    const history = message[NATIVE_HISTORY]
+    if (!history) continue
+    if (!isNativeHistory(history)) throw new Error('原生对话记录格式错误')
+    sessionId ||= history.session
+    for (const native of history.messages) {
+      const id = uniqueId(native.id)
+      const nativeMessage = object(native.message) ? native.message : {}
+      const timestamp = typeof nativeMessage.timestamp === 'number' && Number.isFinite(nativeMessage.timestamp) ? nativeMessage.timestamp : 0
+      entries.push({ type: 'message', id, parentId: null, timestamp: new Date(timestamp).toISOString(), message: native.message })
+    }
+    for (const raw of history.custom) {
+      const record = entryOf(raw, `custom-${counter++}`)
+      entries.push({ ...record.value, id: uniqueId(record.id) })
+    }
+    if (history.compaction !== undefined && history.compaction !== null) {
+      const record = entryOf(history.compaction, `compaction-${counter++}`)
+      entries.push({ ...record.value, id: uniqueId(record.id) })
+    }
+  }
+  return sessionId ? { id: sessionId, entries } : null
+}
+
 export function encodeConversationHistory(messages: readonly AgentChatMessage[]): ConversationHistoryFile {
-  return { version: 1, timeline: messages.map(message => {
+  const attached = nativeSessionOf(messages)
+  const entries: ObjectValue[] = []
+  const usedEntryIds = new Set<string>()
+  let sessionId = ''
+  let counter = 0
+  const uniqueId = (preferred: string): string => {
+    let id = preferred || `entry-${counter++}`
+    while (usedEntryIds.has(id)) id = `entry-${counter++}`
+    usedEntryIds.add(id)
+    return id
+  }
+  const timeline: StoredMessage[] = messages.map(message => {
     // 不接受客户端同名 JSON 属性。只有服务端 Symbol 能带入原生消息。
     const { parts, [NATIVE_HISTORY]: history, ...metadata } = message
     delete (metadata as ObjectValue)._piTurn
     if (!history) return { ...metadata, content: { domain: parts } }
     if (!isNativeHistory(history)) throw new Error('原生对话记录格式错误')
+    sessionId ||= history.session
+    const entryIds: string[] = []
+    const prefixes: Record<string, string> = {}
+    for (const native of history.messages) {
+      const id = uniqueId(native.id)
+      if (native.prefix !== undefined) prefixes[id] = native.prefix
+      entryIds.push(id)
+      const nativeMessage = object(native.message) ? native.message : {}
+      const timestamp = typeof nativeMessage.timestamp === 'number' && Number.isFinite(nativeMessage.timestamp) ? nativeMessage.timestamp : 0
+      entries.push({ type: 'message', id, parentId: null, timestamp: new Date(timestamp).toISOString(), message: native.message })
+    }
+    for (const raw of history.custom) {
+      const record = entryOf(raw, `custom-${counter++}`)
+      const id = uniqueId(record.id)
+      entryIds.push(id)
+      entries.push({ ...record.value, id })
+    }
+    if (history.compaction !== undefined && history.compaction !== null) {
+      const record = entryOf(history.compaction, `compaction-${counter++}`)
+      const id = uniqueId(record.id)
+      entryIds.push(id)
+      entries.push({ ...record.value, id })
+    }
     const projected = nativeHistoryParts(history)
     const used = new Set<number>()
     const view = message.role === 'assistant' && history.messages.length ? assistantProjection(parts, projected) : parts
@@ -161,16 +268,38 @@ export function encodeConversationHistory(messages: readonly AgentChatMessage[])
       const omit = Object.keys(projected[index]!).filter(key => !Object.hasOwn(part, key))
       return { native: index, ...(Object.keys(extra).length ? { extra } : {}), ...(omit.length ? { omit } : {}) }
     })
-    return { ...metadata, content: { native: history, layout } }
-  }) }
+    const ref: NativeMessageRef = {
+      entryIds,
+      session: history.session,
+      ...(history.endpoint !== undefined ? { endpoint: history.endpoint } : {}),
+      ...(Object.keys(prefixes).length ? { prefixes } : {})
+    }
+    return { ...metadata, content: { native: ref, layout } }
+  })
+  const session = attached
+    ? { id: attached.id, entries: attached.entries }
+    : (sessionId ? { id: sessionId, entries } : null)
+  return { version: 2, timeline, session }
 }
 
 export function decodeConversationHistory(raw: unknown): AgentChatMessage[] {
-  if (!object(raw) || raw.version !== 1 || !Array.isArray(raw.timeline)) {
+  if (!object(raw) || raw.version !== 2 || !Array.isArray(raw.timeline)) {
     throw new Error('不支持的会话历史格式，请新建会话；旧历史不会自动迁移或删除')
   }
+  const session = raw.session
+  let entriesById = new Map<string, ObjectValue>()
+  if (session !== null) {
+    if (!object(session) || typeof session.id !== 'string' || !Array.isArray(session.entries)) {
+      throw new Error('原生会话记录格式错误')
+    }
+    for (const entry of session.entries) {
+      if (!object(entry) || typeof entry.id !== 'string' || !entry.id) throw new Error('原生会话条目格式错误')
+      if (entriesById.has(entry.id)) throw new Error('原生会话条目重复')
+      entriesById.set(entry.id, entry)
+    }
+  }
   const ids = new Set<string>()
-  return raw.timeline.map(value => {
+  const decoded = raw.timeline.map(value => {
     if (!object(value) || typeof value.id !== 'string' || !value.id || ids.has(value.id) ||
         (value.role !== 'assistant' && value.role !== 'user') || typeof value.createdAt !== 'number' || !object(value.content)) {
       throw new Error('会话时间线格式错误')
@@ -180,20 +309,45 @@ export function decodeConversationHistory(raw: unknown): AgentChatMessage[] {
     let parts: AgentMessagePart[]
     let history: NativeHistory | undefined
     if (Object.hasOwn(content, 'native')) {
-      if (!isNativeHistory(content.native) || !Array.isArray(content.layout)) throw new Error('原生对话记录格式错误')
-      history = content.native
-      const projected = nativeHistoryParts(history)
-      parts = content.layout.map(ref => {
-        if (!object(ref)) throw new Error('原生消息展示引用格式错误')
-        if (Object.hasOwn(ref, 'domain')) {
-          if (!object(ref.domain) || typeof ref.domain.type !== 'string') throw new Error('业务消息格式错误')
-          return ref.domain as AgentMessagePart
+      const ref = content.native
+      if (!object(ref) || typeof ref.session !== 'string' ||
+          (ref.endpoint !== undefined && typeof ref.endpoint !== 'string') ||
+          !Array.isArray(ref.entryIds) || !ref.entryIds.every(id => typeof id === 'string') ||
+          (ref.prefixes !== undefined && (!object(ref.prefixes) || !Object.values(ref.prefixes).every(v => typeof v === 'string'))) ||
+          !Array.isArray(content.layout)) throw new Error('原生对话记录格式错误')
+      const nativeMessages: NativeHistoryEntry[] = []
+      const custom: unknown[] = []
+      let compaction: unknown
+      const prefixes = (ref.prefixes ?? {}) as Record<string, string>
+      for (const entryId of ref.entryIds as string[]) {
+        const entry = entriesById.get(entryId)
+        if (!entry) throw new Error('原生消息展示引用失效')
+        if (entry.type === 'message') {
+          nativeMessages.push({ id: entry.id as string, message: entry.message,
+            ...(prefixes[entryId] !== undefined ? { prefix: prefixes[entryId] } : {}) })
+        } else if (entry.type === 'custom' || entry.type === 'custom_message') {
+          // custom 条目按原样还原（含其 id/parentId 等 Pi 字段）。
+          custom.push(entry)
+        } else if (entry.type === 'compaction') {
+          compaction = entry
+        } else {
+          throw new Error('原生消息展示引用失效')
         }
-        if (!Number.isSafeInteger(ref.native) || !projected[ref.native as number] ||
-            (ref.extra !== undefined && !object(ref.extra))) throw new Error('原生消息展示引用失效')
-        if (ref.omit !== undefined && (!Array.isArray(ref.omit) || !ref.omit.every(k => typeof k === 'string' && k !== 'type'))) throw new Error('原生消息展示引用格式错误')
-        const part = { ...projected[ref.native as number]!, ...(ref.extra as ObjectValue | undefined) } as ObjectValue
-        for (const key of (ref.omit ?? []) as string[]) delete part[key]
+      }
+      history = { session: ref.session, ...(ref.endpoint !== undefined ? { endpoint: ref.endpoint } : {}),
+        messages: nativeMessages, custom, ...(compaction !== undefined ? { compaction } : {}) }
+      const projected = nativeHistoryParts(history)
+      parts = content.layout.map(item => {
+        if (!object(item)) throw new Error('原生消息展示引用格式错误')
+        if (Object.hasOwn(item, 'domain')) {
+          if (!object(item.domain) || typeof item.domain.type !== 'string') throw new Error('业务消息格式错误')
+          return item.domain as AgentMessagePart
+        }
+        if (!Number.isSafeInteger(item.native) || !projected[item.native as number] ||
+            (item.extra !== undefined && !object(item.extra))) throw new Error('原生消息展示引用失效')
+        if (item.omit !== undefined && (!Array.isArray(item.omit) || !item.omit.every(k => typeof k === 'string' && k !== 'type'))) throw new Error('原生消息展示引用格式错误')
+        const part = { ...projected[item.native as number]!, ...(item.extra as ObjectValue | undefined) } as ObjectValue
+        for (const key of (item.omit ?? []) as string[]) delete part[key]
         return part as AgentMessagePart
       })
     } else {
@@ -206,4 +360,5 @@ export function decodeConversationHistory(raw: unknown): AgentChatMessage[] {
     if (history) message[NATIVE_HISTORY] = history
     return message
   })
+  return withNativeSession(decoded, session ? { id: session.id as string, entries: session.entries as unknown[] } : null)
 }

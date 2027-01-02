@@ -5,7 +5,7 @@
  *
  * 鉴权由根中间件统一兜底（`/api/*` 全走 JWT），这里不重复判。
  */
-import type { SftpCopyInput, SftpMutationResult } from '@fizz/contracts/agent-api'
+import type { SftpCopyInput, SftpMutationResult } from '@fizz/workspace'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { sftpService } from '@/lib/server/ssh/sftp'
 

@@ -1,5 +1,5 @@
 /** 终端助手只挂发起请求的可见终端工具。历史由客户端提供，审批与流式响应复用聊天链路。 */
-import type { AssistantSendInput } from '@fizz/contracts/agent-api'
+import type { AssistantSendInput } from '@fizz/agent'
 import { resolveContextWindow } from '@fizz/contracts/types'
 import type { AgentChatMessage, AgentStreamEvent } from '@fizz/contracts/types'
 import {

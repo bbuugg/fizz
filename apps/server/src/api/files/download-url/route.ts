@@ -14,7 +14,7 @@
  */
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import type { FmDownloadUrlInput, FmDownloadUrlResult, FmOpResult } from '@fizz/contracts/agent-api'
+import type { FmDownloadUrlInput, FmDownloadUrlResult, FmOpResult } from '@fizz/workspace'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { startBackgroundTask } from '@/lib/server/background-tasks'
 import { ConflictError } from '@/lib/server/file-manager/ops'

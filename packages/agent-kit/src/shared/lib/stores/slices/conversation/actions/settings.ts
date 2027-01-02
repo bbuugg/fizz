@@ -8,7 +8,7 @@ import {
   MAX_BACKGROUND_HARD_TIMEOUT_MIN,
   MIN_BACKGROUND_HARD_TIMEOUT_MIN,
 } from "@fizz/contracts";
-import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/agent-api";
+import { resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/api";
 import { saveAcpPermissionMode, savePermissionMode } from "@fizz/agent-kit/shared/lib/permission";
 import {
   loadCompactionMaxOutputTokens,

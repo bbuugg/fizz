@@ -9,7 +9,7 @@
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useEffect, useState, type RefObject } from 'react'
 import { ArrowLeft, Loader2, MessageSquare } from 'lucide-react'
-import type { ConversationSearchHit } from '@fizz/contracts/agent-api'
+import type { ConversationSearchHit } from '@fizz/workspace'
 import {
   CommandGroup,
   CommandInput,

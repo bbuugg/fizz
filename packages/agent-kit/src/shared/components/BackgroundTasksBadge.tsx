@@ -69,11 +69,7 @@ import {
   X,
   XCircle
 } from 'lucide-react'
-import type {
-  BackgroundTaskLogLine,
-  BackgroundTaskStatus,
-  BackgroundTaskView
-} from '@fizz/contracts/agent-api'
+import type { BackgroundTaskLogLine, BackgroundTaskStatus, BackgroundTaskView } from '@fizz/agent'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { STATUS_ITEM_CLASS } from '@fizz/agent-kit/shared/lib/status-bar'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'

@@ -11,12 +11,8 @@
  *   maxSteps 预算 / 极窄竞态），abort 时清箱丢弃（用户意图是终止）。
  */
 import { randomUUID } from 'node:crypto'
-import {
-  buildUserParts,
-  type SteerInput,
-  type SteerRemoveResult,
-  type SteerReorderInput
-} from '@fizz/contracts/agent-api'
+import { buildUserParts } from '@fizz/contracts/api'
+import type { SteerInput, SteerRemoveResult, SteerReorderInput } from '@fizz/agent'
 import { resolveModelSettings, type AgentChatMessage, type QueuedMessage } from '@fizz/contracts/types'
 import { domain, emitServerEvent } from '@/lib/server/state'
 import { findActiveByConversation } from '@/lib/server/chat-run'

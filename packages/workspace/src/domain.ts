@@ -6,7 +6,7 @@
  * 2. 工作区路径必须**显式登记且真实存在**——服务端是给外部连的，
  *    工作区列表就是权限边界（桌面端由本机用户自己选目录，无所谓）。
  */
-import { NATIVE_HISTORY, projectNativeConversationMessage, type NativeTurnHistory } from '@fizz/contracts'
+import { NATIVE_HISTORY, buildNativeSession, projectNativeConversationMessage, withNativeSession, type NativeTurnHistory } from '@fizz/contracts'
 import { promises as fs } from 'node:fs'
 import {
   conversationSummary,
@@ -58,11 +58,7 @@ import type {
   TransferPayload,
   TurnUsage
 } from '@fizz/contracts/types'
-import type {
-  ConversationQueueOperation,
-  TrustedHostKeyView,
-  TrustedHostKeyInput
-} from '@fizz/contracts/agent-api'
+import type { ConversationQueueOperation, TrustedHostKeyView, TrustedHostKeyInput } from './api-types'
 import {
   appendPartDelta,
   foldToolResult,
@@ -104,20 +100,8 @@ import {
   type PrefsPatch
 } from '@fizz/contracts'
 import type { PluginSettingValue, PluginSettings } from '@fizz/plugin'
-import type {
-  AcpAgentInput,
-  AcpAgentView,
-  ConversationInput,
-  ConversationSearchHit,
-  ConversationSummary,
-  ModelInput,
-  ModelView,
-  UsageBucket,
-  UsageByConversation,
-  UsageByDay,
-  UsageSummary,
-  WorkspaceInput
-} from '@fizz/contracts/agent-api'
+import type { AcpAgentInput, AcpAgentView } from '@fizz/acp'
+import type { ConversationInput, ConversationSearchHit, ConversationSummary, ModelInput, ModelView, UsageBucket, UsageByConversation, UsageByDay, UsageSummary, WorkspaceInput } from './api-types'
 import {
   newId,
   JsonStore,
@@ -129,7 +113,7 @@ import {
 } from './store'
 import { validateRemoteWorkspacePath } from '@fizz/contracts/workspace'
 import { pickContainer } from './container-carry'
-import { acpAgentKey } from '@fizz/contracts/agent-api'
+import { acpAgentKey } from '@fizz/contracts/api'
 import { applyTransferPayload, buildTransferPayload, type TransferSnapshot } from './transfer'
 import { normalizeModelEntries } from './model-entries'
 export { normalizeModelEntries }
@@ -1402,12 +1386,14 @@ export class AgentDomain {
     const existing = this.getConversation(id)
     if (!existing) throw new Error('会话不存在')
     const totalUsage = addUsage(existing.totalUsage, usage)
+    const nextMessages = [...existing.messages, ...messages.map((message) => message.agentTarget || message.role !== 'assistant'
+      ? message : { ...message, agentTarget: { backend: existing.backend ?? 'builtin', configId: existing.configId, modelId: existing.modelId } })]
+      .map(message => nativeHistory?.[message.id] ? projectNativeConversationMessage({ ...message, [NATIVE_HISTORY]: nativeHistory[message.id] }) : message)
+    withNativeSession(nextMessages, buildNativeSession(nextMessages))
     const next: AgentConversation = {
       ...existing,
       title: title ?? existing.title,
-      messages: [...existing.messages, ...messages.map((message) => message.agentTarget || message.role !== 'assistant'
-        ? message : { ...message, agentTarget: { backend: existing.backend ?? 'builtin', configId: existing.configId, modelId: existing.modelId } })]
-        .map(message => nativeHistory?.[message.id] ? projectNativeConversationMessage({ ...message, [NATIVE_HISTORY]: nativeHistory[message.id] }) : message),
+      messages: nextMessages,
       ...(totalUsage ? { totalUsage } : {}),
       updatedAt: Date.now()
     }
@@ -1585,13 +1571,16 @@ export class AgentDomain {
     })
     return this.commitConversation({
       ...created,
-      messages: existing.messages.slice(0, cut + 1).map(message => {
-        const copy = structuredClone(message)
-        // structuredClone 不复制 Symbol；分支保留原生正文与稳定条目，但会话绑定不变，
-        // transport 将移除跨会话签名和 usage 测量，不能借用原会话的凭据状态。
-        if (message[NATIVE_HISTORY]) copy[NATIVE_HISTORY] = structuredClone(message[NATIVE_HISTORY])
-        return copy
-      }),
+      messages: (() => {
+        const kept = existing.messages.slice(0, cut + 1).map(message => {
+          const copy = structuredClone(message)
+          // structuredClone 不复制 Symbol；分支保留原生正文与稳定条目，但会话绑定不变，
+          // transport 将移除跨会话签名和 usage 测量，不能借用原会话的凭据状态。
+          if (message[NATIVE_HISTORY]) copy[NATIVE_HISTORY] = structuredClone(message[NATIVE_HISTORY])
+          return copy
+        })
+        return withNativeSession(kept, buildNativeSession(kept))
+      })(),
       unifiedTimeline: true,
       ...(existing.totalUsage ? { totalUsage: existing.totalUsage } : {}),
       ...(existing.acpAgentsUsed?.length ? { acpAgentsUsed: existing.acpAgentsUsed } : {}),
@@ -2029,7 +2018,7 @@ export class AgentDomain {
     }
     const next: AgentConversation = {
       ...existing,
-      messages: [],
+      messages: withNativeSession([], null),
       acpBindings: undefined,
       acpSessionId: undefined,
       totalUsage: undefined,
@@ -2059,7 +2048,8 @@ export class AgentDomain {
       throw new Error('ACP 会话的消息保存在 agent 侧，本地不支持删除单条消息')
     }
     if (!existing.messages.some((m) => m.id === messageId)) throw new Error('消息不存在')
-    const kept = existing.messages.filter((m) => m.id !== messageId)
+    const kept = withNativeSession(existing.messages.filter((m) => m.id !== messageId), null)
+    withNativeSession(kept, buildNativeSession(kept))
     const next: AgentConversation = {
       ...existing,
       messages: kept,
@@ -2085,7 +2075,8 @@ export class AgentDomain {
     }
     const index = existing.messages.findIndex((m) => m.id === messageId)
     if (index < 0) throw new Error('消息不存在')
-    const kept = existing.messages.slice(0, index)
+    const kept = withNativeSession(existing.messages.slice(0, index), null)
+    withNativeSession(kept, buildNativeSession(kept))
     const next: AgentConversation = {
       ...existing,
       messages: kept,

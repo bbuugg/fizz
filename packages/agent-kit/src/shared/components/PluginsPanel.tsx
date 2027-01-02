@@ -125,7 +125,8 @@ import { PluginDataTransferSection } from '@fizz/agent-kit/features/plugins/Plug
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { fileToBase64, type PluginRuntimeStatus, type PluginsResponse } from '@fizz/agent-client/api'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
-import type { BackgroundTaskLogLine, BackgroundTaskStatus, PluginDataCategory } from '@fizz/contracts'
+import type { PluginDataCategory } from '@fizz/contracts'
+import type { BackgroundTaskLogLine, BackgroundTaskStatus } from '@fizz/agent'
 import {
   PLUGIN_INSTALL_STEPS,
   cleanInstallLogText,

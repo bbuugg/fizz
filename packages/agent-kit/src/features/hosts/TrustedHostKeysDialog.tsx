@@ -10,7 +10,7 @@
 import { useEffect, useState } from 'react'
 import { KeyRound, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { TrustedHostKeyView } from '@fizz/contracts/agent-api'
+import type { TrustedHostKeyView } from '@fizz/workspace'
 import { Button } from '@fizz/ui/button'
 import {
   Dialog,

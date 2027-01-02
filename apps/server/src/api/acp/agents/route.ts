@@ -6,10 +6,7 @@
  * DELETE /api/acp/agents/:id
  */
 import { probeAcpModels, type AcpAgentConfig } from '@fizz/acp'
-import type {
-  AcpAgentInput,
-  DetectedAcpAgent
-} from '@fizz/contracts/agent-api'
+import type { AcpAgentInput, DetectedAcpAgent } from '@fizz/acp'
 import { domain } from '@/lib/server/state'
 import { acpAgentViews } from '@/lib/server/acp-agent-views'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'

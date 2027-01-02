@@ -3,7 +3,7 @@
  * 取消复用 POST /api/background-tasks/:id/cancel，等扫描清理完才返回；不把断连接当取消。
  * 保留 GET ?q 的旧协议供旧客户端使用。静态 /search 路径必须优先于 [id]。
  */
-import type { ConversationSearchInput, ConversationSearchStarted } from '@fizz/contracts/agent-api'
+import type { ConversationSearchInput, ConversationSearchStarted } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'
 import { getBackgroundTask, startBackgroundTask } from '@/lib/server/background-tasks'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'

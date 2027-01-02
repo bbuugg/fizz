@@ -9,7 +9,7 @@
  * 都是正经文本，靠扩展名会判错；而真正的二进制文件（png / zip）头几个字节里必有 0。
  */
 import { promises as fs } from 'node:fs'
-import type { FmReadResult } from '@fizz/contracts/agent-api'
+import type { FmReadResult } from '@fizz/workspace'
 import { normalizeTarget } from './paths'
 
 /** 文本预览上限：2MB —— 一个 2MB 的纯文本已经是 5 万行，再大浏览器渲染就开始卡 */

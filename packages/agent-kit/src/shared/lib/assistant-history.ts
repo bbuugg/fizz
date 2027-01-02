@@ -24,7 +24,7 @@
  * 任何一步失败（配额满 / 隐私模式禁用 storage）都只静默放弃落盘 —— 内存里的现场不受影响。
  */
 import { normalizeHistoryMessages } from '@fizz/contracts/types'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 
 /** 会话池存档 */
 const STORAGE_KEY = 'fizz.agent.assistant.conversations.v2'

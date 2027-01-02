@@ -28,7 +28,7 @@ import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser
 import { createLocalBrowserSource } from '@fizz/agent-kit/features/file-manager/local-browser-source'
 import { useTrash } from '@fizz/agent-kit/features/file-manager/use-trash'
 import { TrashView } from '@fizz/agent-kit/features/file-manager/trash-view'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
 import {
   FileEditorDialog,

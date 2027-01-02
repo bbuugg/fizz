@@ -7,7 +7,7 @@
 import { linkFailure, localLinkMetadata } from './links'
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import type { FmEntry, FmListResult, FmPlace, FmRootsResult } from '@fizz/contracts/agent-api'
+import type { FmEntry, FmListResult, FmPlace, FmRootsResult } from '@fizz/workspace'
 import { baseNameOf, homeDir, normalizeTarget, parentOf, trashRoot } from './paths'
 
 /**

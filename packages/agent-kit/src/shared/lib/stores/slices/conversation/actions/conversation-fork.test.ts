@@ -2,7 +2,7 @@
  * 统一签出：内置与 ACP 都只调用会话分叉接口，来源由 scope 指定，不能误用焦点会话。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { ConversationSummary } from '@fizz/contracts/agent-api'
+import type { ConversationSummary } from '@fizz/workspace'
 import type { ConvInternals } from '../internals/context'
 import { createConversationForkActions } from './conversation-fork'
 

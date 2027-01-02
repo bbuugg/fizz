@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     /*
      * `node` 仅供测试读取组件源码文本（如 `select.test.ts`）时识别 `node:fs`；

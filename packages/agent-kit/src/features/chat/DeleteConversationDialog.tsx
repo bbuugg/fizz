@@ -10,7 +10,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Loader2, Trash2 } from 'lucide-react'
-import type { ConversationSummary } from '@fizz/contracts/agent-api'
+import type { ConversationSummary } from '@fizz/workspace'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import {

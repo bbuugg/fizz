@@ -36,7 +36,7 @@ import type {
   AskFollowupRequest,
   TurnUsage
 } from '@fizz/contracts/types'
-import type { ChatRequest } from '@fizz/contracts/agent-api'
+import type { ChatRequest } from '@fizz/agent'
 import { domain, emitServerEvent, markDirty } from '../state'
 import { scheduleConversationWake } from '../conversation-notices'
 import { createConfirmGate, DEFAULT_CONFIRM_TIMEOUT_MS } from '../confirm-gate'

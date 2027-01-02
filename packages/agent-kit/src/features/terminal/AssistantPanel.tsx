@@ -52,7 +52,7 @@ import { ModelPicker } from '@fizz/agent-kit/features/chat/ModelPicker'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { textOf } from '@fizz/agent-kit/shared/lib/parts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import { Button } from '@fizz/ui/button'
 import {
   DropdownMenu,

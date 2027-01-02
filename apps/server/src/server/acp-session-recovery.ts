@@ -4,7 +4,7 @@
  * 普通刷新优先复用活进程及其历史快照；显式重启 / 进程已退出 / 快照缺失才回放。
  */
 import { listAcpProcesses, replayAcpSession } from '@fizz/acp'
-import type { AcpTranscriptResult } from '@fizz/contracts/agent-api'
+import type { AcpTranscriptResult } from '@fizz/acp'
 import { domain } from '@/lib/server/state'
 import { refreshAcpSessionState } from '@/lib/server/acp-session-state'
 import { acpMcpServers } from '@/lib/server/acp-mcp'

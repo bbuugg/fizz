@@ -77,7 +77,7 @@ import {
   type AiModelSettings,
   type AiProviderKind
 } from '@fizz/contracts/types'
-import type { ModelView, UpstreamModelsInput } from '@fizz/contracts/agent-api'
+import type { ModelView, UpstreamModelsInput } from '@fizz/workspace'
 import { mergePickedModels } from './model-entries'
 
 const KIND_LABELS: Record<string, string> = {

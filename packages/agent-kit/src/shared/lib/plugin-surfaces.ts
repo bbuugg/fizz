@@ -10,7 +10,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
-import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
+import type { PluginSurfaceView } from '@fizz/plugin'
 import { retainPluginClients } from '@fizz/agent-kit/features/plugins/plugin-client'
 import { setEnabledPluginIds } from './plugin-enabled'
 import { setPluginCommands, subscribePluginCommands, getPluginCommands } from './plugin-commands'

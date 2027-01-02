@@ -26,7 +26,7 @@ import { Label } from '@fizz/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@fizz/ui/select'
 import { CONTAINER_ENV_IMAGES } from '@fizz/contracts/types'
 import type { ContainerEnvId } from '@fizz/contracts/types'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { limitsError } from '@fizz/agent-kit/features/projects/container-limits'
 

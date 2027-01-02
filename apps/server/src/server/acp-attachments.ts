@@ -9,7 +9,7 @@
  */
 import type { AcpPromptAttachment } from '@fizz/acp'
 import type { UploadFileRef } from '@fizz/contracts/types'
-import { isTextDocumentMime } from '@fizz/contracts/agent-api'
+import { isTextDocumentMime } from '@fizz/contracts/api'
 import { createInlineBudget } from '@fizz/agent'
 import { adapterFor } from './upload/adapters'
 import { createAttachmentResolver } from './upload/attachments'

@@ -28,7 +28,7 @@
 import { Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import type { Client, SFTPWrapper, Stats } from 'ssh2'
-import type { SftpEntry } from '@fizz/contracts/agent-api'
+import type { SftpEntry } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 import { domain } from '../state'
 import { connectWithJumps } from './connect'

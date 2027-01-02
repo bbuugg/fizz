@@ -4,7 +4,7 @@
  * apiKey 只在服务端解密，**绝不回传**：上游拿到的明文、返回给调用方的只有模型 id 清单。
  */
 import { probeUpstreamModels } from '@fizz/agent'
-import type { UpstreamModelsInput } from '@fizz/contracts/agent-api'
+import type { UpstreamModelsInput } from '@fizz/workspace'
 import { store } from './state'
 
 /**

@@ -19,7 +19,7 @@
  * 别的标签页 / 别的会话靠这些事件知道「有会话在等你点头」「有会话跑完了」，
  * 好实时更新侧栏状态并发系统通知。事件是广播的，不带正文 —— 正文仍然只走 SSE。
  */
-import type { ChatRequest } from '@fizz/contracts/agent-api'
+import type { ChatRequest } from '@fizz/agent'
 import { startTurn } from '@/lib/server/chat-turn'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { pipeRun } from '@/app/api/_lib/chat-stream'

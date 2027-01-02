@@ -1,6 +1,6 @@
 /** 防回归：文件操作终态（含失败/取消的部分结果）必须刷新文件列表与回收站，且不反复刷新。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskView } from '@fizz/agent'
 const { changed } = vi.hoisted(() => ({ changed: vi.fn() }))
 vi.mock('../../shared/lib/file-transfer/jobs', () => ({ directoryChanged: changed }))
 import { syncFileOperationTasks } from './file-operation-tasks'

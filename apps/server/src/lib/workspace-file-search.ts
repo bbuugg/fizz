@@ -15,7 +15,7 @@
  */
 import { Minimatch } from 'minimatch'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
+import type { FsSearchHit, FsSearchResult } from '@fizz/workspace'
 import { buildWorkspaceFileIndex, getWorkspaceFileIndex, refreshOnMiss } from './workspace-file-index'
 
 /** 单次搜索最多往回多少条命中（浮层最多也就展示这么多） */

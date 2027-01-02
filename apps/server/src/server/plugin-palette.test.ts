@@ -19,7 +19,7 @@ vi.mock('./plugin-runtime', () => ({ getPluginRuntime: (...args: unknown[]) => f
 vi.mock('@/lib/server/plugin-ui', async () => import('./plugin-ui'))
 import { invokePluginRpc, listPluginSurfaces } from './plugin-ui'
 import { GET } from '../api/plugins/surfaces/route'
-import type { PluginSurfacesResult } from '@fizz/contracts/agent-api'
+import type { PluginSurfacesResult } from '@fizz/plugin'
 // 真实清单仅作为测试数据读取；server 运行时不依赖仓库内某个插件。
 const toolboxManifest = JSON.parse(readFileSync(new URL('../../../../plugins/toolbox/plugin.json', import.meta.url), 'utf8'))
 const query = { providerId: 'tools', query: 'json', path: ['text'], limit: 30 }

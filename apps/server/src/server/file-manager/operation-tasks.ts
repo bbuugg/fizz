@@ -4,7 +4,7 @@
  * 磁盘动作不支持安全地强制中断：取消等待当前项收场，再停止后续项，不假装回滚。
  */
 import { basename } from 'node:path'
-import type { FmOperationTaskInput, FmOpInput, FmTaskOperation } from '@fizz/contracts/agent-api'
+import type { FmOperationTaskInput, FmOpInput, FmTaskOperation } from '@fizz/workspace'
 import { getBackgroundTask, startBackgroundTask } from '../background-tasks'
 import { runOp } from './ops'
 import { validateExtractOptions } from './archive-paths'

@@ -4,7 +4,7 @@
  * 新会话和普通首发共用持久化入口。RPC 成败不改变已落库的事实，后续消息只发往原会话。
  */
 import { getLanguage, t } from '@fizz/i18n'
-import type { PluginCommandView } from '@fizz/contracts/agent-api'
+import type { PluginCommandView } from '@fizz/plugin'
 import { localizePluginText } from '@fizz/agent-kit/shared/lib/plugin-i18n'
 import type { SlashCommandContext } from '@fizz/agent-kit/shared/lib/slash-commands'
 

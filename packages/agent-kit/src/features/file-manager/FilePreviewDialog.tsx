@@ -22,7 +22,7 @@
  * docx / xlsx / pptx 要做服务端转码（LibreOffice 那一套，镜像会胖一大圈），第一版不做：
  * 这类文件提示回列表下载后用本机应用打开，预览区不重复放列表已有的下载入口。
  */
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Pencil } from 'lucide-react'
 import { Button } from '@fizz/ui/button'
@@ -34,7 +34,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@fizz/ui/dialog'
-import type { FmArchiveResult } from '@fizz/contracts/agent-api'
+import type { FmArchiveResult } from '@fizz/workspace'
 import { ArchivePreview, type ArchiveExtract } from './ArchivePreview'
 import type { BrowserEntry, BrowserPreviewSource } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'

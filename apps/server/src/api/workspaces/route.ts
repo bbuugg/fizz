@@ -1,4 +1,4 @@
-﻿import type { WorkspaceInput } from '@fizz/contracts/agent-api'
+﻿import type { WorkspaceInput } from '@fizz/workspace'
 import { validateRemoteWorkspacePath } from '@fizz/contracts/workspace'
 import { domain } from '@/lib/server/state'
 import { normalizeSftpPath, sftpService } from '@/lib/server/ssh/sftp'

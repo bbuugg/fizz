@@ -8,7 +8,7 @@
  * 幂等：命令已结束 / 不允许转后台（远端工作区、confirm 档的子智能体）/ run 已结束 =
  * `{ detached: false }`，不报错。
  */
-import type { CommandDetachInput, CommandDetachResult } from '@fizz/contracts/agent-api'
+import type { CommandDetachInput, CommandDetachResult } from '@fizz/agent'
 import { getRun } from '@/lib/server/chat-run'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

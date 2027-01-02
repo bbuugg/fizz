@@ -6,7 +6,7 @@
  *
  * 不缓存：清单本来就该是**当下**的（插件启停 / 安装卸载 / 改清单后立即反映）。
  */
-import type { PluginSurfacesResult } from '@fizz/contracts/agent-api'
+import type { PluginSurfacesResult } from '@fizz/plugin'
 import { listPluginSurfaces } from '@/lib/server/plugin-ui'
 
 export async function GET(): Promise<Response> {

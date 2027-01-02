@@ -5,7 +5,7 @@
  * 而且 preload / 渲染端两边的 tsconfig 都能直接 include 这个纯类型文件。
  */
 import type { ZoomAction } from './keys'
-import type { WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/contracts/agent-api'
+import type { WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/plugin'
 
 export type WidgetRect = { x: number; y: number; width: number; height: number }
 export type WidgetRequest =

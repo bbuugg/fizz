@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { FmTrashItem, FmTaskOperation } from '@fizz/contracts/agent-api'
+import type { FmTrashItem, FmTaskOperation } from '@fizz/workspace'
 import { t } from '@fizz/i18n'
 import { onDirectoryChanged, transferId } from '@fizz/agent-kit/shared/lib/file-transfer/jobs'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'

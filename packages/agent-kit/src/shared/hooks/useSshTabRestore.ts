@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import type { TerminalSessionSummary } from '@fizz/contracts/agent-api'
+import type { TerminalSessionSummary } from '@fizz/workspace'
 import type { HostConfig, LocalHostConfig } from '@fizz/contracts/types'
 import { activeTabKey, allTabKeys, getPanelState } from '../lib/panel-store'
 import { getToolTab, openHostTab, openLocalTerminalTab } from '../lib/tool-tabs'

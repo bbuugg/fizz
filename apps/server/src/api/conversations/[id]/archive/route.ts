@@ -11,7 +11,7 @@
  * 应答回**整份会话清单**（与重命名 / 删除一致）：前端 store 直接 `set({ conversations })`，
  * 不用再发一次列表请求；跨标签页也由全局状态 WS 的 `conversations` 快照同步。
  */
-import type { ConversationArchiveInput } from '@fizz/contracts/agent-api'
+import type { ConversationArchiveInput } from '@fizz/workspace'
 import { stopConversationRun } from '@/lib/server/chat-run'
 import { domain } from '@/lib/server/state'
 import { clearConversationNotices } from '@/lib/server/conversation-notices'

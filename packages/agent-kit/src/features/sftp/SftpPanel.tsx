@@ -22,7 +22,7 @@ import { FileBrowser } from '@fizz/agent-kit/features/file-browser/file-browser'
 import { useFileBrowser } from '@fizz/agent-kit/features/file-browser/use-file-browser'
 import type { BrowserEntry } from '@fizz/agent-kit/features/file-browser/browser-types'
 import { createSftpBrowserSource } from '@fizz/agent-kit/features/sftp/sftp-browser-source'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { FilePreviewDialog } from '@fizz/agent-kit/features/file-manager/FilePreviewDialog'
 import type { SshHostConfig } from '@fizz/contracts/types'
 

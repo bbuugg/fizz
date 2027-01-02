@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/agent-api'
+import { FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/api'
 
 // 路由用的是 server 的 `@/…` 别名（只在 vite.config.ts 里配过），测试里按相对路径接真实现
 vi.mock('@/app/api/_lib/auth', async () => {

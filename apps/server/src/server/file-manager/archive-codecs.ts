@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 import { type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip, createGzip } from 'node:zlib'
-import type { FmArchiveFormat } from '@fizz/contracts/agent-api'
+import type { FmArchiveFormat } from '@fizz/contracts'
 import type { ArchiveContext } from './archive-paths'
 
 export async function withArchiveCodec<T>(input: Readable, format: FmArchiveFormat, decode: boolean,

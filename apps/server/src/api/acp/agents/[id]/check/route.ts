@@ -9,7 +9,8 @@
  * `{ ok: false, error }`）；只有 agent 找不到 / 检测期间命令被改掉才走错误状态。
  */
 import { AcpSpawnError, probeAcpModels, type AcpAgentConfig } from '@fizz/acp'
-import { acpAgentKey, type AcpAgentCheckResult } from '@fizz/contracts/agent-api'
+import { acpAgentKey } from '@fizz/contracts/api'
+import type { AcpAgentCheckResult } from '@fizz/acp'
 import { domain } from '@/lib/server/state'
 import { acpProbeCwd } from '@/lib/server/acp-probe'
 import { describeError, jsonError } from '@/app/api/_lib/auth'

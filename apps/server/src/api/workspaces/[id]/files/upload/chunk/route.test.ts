@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createLocalBackend } from '@fizz/tools'
-import type { FsUploadChunkInput } from '@fizz/contracts/agent-api'
+import type { FsUploadChunkInput } from '@fizz/workspace'
 
 const state = vi.hoisted(() => ({ root: '', remote: false, checked: vi.fn(), append: vi.fn() }))
 

@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentChatMessage } from '@fizz/contracts/types'
-import type { ChatRunSummary } from '@fizz/contracts/agent-api'
+import type { ChatRunSummary } from '@fizz/agent'
 
 vi.mock('./state', () => ({ acpTranscripts: new Map(), domain: {
   getConversation: vi.fn(), adoptAcpTimeline: vi.fn(), appendMessages: vi.fn(),

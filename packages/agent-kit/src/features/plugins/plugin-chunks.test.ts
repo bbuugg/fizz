@@ -1,6 +1,6 @@
 /** 防回归：同一插件版本按需下载与去重；失败可重试，环依赖、更新和卸载不执行陈旧代码。 */
 import { expect, it, vi } from 'vitest'
-import type { PluginClientChunkManifest } from '@fizz/contracts/agent-api'
+import type { PluginClientChunkManifest } from '@fizz/plugin'
 import { createPluginChunkLoader } from './plugin-chunks'
 
 function setup(files: Record<string, { code: string; imports?: string[] }>) {

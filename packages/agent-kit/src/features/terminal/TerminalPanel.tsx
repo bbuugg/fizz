@@ -25,7 +25,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { toast } from 'sonner'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { writeClipboard } from '@fizz/agent-kit/shared/lib/clipboard'
-import type { CommandHistoryEntry, SshConnectProgress } from '@fizz/contracts/agent-api'
+import type { CommandHistoryEntry, SshConnectProgress } from '@fizz/workspace'
 import type { SshCharset } from '@fizz/contracts/types'
 import { createZmodemController, type ZmodemController, type ZmodemState } from './zmodem-controller'
 import { attachTerminalKeyHandler } from './terminal-key-handler'

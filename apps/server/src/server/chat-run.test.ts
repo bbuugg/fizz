@@ -3,7 +3,8 @@
  * 服务端队列启动的轮次必须在可回放的 start 帧里携带用户消息，不能只直播助手回复。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentChatMessage, ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { ChatStreamFrame } from '@fizz/agent'
 import type { ChatRun } from './chat-run'
 import { subscribeTrace } from '@fizz/plugin'
 import type { AgentTraceEvent } from '@fizz/contracts'

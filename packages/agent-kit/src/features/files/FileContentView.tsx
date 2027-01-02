@@ -14,7 +14,7 @@
  *
  * ⚠️ 只负责**内容区**：弹窗标题 / 底部按钮 / 读取失败后的整块错误页留在调用方。
  */
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { PluginFilePreview } from '@fizz/agent-kit/features/files/PluginFilePreview'
 import { findFilePreview, useFileOpeners } from '@fizz/agent-kit/shared/lib/file-openers'
 import { Loader2 } from 'lucide-react'

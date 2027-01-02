@@ -1,6 +1,6 @@
 /** 文件树与文件管理器共用的打开方式选择器；临时选择只通过回调传递。 */
 import { useId, useState } from 'react'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { Label } from '@fizz/ui/label'

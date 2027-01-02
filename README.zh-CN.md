@@ -34,7 +34,7 @@ Fizz 把编码 Agent 跑在你自己的机器上，每一步都实时推到浏�
 
 Pi 在安全的步骤边界按 SDK 的实际用量、token 估算和 `shouldCompact` 规则判断是否压缩，默认预留 16,384 个 token，目标保留最近 20,000 个 token，小窗口按容量缩减。只运行一套调度，避免压缩中断正在执行的工具。手动和自动文本压缩共用 Pi 的保留预算、切点和摘要 API，支持合并上次摘要及轮内切分；Fizz 在接受结果前检查工具配对、落盘锚点和 token 预算。
 
-**历史格式已变更：**新会话使用带版本的 `history.json`，会话元信息和配置仍归 Fizz。旧历史不兼容、不迁移，请新建会话；旧文件不会自动删除。ACP 消息继续作为 Fizz 领域记录保存。容器协议升级到 v8，宿主与容器镜像需要同步重新构建。详见[会话历史存储](docs/conversation-history.md)。
+**历史格式已变更：**新会话使用带版本的 `history.json`，会话元信息和配置仍归 Fizz。旧历史不兼容、不迁移，请新建会话；旧文件不会自动删除。ACP 消息继续作为 Fizz 领域记录保存。容器协议升级到 v9，宿主与容器镜像需要同步重新构建。详见[会话历史存储](docs/conversation-history.md)。
 
 原生 Pi 扩展可直接放进 `~/.fizz/pi-extensions/`：支持 `.ts`/`.js`/`.mjs`/`.cjs` 文件，或带 `package.json` 的目录（在 `pi.extensions` 声明入口，缺省读取 `index.ts`/`.js`）。所有内置会话都会加载，修改后下一次请求生效。隐藏项、`node_modules`、符号链接以及越出该目录的路径会被拒绝，安全模式跳过加载。扩展在服务端进程内拥有服务端权限，只应安装可信代码。不会扫描 `~/.pi`、工作区目录，也不接受 HTTP 请求指定路径。服务端代码也可通过 `runAgent({ …, piExtensions })` 显式传入受信任的内联扩展工厂，例如拦截 `tool_call`、清洗 `tool_result`，或在原生请求中改写 `context` 和 `before_provider_request`。重试可从已完成的工具结果续跑，不重复触发原始输入钩子。上下文改写不覆盖历史；启用 Pi 输入或上下文钩子时，不支持的附件会报错，避免绕过清洗。受信任扩展可用 `appendEntry` 保存 JSON 状态，监听 `session_before_compact`、`session_compact` 和 `session_compact_failed`。请勿在扩展数据中写入密钥。安全模式跳过扩展。此接口不是沙箱，也不允许扩展替换宿主管理的历史或注册工具。
 

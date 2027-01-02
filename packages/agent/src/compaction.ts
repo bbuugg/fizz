@@ -19,16 +19,12 @@ import type { Message } from '@earendil-works/pi-ai'
 import {
   DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS
 } from '@fizz/contracts'
-import { HOOKS, type CompactHookInput, type CompactHookResult, type HooksService } from '@fizz/plugin'
-import { estimateMessagesTokens } from './context'
 import { compactionSummaryMessage, isConversationUserMessage } from './model-messages'
-import { piCompactionPolicy } from './pi-history'
 
 /** 摘要上限：它每轮都要发，不能让它自己把窗口吃掉 */
 export const COMPACT_MAX_OUTPUT_TOKENS = DEFAULT_COMPACTION_MAX_OUTPUT_TOKENS
 
 /** 摘要请求里单条工具结果的截断长度（字符）：远超这个数没有摘要价值 */
-const MAX_TOOL_RESULT_CHARS = 2000
 
 export interface CompactSplit {
   /** 要被摘要替换掉的历史 */
@@ -40,8 +36,6 @@ export interface CompactSplit {
    * undefined = 整轮压缩（`head` 是某个 user 边界之前的全部消息，落盘按 `retainedFrom` 重建）。
    */
   compactedThrough?: string
-  /** 有可压历史，但所有安全尾部都超出预算。 */
-  failure?: 'tail-budget' | 'no-safe-boundary'
 }
 
 export interface CompactResult {
@@ -56,7 +50,6 @@ export interface CompactResult {
   beforeTokens: number
   afterTokens: number
   /** 是否达到调用方设置的压缩尾部预算；未达到时说明不可再安全切分的尾部本身过大。 */
-  tailBudgetMet?: boolean
 }
 
 export interface CompactOptions {
@@ -67,20 +60,10 @@ export interface CompactOptions {
   piTokens?: number
   piSession?: import('./pi-history').PiSessionState
   piExtensions?: readonly import('@earendil-works/pi-coding-agent').ExtensionFactory[]
-  plugin?: Pick<CompactHookInput, 'engine' | 'conversationId' | 'reason'> & { hooks: HooksService }
   /** 即将发出去的完整消息数组 */
   messages: Message[]
   /** 与 messages 中真实用户消息同序的 id（不含压缩摘要、系统预算提醒）。 */
   userMessageIds?: string[]
-  /**
-   * 压缩后尾部允许占用的最大 token。必填：尾部只按 token
-   * 预算决定，不再以固定消息条数作为切分基准。
-   */
-  maxTailTokens: number
-  /** 压缩后完整上下文预算所对应的窗口。 */
-  maxContextTokens?: number
-  /** 请求固定开销（系统提示词、工具定义等）；加入压缩后完整上下文校验。 */
-  baseTokens?: number
   /** 摘要输出上限。 */
   maxOutputTokens?: number
   /** 已确定要压、摘要请求即将发出时调一次（参数 = 压缩前 token）：调用方据此立刻亮出「正在压缩」 */
@@ -92,149 +75,6 @@ export interface CompactOptions {
   signal?: AbortSignal
 }
 
-/**
- * 仅按尾部 token 预算选择可保留上下文；安全边界限定为完整轮次或已完成工具步骤。
- * 候选按最早的保留位置排序，优先保留更长尾部；预算装不下时再向后移动到更短的安全尾部。
- * 轮内切分时当前用户原话始终原样放在尾部，工具调用与结果不拆开。
- *
- * 无安全切点时返回 `head: []`；有安全切点但尾部都超预算时返回明确失败，绝不截断消息。
- */
-export function splitForCompaction(
-  messages: Message[],
-  opts: { maxTailTokens: number; preferredCut?: number }
-): CompactSplit {
-  const none: CompactSplit = { head: [], tail: messages }
-  if (!Number.isFinite(opts.maxTailTokens) || opts.maxTailTokens < 0) {
-    return { ...none, failure: 'tail-budget' }
-  }
-
-  /** 每条消息独立估算，因此可以用后缀和在 O(n) 时间评估所有尾部预算。 */
-  const suffixTokens = new Array<number>(messages.length + 1).fill(0)
-  if (opts.preferredCut === undefined) {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      suffixTokens[index] = suffixTokens[index + 1]! + estimateMessagesTokens([messages[index]!])
-    }
-  }
-
-  /** 每个前缀是否已回齐工具结果，以及此前最后一个调用 id（轮内落盘锚点）。 */
-  const safePrefix = new Array<boolean>(messages.length + 1).fill(true)
-  const lastCallInPrefix: Array<string | undefined> = new Array(messages.length + 1)
-  const pendingCalls = new Set<string>()
-  let lastCall: string | undefined
-  for (let index = 0; index < messages.length; index += 1) {
-    const message = messages[index]!
-    if (message.role === 'assistant') {
-      for (const part of message.content) {
-        if (part.type === 'toolCall') { pendingCalls.add(part.id); lastCall = part.id }
-      }
-    } else if (message.role === 'toolResult') pendingCalls.delete(message.toolCallId)
-    safePrefix[index + 1] = pendingCalls.size === 0
-    lastCallInPrefix[index + 1] = lastCall
-  }
-
-  /** 从每个位置往左最近的真实用户消息；轮内切分须重复保留该用户原话。 */
-  const previousUser: number[] = new Array(messages.length).fill(-1)
-  let latestUser = -1
-  for (let index = 0; index < messages.length; index += 1) {
-    if (isConversationUserMessage(messages[index]!)) latestUser = index
-    previousUser[index] = latestUser
-  }
-
-  const candidates: Array<{
-    retainedFromIndex: number
-    cutIndex: number
-    wholeTurn: boolean
-    compactedThrough?: string
-  }> = []
-
-  // 完整轮次边界可压纯文本历史，不要求 head 中必须出现过工具调用。
-  for (let cut = 1; cut < messages.length; cut += 1) {
-    if (!isConversationUserMessage(messages[cut]!)) continue
-    if (!safePrefix[cut]) continue
-    candidates.push({
-      retainedFromIndex: cut,
-      cutIndex: cut,
-      wholeTurn: true
-    })
-  }
-
-  // 轮内边界必须是 assistant 步骤起点，且前面的工具调用全部完成。
-  for (let cut = 1; cut < messages.length; cut += 1) {
-    if (messages[cut]!.role !== 'assistant') continue
-    const retainedFromIndex = previousUser[cut - 1]!
-    if (retainedFromIndex < 0) continue
-    if (!safePrefix[cut]) continue
-    if (opts.preferredCut !== undefined && (!safePrefix[messages.length] ||
-        lastCallInPrefix[retainedFromIndex] === lastCallInPrefix[cut])) continue
-    const compactedThrough = lastCallInPrefix[cut]
-    if (!compactedThrough) continue
-    candidates.push({
-      retainedFromIndex,
-      cutIndex: cut,
-      wholeTurn: false,
-      compactedThrough
-    })
-  }
-
-  if (!candidates.length) return { ...none, failure: 'no-safe-boundary' }
-  candidates.sort((a, b) =>
-    a.retainedFromIndex - b.retainedFromIndex ||
-    Number(b.wholeTurn) - Number(a.wholeTurn) ||
-    a.cutIndex - b.cutIndex
-  )
-  if (opts.preferredCut !== undefined) {
-    // Pi 选切点；不安全时优先往后找可落盘的边界，不能丢掉当前用户请求。
-    const preferred = opts.preferredCut
-    candidates.sort((a, b) => Number(a.cutIndex < preferred) - Number(b.cutIndex < preferred) ||
-      Math.abs(a.cutIndex - preferred) - Math.abs(b.cutIndex - preferred))
-  }
-  const selected = opts.preferredCut !== undefined ? candidates[0] : candidates.find(({ retainedFromIndex, cutIndex, wholeTurn }) =>
-    (wholeTurn
-      ? suffixTokens[cutIndex]!
-      : suffixTokens[cutIndex]! + suffixTokens[retainedFromIndex]! - suffixTokens[retainedFromIndex + 1]!) <=
-      opts.maxTailTokens
-  )
-  if (!selected) return { ...none, failure: 'tail-budget' }
-  return {
-    head: messages.slice(0, selected.cutIndex),
-    tail: selected.wholeTurn
-      ? messages.slice(selected.cutIndex)
-      : [messages[selected.retainedFromIndex]!, ...messages.slice(selected.cutIndex)],
-    ...(selected.compactedThrough ? { compactedThrough: selected.compactedThrough } : {})
-  }
-}
-
-/** 触发压缩的占用线（token）：与 Pi 的预留策略共用一份。 */
-export function compactionThresholdTokens(contextWindow: number): number {
-  return piCompactionPolicy(contextWindow).threshold
-}
-
-/** 把一条消息折成摘要请求里的一行可读文本 */
-function messageToLine(message: Message): string {
-  const role = message.role === 'user' ? 'User' : message.role === 'assistant' ? 'Assistant' : 'Tool'
-  if (typeof message.content === 'string') return `${role}: ${message.content}`
-  const pieces: string[] = []
-  for (const part of message.content) {
-    if (part.type === 'text') pieces.push(part.text)
-    else if (part.type === 'toolCall') pieces.push(`[Tool call: ${part.name}] ${JSON.stringify(part.arguments)}`)
-  }
-  if (message.role === 'toolResult') {
-    const text = pieces.join('\n')
-    return `Tool result (${message.toolName}): ${text.length > MAX_TOOL_RESULT_CHARS ? text.slice(0, MAX_TOOL_RESULT_CHARS) + '… (truncated)' : text}`
-  }
-  const body = pieces.filter(Boolean).join('\n')
-  return body ? `${role}:\n${body}` : ''
-}
-
-/** 把要压缩的历史序列化成摘要请求的输入（导出给单测） */
-export function historyToCompactText(messages: Message[]): string {
-  return messages.map(messageToLine).filter(Boolean).join('\n\n')
-}
-
-/** 多模态历史直接交给 Pi 的压缩请求；插件只拿文本摘要，不能覆盖图片。 */
-export function historyHasImages(messages: Message[]): boolean {
-  return messages.some(message => Array.isArray(message.content) && message.content.some(part => part.type === 'image'))
-}
 
 /**
  * 跑一次流式压缩。成功返回摘要与保留的尾部；失败（网络 / 空输出 / 中止）返回 undefined。
@@ -253,70 +93,30 @@ export async function compactContext(opts: CompactOptions): Promise<CompactResul
 
 async function compactPrepared(opts: CompactOptions, pi: import('./pi-compaction').PiPlan): Promise<CompactResult | undefined> {
   const configuredOutputLimit = opts.maxOutputTokens ?? COMPACT_MAX_OUTPUT_TOKENS
-  const split = splitForCompaction(opts.messages, { maxTailTokens: opts.maxTailTokens, preferredCut: pi.cut })
-  const { head, tail, compactedThrough } = split
-  if (head.length === 0) {
-    if (split.failure === 'tail-budget') {
-      opts.onFailure?.('压缩无法满足尾部 token 预算；为避免丢失当前任务或不完整步骤，原上下文未改动。')
-    } else if (split.failure === 'no-safe-boundary') {
-      opts.onFailure?.('当前历史没有可安全压缩的完整步骤；为避免丢失消息，原上下文未改动。')
-    }
-    return undefined
-  }
-  const estimate = pi.estimate
-  const wrapperTokens = estimate([compactionSummaryMessage('')])
-  const outputAllowance = opts.maxContextTokens === undefined
-    ? configuredOutputLimit
-    : opts.maxContextTokens - (opts.baseTokens ?? 0) -
-      wrapperTokens - estimate(tail)
-  if (outputAllowance <= 0) {
-    opts.onFailure?.('必留消息与固定开销已经超过压缩目标预算；原上下文未改动。')
-    return undefined
-  }
-  const maxOutputTokens = Math.max(1, Math.min(configuredOutputLimit, Math.floor(outputAllowance)))
+  const { head, tail, compactedThrough } = pi.split
+  if (head.length === 0) return undefined
+  const maxOutputTokens = Math.max(1, Math.floor(configuredOutputLimit))
   const keptUsers = tail.filter(isConversationUserMessage).length
-  const retainedFrom = opts.userMessageIds?.at(-keptUsers)
-  // 调用方提供了落盘身份但无法定位时宁可不压，不能生成无法安全重建的锚点。
-  if (opts.userMessageIds && (!keptUsers || !retainedFrom)) return undefined
+  // Pi 切点落在轮内时尾部可能不含用户消息：锚点取最后一条被摘要覆盖的用户消息。
+  const retainedFrom = opts.userMessageIds?.at(keptUsers > 0 ? -keptUsers : -1)
+  if (opts.userMessageIds && (!opts.userMessageIds.length || !retainedFrom)) return undefined
 
   const beforeTokens = pi.before
-  const compactText = historyToCompactText(head)
-  const hasAttachments = historyHasImages(head)
-  if (!compactText.trim() && !hasAttachments) {
-    return undefined
-  }
-  // 到这里才确定「真的要压」：前面每一种不压都不该让界面先亮一个空的压缩块
   opts.onStart?.(beforeTokens)
 
-  let decision: CompactHookResult | undefined
-  if (opts.plugin) {
-    const { hooks, ...scope } = opts.plugin
-    const input: CompactHookInput = { ...scope, history: compactText, maxOutputTokens, beforeTokens, hasAttachments }
-    decision = await hooks.waterfallAsync<CompactHookResult>(HOOKS.contextCompact, [input], () => ({}))
-  }
-  if (opts.signal?.aborted) return undefined
-  const extra = typeof decision?.instructions === 'string' ? decision.instructions.trim().slice(0, 4096) : ''
-  // 文本插件看不到附件字节，不得用纯文本摘要替换多模态请求。
-  let text = !hasAttachments && typeof decision?.summary === 'string' ? decision.summary.trim() : ''
-  const override = text && estimate([{ role: 'user', content: text, timestamp: 0 }]) <= maxOutputTokens ? text : undefined
-  text = await pi.summarize(split, maxOutputTokens, beforeTokens, extra, override)
-  if (opts.signal?.aborted || estimate([{ role: 'user', content: text, timestamp: 0 }]) > maxOutputTokens) return
-
+  const text = await pi.summarize(pi.split, maxOutputTokens, beforeTokens, '', undefined)
+  if (opts.signal?.aborted) return
   if (!text.trim()) return undefined
+
   const summaryMessage = compactionSummaryMessage(text.trim())
-  const afterTokens = estimate([summaryMessage, ...tail])
-  if (opts.maxContextTokens !== undefined &&
-      (opts.baseTokens ?? 0) + afterTokens > opts.maxContextTokens) {
-    opts.onFailure?.('压缩摘要生成后，完整上下文仍超过目标预算；原上下文未改动。')
-    return undefined
-  }
+  const afterTokens = pi.estimate([summaryMessage, ...tail])
   return {
     text: text.trim(),
     kept: tail,
     ...(retainedFrom ? { retainedFrom } : {}),
     ...(compactedThrough ? { compactedThrough } : {}),
     beforeTokens,
-    afterTokens,
-    tailBudgetMet: estimate(tail) <= opts.maxTailTokens
+    afterTokens
   }
 }
+

@@ -24,13 +24,7 @@ import {
   subscribePrefs,
   writePref,
 } from "@fizz/agent-kit/shared/lib/prefs-sync";
-import {
-  DEFAULT_MAX_RETRIES,
-  DEFAULT_MAX_STEPS,
-  DEFAULT_TOOL_CALL_CONCURRENCY,
-  resolveMaxSteps,
-  resolveToolCallConcurrency,
-} from "@fizz/contracts/agent-api";
+import { DEFAULT_MAX_RETRIES, DEFAULT_MAX_STEPS, DEFAULT_TOOL_CALL_CONCURRENCY, resolveMaxSteps, resolveToolCallConcurrency } from "@fizz/contracts/api";
 
 // ---------------------------------------------------------------------------
 // 客户端偏好：直接落 localStorage（key 沿用旧 web-host 的，已存的设置不丢）

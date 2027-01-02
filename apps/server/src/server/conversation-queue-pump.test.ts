@@ -3,7 +3,8 @@
  * 队列轮次也必须提供助手消息 ID，供运行摘要、客户端占位和落盘复用，避免历史合并重复回复。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatRequest, ConversationQueueState } from '@fizz/contracts/agent-api'
+import type { ChatRequest } from '@fizz/agent'
+import type { ConversationQueueState } from '@fizz/workspace'
 import type { QueuedMessage } from '@fizz/contracts/types'
 import { dispatchConversationQueue } from './conversation-queue-pump'
 

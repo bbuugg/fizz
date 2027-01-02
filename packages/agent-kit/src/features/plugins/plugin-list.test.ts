@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { mobilePluginListOf, pluginListOf } from './plugin-list'
-import type { PluginSurfaceView } from '@fizz/contracts/agent-api'
+import type { PluginSurfaceView } from '@fizz/plugin'
 
 function surface(
   overrides: Partial<PluginSurfaceView> & Pick<PluginSurfaceView, 'pluginId' | 'kind' | 'id'>

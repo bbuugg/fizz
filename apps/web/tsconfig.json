@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     /*
      * `node` 是**故意加的**：`@fizz/agent-kit` 用 `import type` 引用 `@fizz/acp` 等
@@ -32,7 +32,7 @@
       "@fizz/agent-client/*": ["../../packages/agent-client/src/*"],
       "@fizz/agent-client": ["../../packages/agent-client/src/index.ts"],
       "@fizz/contracts/types": ["../../packages/contracts/src/types.ts"],
-      "@fizz/contracts/agent-api": ["../../packages/contracts/src/agent-api.ts"],
+      "@fizz/contracts/api": ["../../packages/contracts/src/api.ts"],
       "@fizz/contracts/workspace-config": ["../../packages/contracts/src/workspace-config.ts"],
       "@fizz/contracts/quote-pointer": ["../../packages/contracts/src/quote-pointer.ts"],
       "@fizz/contracts": ["../../packages/contracts/src/index.ts"],

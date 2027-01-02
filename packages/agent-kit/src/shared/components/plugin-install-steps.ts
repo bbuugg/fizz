@@ -1,4 +1,4 @@
-import type { BackgroundTaskLogLine, BackgroundTaskStatus } from '@fizz/contracts'
+import type { BackgroundTaskLogLine, BackgroundTaskStatus } from '@fizz/agent'
 
 /** 与服务端 `plugin-installer.ts` 输出的 `[step:N]` 标记一一对应 */
 export const PLUGIN_INSTALL_STEPS = [

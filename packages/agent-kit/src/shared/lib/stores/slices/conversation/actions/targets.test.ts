@@ -26,7 +26,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createConversationSlice } from '../index'
-import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/contracts/agent-api'
+import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/workspace'
 import type { AcpProbeResult } from '@fizz/acp'
 import { clearAcpCapabilityCache } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
 

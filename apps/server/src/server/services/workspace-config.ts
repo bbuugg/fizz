@@ -20,7 +20,7 @@ import {
   type WorkspaceConfig,
   type WorkspaceConfigSnapshot
 } from '@fizz/contracts/workspace-config'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 
 /** 隐藏目录自带一份 .gitignore，配置属于本地环境数据，不该被提交 */
 const GITIGNORE_CONTENT = '# Fizz 工作区配置（本地环境数据，不入版本库）\n*\n'

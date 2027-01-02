@@ -1,8 +1,9 @@
 /** 压缩包虚拟目录浏览与选择，解压仍提交现有文件后台任务。 */
 import { useMemo, useState } from 'react'
 import { ArrowLeft, ChevronRight, File, Folder, Home, PackageOpen } from 'lucide-react'
-import type { FmArchiveEntry, FmExtractOptions } from '@fizz/contracts/agent-api'
-import { fmArchiveBaseName } from '@fizz/contracts/agent-api'
+import type { FmArchiveEntry } from '@fizz/workspace'
+import type { FmExtractOptions } from '@fizz/contracts'
+import { fmArchiveBaseName } from '@fizz/contracts'
 import { Button } from '@fizz/ui/button'
 import { Checkbox } from '@fizz/ui/checkbox'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'

@@ -33,7 +33,7 @@
  * 标签里（表现为「只打开文件面板、文件没打开」，偶发，取决于面板挂载顺序）。
  * 所以请求同时带**发起方标签的 panel key**，只有目标面板能消费。
  */
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { getLanguage, t } from '@fizz/i18n'

@@ -1,5 +1,6 @@
 /** 会话正文检索的显式任务协议：登记确认解决「取消先于任务到达」竞态，兼容不转发 signal 的 IPC。 */
-import { API_ROUTES, type ConversationSearchHit, type ConversationSearchInput } from '@fizz/contracts/agent-api'
+import { API_ROUTES } from '@fizz/contracts/api'
+import type { ConversationSearchHit, ConversationSearchInput } from '@fizz/workspace'
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>
 export async function searchConversations(request: Request, keyword: string, limit?: number, signal?: AbortSignal): Promise<ConversationSearchHit[]> {

@@ -16,7 +16,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '@fizz/ui/context-menu'
-import type { FmTrashItem } from '@fizz/contracts/agent-api'
+import type { FmTrashItem } from '@fizz/workspace'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { LinkIcon } from '@fizz/agent-kit/features/file-browser/LinkIcon'
 import { ConfirmDialog } from '@fizz/agent-kit/features/file-browser/browser-dialogs'

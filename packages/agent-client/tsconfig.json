@@ -5,7 +5,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "ES2022", "DOM", "DOM.Iterable"],
     /*
      * 必须带 `node`：`@fizz/contracts` 的源码里有 `node:fs`（workspace 契约），
      * 本包经 node_modules 软链解析到它的 .ts，会被一起检查。**只是让类型可见**，

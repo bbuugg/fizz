@@ -64,9 +64,9 @@ export default defineConfig({
       '@fizz/agent-kit': resolve(import.meta.dirname, '../../packages/agent-kit/src/index.ts'),
       '@fizz/i18n': resolve(import.meta.dirname, '../../packages/i18n/src/index.ts'),
       '@fizz/contracts/types': resolve(import.meta.dirname, '../../packages/contracts/src/types.ts'),
-      '@fizz/contracts/agent-api': resolve(
+      '@fizz/contracts/api': resolve(
         import.meta.dirname,
-        '../../packages/contracts/src/agent-api.ts'
+        '../../packages/contracts/src/api.ts'
       ),
       '@fizz/contracts/quote-pointer': resolve(
         import.meta.dirname,

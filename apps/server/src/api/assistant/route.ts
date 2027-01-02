@@ -6,7 +6,7 @@
  * GET /api/chat/stream?requestId=、审批复用 POST /api/chat/confirm(run 与
  * 审批注册表都是共享单例,助手会话 id 以 asst- 前缀隔离)。
  */
-import type { AssistantSendInput } from '@fizz/contracts/agent-api'
+import type { AssistantSendInput } from '@fizz/agent'
 import { startAssistantTurn } from '@/lib/server/assistant-turn'
 import { pipeRun } from '@/app/api/_lib/chat-stream'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'

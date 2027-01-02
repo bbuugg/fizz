@@ -12,14 +12,13 @@ import type { NativeTurnHistory } from '@fizz/contracts'
  * 和整套帧合批。这里不注册 chat run（没有插话 / 审批 / 续跑语义），断线即停。
  */
 import { randomUUID } from 'node:crypto'
-import { createAppContext, HOOKS, HooksService, withPluginCallContext } from '@fizz/plugin'
+import { withPluginCallContext } from '@fizz/plugin'
 import { getLanguage } from '@fizz/i18n'
 import { discoverChatPlugins, serverPiExtensionDir } from '@/lib/server/plugin-roots'
 import { getPluginRuntime } from '@/lib/server/plugin-runtime'
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 import {
   compactContext,
-  compactionThresholdTokens,
   defaultContextWindowFromEnv,
   modelUserMessageIds,
   toModelMessageGroups
@@ -71,29 +70,10 @@ export async function POST(request: Request) {
     const send = (frame: ChatStreamFrame): Promise<void> =>
       writer.write({ event: frame.type, data: JSON.stringify(frame) })
 
-    const ctx = createAppContext()
-    const hooks = new HooksService(ctx)
     try {
-      // 手动压缩没有 turn context。只投影摘要钩子，不装配工具、提示词或其他工作区的服务。
-      const workspace = domain.getWorkspace(conversation.workspaceId)
-      if (workspace && !workspace.container) {
-        const descriptors = await discoverChatPlugins({ remote: !!workspace.remote }).catch(error => {
-          console.warn('[compact] 插件发现失败，使用默认压缩', error)
-          return []
-        })
-        for (const descriptor of descriptors) {
-          try {
-            const runtime = await getPluginRuntime(descriptor)
-            for (const entry of runtime.hooks.entries()) {
-              if (entry.name === HOOKS.contextCompact) hooks.on(entry.name, entry.listener)
-            }
-          } catch (error) {
-            console.warn(`[compact] 跳过插件 ${descriptor.id}`, error)
-          }
-        }
-      }
       const groups = await toModelMessageGroups(conversation.messages)
       const messages = groups.flat()
+      const workspace = domain.getWorkspace(conversation.workspaceId)
       const prefs = agentPrefs()
       /** 摘要块已经立出来了（空首帧已发）：之后失败要用 compaction-abort 把它撤掉 */
       let started = false
@@ -104,16 +84,11 @@ export async function POST(request: Request) {
         language: getLanguage() === 'en' ? 'en' : 'zh',
         ...(workspace ? { workspace: { path: workspace.path, name: workspace.name, remote: !!workspace.remote } } : {})
       }, () => compactContext({
-        plugin: { hooks, reason: 'manual', engine: 'pi', conversationId: conversation.id },
         signal: request.signal,
         piModel: withModelApiStyle(modelConfig), piWindow: contextWindow,
         piSession: { id: conversation.id, assistantMessageId, history: conversation.messages, extensionDir: serverPiExtensionDir(),
           onSave: state => { nativeHistory = state } },
         messages,
-        // 这些预算由 withPiCompaction 按 Pi 策略统一覆盖。
-          maxTailTokens: 0,
-        maxContextTokens: compactionThresholdTokens(contextWindow),
-        baseTokens,
         maxOutputTokens: prefs.compactionMaxOutputTokens,
         userMessageIds: modelUserMessageIds(conversation.messages, groups),
         // 与自动压缩同一套首帧：请求一发出就立起「正在压缩」块，不等摘要的第一个字
@@ -145,8 +120,7 @@ export async function POST(request: Request) {
       }
       const anchors = {
         retainedFrom: result.retainedFrom,
-        ...(result.compactedThrough ? { compactedThrough: result.compactedThrough } : {}),
-        ...(result.tailBudgetMet !== undefined ? { tailBudgetMet: result.tailBudgetMet } : {})
+        ...(result.compactedThrough ? { compactedThrough: result.compactedThrough } : {})
       }
       await send({
         type: 'event',
@@ -189,8 +163,6 @@ export async function POST(request: Request) {
       await send({ type: 'end', requestId, finishReason: 'done' })
     } catch {
       await send({ type: 'end', requestId, finishReason: 'error' })
-    } finally {
-      await ctx.dispose()
     }
   })
 }

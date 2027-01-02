@@ -1,5 +1,5 @@
 /** 插件只负责渲染；文件读取与 blob URL 回收仍归各预览宿主，远端路径不会被当成本地路径。 */
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { PluginClientSurface } from '@fizz/agent-kit/features/plugins/PluginClientSurface'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { usePluginSurfaces } from '@fizz/agent-kit/shared/lib/plugin-surfaces'

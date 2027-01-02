@@ -8,28 +8,11 @@
 import { initStateClient, subscribe, getSnapshot } from '@fizz/agent-kit/shared/lib/state-ws'
 import { ApiError } from '@fizz/agent-client/api'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type {
-  AcpAgentInput,
-  AcpAgentView,
-  AgentFsEntry,
-  AgentFsFile,
-  AgentWorkspace,
-  ConversationSummary,
-  FsContentSearchResult,
-  FsListResult,
-  FsScaffoldInput,
-  FsScaffoldResult,
-  FsSearchResult,
-  HealthInfo,
-  McpOAuthStartResult,
-  McpOAuthStatusResult,
-  McpServerToolsResult,
-  ModelInput,
-  ModelView,
-  SftpListResult,
-  UpstreamModelsInput,
-  WorkspaceCloneInput
-} from '@fizz/contracts/agent-api'
+import type { AcpAgentInput, AcpAgentView } from '@fizz/acp'
+import type { AgentFsEntry, AgentFsFile, AgentWorkspace } from '@fizz/contracts/types'
+import type { ConversationSummary, FsContentSearchResult, FsListResult, FsScaffoldInput, FsScaffoldResult, FsSearchResult, ModelInput, ModelView, SftpListResult, UpstreamModelsInput, WorkspaceCloneInput } from '@fizz/workspace'
+import type { HealthInfo } from '@fizz/contracts/api'
+import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from '@fizz/mcp'
 import type { AcpProbeResult } from '@fizz/acp'
 import { setCachedAcpCapabilities } from '@fizz/agent-kit/shared/lib/acp-capability-cache'
 import type { McpServerInput, McpServerView } from '@fizz/mcp'

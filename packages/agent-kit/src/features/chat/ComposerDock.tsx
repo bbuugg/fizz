@@ -80,12 +80,8 @@ import {
   X,
   XCircle
 } from 'lucide-react'
-import type {
-  AgentChatMessage,
-  BackgroundTaskDetail,
-  BackgroundTaskStatus,
-  BackgroundTaskView
-} from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { BackgroundTaskDetail, BackgroundTaskStatus, BackgroundTaskView } from '@fizz/agent'
 import { SUBAGENT_META, type SubagentDelegation } from '@fizz/contracts/types'
 import { BorderBeam } from 'border-beam'
 import { toast } from 'sonner'

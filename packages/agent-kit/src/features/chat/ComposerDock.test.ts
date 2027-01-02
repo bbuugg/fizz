@@ -8,7 +8,7 @@
  *    它不靠 `live` 门控（父轮可能已结束），改由调用方用服务端任务表确认。
  */
 import { describe, expect, it } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import type { SubagentDelegation } from '@fizz/contracts/types'
 import { collectRunningSubagents } from './ComposerDock'
 

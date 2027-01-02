@@ -64,7 +64,7 @@ import {
   usePluginToolViewsVersion
 } from '@fizz/agent-kit/features/plugins/plugin-tool-ui'
 import type { AgentMessagePart, AskFollowupAnswer, AgentConfirmRequest } from '@fizz/contracts/types'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 
 /**
  * 消息底部的「正在思考…」行：还没有任何 part 时、以及「在等模型下一步」时共用同一个观感。

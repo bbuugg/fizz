@@ -7,7 +7,7 @@
  *
  * 幂等：命令已结束 / run 已结束 / toolCallId 拼错 = `{ stopped: false }`，不报错。
  */
-import type { CommandStopInput } from '@fizz/contracts/agent-api'
+import type { CommandStopInput } from '@fizz/agent'
 import { getRun } from '@/lib/server/chat-run'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

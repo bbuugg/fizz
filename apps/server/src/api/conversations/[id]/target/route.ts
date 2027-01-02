@@ -5,7 +5,7 @@
  * body: ConversationTargetInput
  * 字段显式传 null = 清除（回到「默认」）；undefined = 不动该项。
  */
-import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/contracts/agent-api'
+import type { ConversationTargetInput, ConversationTargetResult } from '@fizz/workspace'
 import { setAcpSessionModel } from '@fizz/acp'
 import {
   agentBrowserSessionId,

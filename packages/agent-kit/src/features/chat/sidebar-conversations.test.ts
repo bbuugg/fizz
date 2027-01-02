@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { AgentWorkspace } from "@fizz/contracts/types";
-import type { ConversationSummary } from "@fizz/contracts/agent-api";
+import type { ConversationSummary } from "@fizz/workspace";
 import {
   archivedSidebarConversations,
   descendantWorkspaceIds,

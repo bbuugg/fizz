@@ -11,7 +11,7 @@
  * 切到 `full` 时顺带把这条 run 已经挂起的审批按批准收场：闸门挂起后不再看档位，
  * 不主动结算的话，用户刚表态「别再逐条问我」，屏幕上那张卡却还杵在等点击。
  */
-import type { PermissionSetInput } from '@fizz/contracts/agent-api'
+import type { PermissionSetInput } from '@fizz/agent'
 import { releaseConfirmsFor } from '@/lib/server/confirm-gate'
 import { getRun } from '@/lib/server/chat-run'
 import { isAiPermissionMode } from '@/lib/server/permission-mode'

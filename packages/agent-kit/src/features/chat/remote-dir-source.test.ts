@@ -7,7 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { SftpEntry } from '@fizz/contracts/agent-api'
+import type { SftpEntry } from '@fizz/workspace'
 import { remoteDirSource, remoteParent } from './remote-dir-source'
 
 const TERMUX_HOME = '/data/data/com.termux/files/home'

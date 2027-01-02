@@ -1,17 +1,18 @@
 /** Pi 的公开切点与 compact API。不能在步骤边界调活跃 AgentSession.compact()：它会先 abort 当前轮。 */
 import { compact, convertToLlm, createAgentSession, estimateTokens, findCutPoint,
-  ModelRuntime, SettingsManager, type AgentSession, type CompactionResult } from '@earendil-works/pi-coding-agent'
-import { InMemoryCredentialStore } from '@earendil-works/pi-ai'
+  SettingsManager, type AgentSession, type CompactionResult } from '@earendil-works/pi-coding-agent'
 import type { CompactOptions, CompactResult, CompactSplit } from './compaction'
 import { isConversationUserMessage, projectedSummary } from './model-messages'
 import { piCompactionPolicy, piContextTokens, piHistory } from './pi-history'
 import { resources, summaryStream } from './pi-engine'
 import { piTransport } from './pi-transport'
+import { sharedPiRuntime } from './pi-runtime'
 import { debugHttpFetch } from './resolve-model'
 import { interruptibleStream } from './stream-lifecycle'
 
 export interface PiPlan {
-  cut: number
+  /** Pi 原生切点决定的安全切分（整轮或轮内切分）。 */
+  split: CompactSplit
   before: number
   estimate(messages: CompactOptions['messages']): number
   summarize(split: CompactSplit, limit: number, before: number, instructions: string, override?: string): Promise<string>
@@ -22,11 +23,10 @@ export async function withPiCompaction(opts: CompactOptions,
   const config = opts.piModel
   const signal = opts.signal ?? new AbortController().signal
   const history = piHistory(opts.piSession, config)
-  const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
-    refreshOnCreate: false, allowModelNetwork: false, signal })
+  const runtime = await sharedPiRuntime(config)
   let session: AgentSession | undefined
   let runner = opts.piSession?.runner
-  const reason = opts.plugin?.reason === 'manual' ? 'manual' : 'threshold'
+  const reason = 'manual' as const
   const event = { reason, willRetry: false } as const
   let cancelled = false
   let fromExtension = false
@@ -57,7 +57,23 @@ export async function withPiCompaction(opts: CompactOptions,
     }
     const { settings } = piCompactionPolicy(transport.model.contextWindow)
     const point = findCutPoint(entries, 0, entries.length, settings.keepRecentTokens)
-    const cut = Math.max(start + 1, index[point.firstKeptEntryIndex] ?? 0)
+    const cut = index[point.firstKeptEntryIndex] ?? messages.length
+    const head = messages.slice(start, cut)
+    const tail = messages.slice(cut)
+    if (head.length === 0) return
+    // Pi 切点落在当前轮中间时，记录摘要覆盖到的最后一条工具调用供落盘重建裁剪。
+    let compactedThrough: string | undefined
+    if (point.isSplitTurn && tail[0]?.role !== 'user') {
+      for (let i = head.length - 1; i >= 0 && !compactedThrough; i--) {
+        const m = head[i]!
+        if (m.role !== 'assistant') continue
+        for (let j = m.content.length - 1; j >= 0; j--) {
+          const part = m.content[j]!
+          if (part.type === 'toolCall') { compactedThrough = part.id; break }
+        }
+      }
+    }
+    const split: CompactSplit = { head, tail, ...(compactedThrough ? { compactedThrough } : {}) }
     let stream = opts.piSession?.providerStream
     if (!stream) {
       const resourceLoader = await resources('', opts.piExtensions, opts.piSession?.extensionDir)
@@ -72,21 +88,20 @@ export async function withPiCompaction(opts: CompactOptions,
     const providerStream = stream
     if (!paired || pending.size) throw new Error('Incomplete Pi tool batch')
     // 手动和自动共用 Pi 预算。保留量是切点目标，不是拆开工具批次的硬上限。
-    const budgets = { ...opts, maxTailTokens: settings.keepRecentTokens,
-      maxContextTokens: transport.model.contextWindow,
+    const budgets = { ...opts,
       maxOutputTokens: Math.min(settings.reserveTokens, transport.model.maxTokens, opts.maxOutputTokens ?? Infinity) }
     const before = opts.piTokens ?? piContextTokens(history.requestContext(input, messages))
-    const output = await execute(budgets, { cut, before, estimate(batch) {
+    const output = await execute(budgets, { split, before, estimate(batch) {
       const native = transport.project(batch)
       if (!native) throw new Error('Invalid Pi context')
       const summary = batch[0] && projectedSummary(batch[0])
       if (summary !== undefined) native[0] = convertToLlm([{ role: 'compactionSummary', summary, tokensBefore: before, timestamp: 0 }])[0]!
       return native.reduce((total, m) => total + estimateTokens(m), 0)
     }, async summarize(split, limit, before, instructions, override) {
-      const end = index.indexOf(split.head.length)
+      const end = index.indexOf(split.head.length + start)
       const firstKeptEntryId = entries[end]?.id
       if (!firstKeptEntryId) throw new Error('Missing Pi compaction boundary')
-      const turn = split.compactedThrough ? index.indexOf(split.head.findLastIndex(isConversationUserMessage)) : end
+      const turn = split.compactedThrough ? index.indexOf(split.head.findLastIndex(isConversationUserMessage) + start) : end
       if (turn < 0 || end <= 0) throw new Error('Invalid Pi turn boundary')
       const prefix = entries.slice(0, end).map(e => e.message)
       const fileOps = { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() }
@@ -186,7 +201,6 @@ export async function withPiCompaction(opts: CompactOptions,
       if (session) await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
     } finally {
       session?.dispose()
-      await runtime.dispose()
     }
   }
 }

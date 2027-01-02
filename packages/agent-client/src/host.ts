@@ -16,7 +16,9 @@
  * 都是**可选**的：不实现时 `web-host.ts` 会回退到**浏览器实现**（同源 fetch / WS）。
  * 所以 web 宿主可以什么都不实现就用起来，desktop 只覆盖它真正不同的那几条。
  */
-import type { AiPermissionMode, SshConnectProgress, WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/contracts/agent-api'
+import type { AiPermissionMode } from '@fizz/contracts/types'
+import type { SshConnectProgress } from '@fizz/workspace'
+import type { WidgetSpec, WidgetAction, WidgetStatus, WidgetState } from '@fizz/plugin'
 import type { Connection } from './api'
 
 /**

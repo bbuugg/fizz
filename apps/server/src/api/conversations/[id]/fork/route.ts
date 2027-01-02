@@ -6,7 +6,7 @@
  * 运行中的会话拒绝 —— 分叉复制的是「当前已落盘的历史」，而正在跑的那轮还在往里
  * 追加（与 deleteMessagesFrom 同一道守卫，这边在服务端拦死）。
  */
-import type { ForkInput } from '@fizz/contracts/agent-api'
+import type { ForkInput } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'
 import { findActiveByConversation, reserveConversationRunStart, releaseConversationRunStart } from '@/lib/server/chat-run'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'

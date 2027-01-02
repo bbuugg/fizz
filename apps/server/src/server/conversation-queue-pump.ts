@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type {
-  ChatRequest,
-  ConversationQueuePumpInput,
-  ConversationQueuePumpResult,
-  ConversationQueueState
-} from '@fizz/contracts/agent-api'
+import type { ChatRequest } from '@fizz/agent'
+import type { ConversationQueuePumpInput, ConversationQueuePumpResult, ConversationQueueState } from '@fizz/workspace'
 import type { QueuedMessage } from '@fizz/contracts/types'
 
 const pendingPumps = new Map<string, ConversationQueuePumpInput>()

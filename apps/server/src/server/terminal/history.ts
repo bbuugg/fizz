@@ -33,7 +33,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { resolveDataDir } from '@fizz/workspace'
-import type { CommandHistoryEntry } from '@fizz/contracts/agent-api'
+import type { CommandHistoryEntry } from '@fizz/workspace'
 
 /** 内存与落盘共同的上限（最新的在前，超限从尾部丢弃） */
 export const COMMAND_HISTORY_MAX = 1000

@@ -39,7 +39,7 @@ import {
   createLocalBackend,
   type AgentToolOptions
 } from '@fizz/tools'
-import type { BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskView } from './api-types'
 import type { AgentTaskBridge } from './task-bridge'
 import {
   DELEGATION_HANDLE_PREFIX,

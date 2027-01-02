@@ -150,110 +150,82 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('runAgent 的压缩与失败处理', () => {
-  it('阈值以下允许插件提前压缩，摘要只替换安全前缀，保留宿主锚点', async () => {
+  it('Pi 原生阈值压缩在助手回复后触发，摘要替换旧历史并继续当前任务', async () => {
     const events: AgentStreamEvent[] = []
-    const compact = vi.fn(() => ({ summary: '摘要：已确认需求' }))
-    fetchMock.mockReturnValueOnce(fakeStream([{ type: 'text-delta', text: '完成' }]))
+    fetchMock
+      .mockImplementationOnce(async () => fakeStream([{ type: 'text-delta', text: '完成' }], { usage: { inputTokens: 1900, outputTokens: 100, totalTokens: 2000 } }))
+      .mockImplementationOnce(async () => fakeStream([{ type: 'text-delta', text: '摘要：已确认需求' }]))
+      .mockImplementationOnce(async () => fakeStream([{ type: 'text-delta', text: '继续' }]))
     await runAgent({
-      ...baseOptions((event) => events.push(event), {
-        assemble: () => ({ instructions: 'SYS', plugins: [{ plugin: (ctx: { hooks: { on: (name: string, fn: unknown) => void } }) => {
-          ctx.hooks.on('context:should-compact', async () => true)
-          ctx.hooks.on('context:compact', compact)
-        } }] })
-      }),
+      ...baseOptions((event) => events.push(event)),
+      contextWindow: 2000,
       history: [
-        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '历史需求' }] },
-        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: '当前任务' }] }
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'old task '.repeat(100) }] },
+        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: 'latest '.repeat(400) }] }
       ]
     })
-    expect(compact).toHaveBeenCalledWith(expect.objectContaining({ reason: 'plugin', engine: 'pi',
-      history: expect.stringContaining('历史需求') }), expect.any(Function))
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const prompt = JSON.stringify(bodyOf(0).messages)
-    expect(prompt).toContain('摘要：已确认需求')
-    expect(prompt).toContain('当前任务')
-    expect(prompt).not.toContain('历史需求')
     expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u2' }))
-  })
-
-  it('轮前压缩后首步失败，整轮重试复用压缩快照而不重复压缩', async () => {
-    let modelAttempts = 0
-    fetchMock.mockImplementation(async (_input, init) => {
-      if (isSummary(init)) return fakeStream([{ type: 'text-delta', text: '早期摘要' }])
-      modelAttempts += 1
-      return modelAttempts === 1
-        ? fakeStream([{ type: 'error', error: new Error(MID_STREAM_ERROR) }])
-        : fakeStream([{ type: 'text-delta', text: '完成' }])
-    })
-    const events: AgentStreamEvent[] = []
-    const result = await runAgent({
-      ...baseOptions((event) => events.push(event)),
-      contextWindow: 2_000,
-      compactionMaxOutputTokens: 256,
-      history: [
-        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务'.repeat(700) }] },
-        { id: 'a1', role: 'assistant', createdAt: 2, parts: [{ type: 'text', text: '早期回复' }] },
-        { id: 'u2', role: 'user', createdAt: 3, parts: [{ type: 'text', text: '最新要求' }] }
-      ]
-    })
-    expect(result.finishReason).toBe('done')
-    const modelCalls = fetchMock.mock.calls.filter(([, init]) => !isSummary(init as RequestInit | undefined))
-    expect(modelCalls).toHaveLength(2)
-    expect(parseBody(modelCalls[1]![1] as RequestInit).messages)
-      .toEqual(parseBody(modelCalls[0]![1] as RequestInit).messages)
-    expect(JSON.stringify(parseBody(modelCalls[1]![1] as RequestInit).messages)).not.toContain('要被摘要的任务')
-    expect(events.filter((e) => e.type === 'compaction-end')).toHaveLength(1)
-    const summaryCalls = fetchMock.mock.calls.filter(([, init]) => isSummary(init as RequestInit | undefined))
-    expect(summaryCalls).toHaveLength(1)
-  })
-
-  it('摘要流部分输出后失败，广播取消事件而不提交截断锚点', async () => {
-    fetchMock.mockImplementation(async (_input, init) => {
-      if (isSummary(init)) {
-        return fakeStream([{ type: 'text-delta', text: '半份摘要' }, { type: 'error', error: new Error('network down') }])
-      }
-      return fakeStream([{ type: 'text-delta', text: '继续原上下文' }])
-    })
-    const events: AgentStreamEvent[] = []
-    await runAgent({
-      ...baseOptions((event) => events.push(event)),
-      contextWindow: 2_000,
-      compactionMaxOutputTokens: 256,
-      history: [
-        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'u'.repeat(7_200) }] },
-        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: 'u2' }] }
-      ]
-    })
-    expect(events.some((e) => e.type === 'compaction-abort')).toBe(true)
-    expect(events.some((e) => e.type === 'compaction-end')).toBe(false)
+    expect(fetchMock.mock.calls.filter(([, init]) => isSummary(init as RequestInit | undefined))).toHaveLength(1)
+    const summaryRequest = fetchMock.mock.calls.find(([, init]) => isSummary(init as RequestInit | undefined))
+    const prompt = String(summaryRequest?.[1]?.body ?? '')
+    expect(prompt).toContain('old task')
+    expect(prompt).not.toContain('latest')
   })
 
   it('摘要请求一发出就先推一帧空的 compaction-delta（带 before），界面不必等到第一个字', async () => {
     const order: string[] = []
     fetchMock.mockImplementation(async (_input, init) => {
-      if (isSummary(init)) {
+      if (isSummary(init as RequestInit | undefined)) {
         order.push('request')
         return fakeStream([{ type: 'text-delta', text: '早期摘要' }])
       }
-      return fakeStream([{ type: 'text-delta', text: '完成' }])
+      const body = String(init?.body ?? '')
+      if (!body.includes('早期摘要')) {
+        return fakeStream([{ type: 'text-delta', text: '完成' }], { usage: { inputTokens: 1900, outputTokens: 100, totalTokens: 2000 } })
+      }
+      return fakeStream([{ type: 'text-delta', text: '继续' }])
     })
     const events: AgentStreamEvent[] = []
     await runAgent({
       ...baseOptions((event) => { events.push(event); order.push(`event:${event.type}`) }),
-      contextWindow: 2_000,
-      compactionMaxOutputTokens: 256,
+      contextWindow: 2000,
       history: [
-        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: '要被摘要的任务'.repeat(700) }] },
-        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: '最新要求' }] }
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'old task '.repeat(100) }] },
+        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: 'latest '.repeat(400) }] }
       ]
     })
     type Delta = Extract<AgentStreamEvent, { type: 'compaction-delta' }>
     const deltas = events.filter((e): e is Delta => e.type === 'compaction-delta')
     expect(deltas[0]?.delta).toBe('')
     expect(deltas[0]?.before).toBeGreaterThan(0)
-    expect(deltas[1]).toEqual({ type: 'compaction-delta', delta: '早期摘要' })
+    expect(deltas.some((d) => d.delta === '早期摘要')).toBe(true)
     const start = order.indexOf('event:compaction-delta')
-    expect(order.slice(start, start + 3)).toEqual(['event:compaction-delta', 'request', 'event:compaction-delta'])
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(start).toBeLessThan(order.indexOf('request'))
+  })
+
+  it('摘要流失败时广播 compaction-abort 并保留原上下文', async () => {
+    fetchMock.mockImplementation(async (_input, init) => {
+      if (isSummary(init as RequestInit | undefined)) {
+        return fakeStream([{ type: 'text-delta', text: '半份摘要' }, { type: 'error', error: new Error('network down') }])
+      }
+      const body = String(init?.body ?? '')
+      if (!body.includes('半份摘要')) {
+        return fakeStream([{ type: 'text-delta', text: '完成' }], { usage: { inputTokens: 1900, outputTokens: 100, totalTokens: 2000 } })
+      }
+      return fakeStream([{ type: 'text-delta', text: '继续' }])
+    })
+    const events: AgentStreamEvent[] = []
+    await runAgent({
+      ...baseOptions((event) => events.push(event)),
+      contextWindow: 2000,
+      history: [
+        { id: 'u1', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'old task '.repeat(100) }] },
+        { id: 'u2', role: 'user', createdAt: 2, parts: [{ type: 'text', text: 'latest '.repeat(400) }] }
+      ]
+    })
+    expect(events.some((e) => e.type === 'compaction-abort')).toBe(true)
+    expect(events.some((e) => e.type === 'compaction-end')).toBe(false)
   })
 
   it('没有东西可压时不发任何压缩事件（也不发空首帧）', async () => {

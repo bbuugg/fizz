@@ -9,7 +9,7 @@
  * 服务端只下发**已启用**插件的条目，所以这里不再二次查启停状态。
  */
 import { useSyncExternalStore } from 'react'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import type { FileOpenerPreference } from '@fizz/contracts'
 import { getFileOpenerDefaults, pruneFileOpenerDefaults, subscribeFileOpenerDefaults, useFileOpenerDefaults } from './file-opener-prefs'
 

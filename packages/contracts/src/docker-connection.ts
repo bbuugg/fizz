@@ -101,3 +101,21 @@ export function normalizeDockerConnectionSettings(value: unknown): DockerConnect
   if (mode === 'tcp' && !host) return { ...DEFAULT_DOCKER_CONNECTION_SETTINGS }
   return { mode, socketPath, host, port }
 }
+
+/** docker 与镜像的可用性（流程页顶部的状态条用） */
+export interface DockerStatus {
+  /** docker 守护进程可达 */
+  available: boolean;
+  /** 不可达时的原因（给用户看的一句话） */
+  error?: string;
+  /** docker 版本（探到才有） */
+  version?: string;
+  /** 使用的镜像名 */
+  image: string;
+  /** 镜像是否已构建好 */
+  imageReady: boolean;
+  /** 正在构建（避免重复触发构建） */
+  building: boolean;
+  /** 最近一次构建失败的原因 */
+  buildError?: string;
+}

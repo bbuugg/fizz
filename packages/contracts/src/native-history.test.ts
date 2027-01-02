@@ -1,6 +1,6 @@
 /** 防回归：原生正文只存一份，业务卡片保留，私有记录不进入浏览器 JSON，旧格式不再读取。 */
 import { describe, expect, it } from 'vitest'
-import { decodeConversationHistory, encodeConversationHistory, NATIVE_HISTORY, type NativeHistory } from './native-history'
+import { decodeConversationHistory, encodeConversationHistory, NATIVE_HISTORY, NATIVE_SESSION, nativeSessionOf, withNativeSession, type NativeHistory } from './native-history'
 import type { AgentChatMessage } from './types'
 
 function history(): NativeHistory {
@@ -54,9 +54,11 @@ describe('native conversation history', () => {
 
   it('rejects legacy arrays, unknown versions and broken native references', () => {
     expect(() => decodeConversationHistory([])).toThrow('不支持')
-    expect(() => decodeConversationHistory({ version: 2, timeline: [] })).toThrow('不支持')
-    expect(() => decodeConversationHistory({ version: 1, timeline: [{ id: 'a', role: 'assistant', createdAt: 1,
-      content: { native: history(), layout: [{ native: 99 }] } }] })).toThrow('引用失效')
+    expect(() => decodeConversationHistory({ version: 1, timeline: [] })).toThrow('不支持')
+    expect(() => decodeConversationHistory({ version: 3, timeline: [] })).toThrow('不支持')
+    expect(decodeConversationHistory({ version: 2, timeline: [], session: null })).toEqual([])
+    expect(() => decodeConversationHistory({ version: 2, session: { id: 's', entries: [] }, timeline: [{ id: 'a', role: 'assistant', createdAt: 1,
+      content: { native: { entryIds: ['missing'], session: 's' }, layout: [] } }] })).toThrow('引用失效')
   })
 
   it('does not accept a browser field as trusted native history', () => {
@@ -77,6 +79,23 @@ it('assistant display body comes from native messages even when an extension cha
   expect(JSON.stringify(message)).not.toContain('stale streamed body')
 })
 
+
+it('persists the attached flat Pi session as the single source of entries', () => {
+  const message: AgentChatMessage = { id: 'a', role: 'assistant', createdAt: 1, [NATIVE_HISTORY]: history(), parts: [
+    { type: 'text', text: 'checking' }
+  ] }
+  const attached = { id: 'flat-session', entries: [
+    { type: 'message', id: 'step', parentId: null, timestamp: new Date(1).toISOString(), message: history().messages[0]!.message },
+    { type: 'message', id: 'result', parentId: 'step', timestamp: new Date(2).toISOString(), message: history().messages[1]!.message }
+  ] }
+  const list = withNativeSession([message], attached)
+  const file = encodeConversationHistory(list)
+  expect(file.session).toEqual(attached)
+  expect(file.timeline[0]!.content).toMatchObject({ native: { entryIds: ['step', 'result'] } })
+  const restored = decodeConversationHistory(JSON.parse(JSON.stringify(file)))
+  expect(nativeSessionOf(restored)).toEqual(attached)
+  expect((restored as unknown as Record<symbol, unknown>)[NATIVE_SESSION]).toBeDefined()
+})
 
 it('coalesces adjacent native text blocks without storing duplicate display text', () => {
   const native = history()

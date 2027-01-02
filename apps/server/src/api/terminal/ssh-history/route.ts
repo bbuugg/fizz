@@ -16,7 +16,7 @@ import {
   listSshTerminalHistory,
   removeSshTerminalHistory
 } from '@/lib/server/terminal/history'
-import type { TerminalHistoryData } from '@fizz/contracts/agent-api'
+import type { TerminalHistoryData } from '@fizz/workspace'
 
 async function respond(): Promise<Response> {
   try {

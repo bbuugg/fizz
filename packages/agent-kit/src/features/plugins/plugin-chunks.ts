@@ -1,5 +1,5 @@
 /** 插件独立的 CJS 模块图：静态依赖先获取，动态 import 才下载；不借用全局 require。 */
-import type { PluginClientBundle, PluginClientChunkManifest } from '@fizz/contracts/agent-api'
+import type { PluginClientBundle, PluginClientChunkManifest } from '@fizz/plugin'
 
 export function createPluginChunkLoader(options: {
   manifest: PluginClientChunkManifest

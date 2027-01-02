@@ -28,7 +28,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Server, Timer } from 'lucide-react'
-import type { HostMetrics } from '@fizz/contracts/agent-api'
+import type { HostMetrics } from '@fizz/workspace'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

@@ -12,8 +12,8 @@
  * - **取消**：`cancelTransfer(id)` 打断在途请求；上传**还要**通知服务端销毁写流并删掉
  *   远端半份文件（见下）。
  */
-import { SFTP_CHUNK_BYTES } from '@fizz/contracts/agent-api'
-import type { SftpAbortInput } from '@fizz/contracts/agent-api'
+import { SFTP_CHUNK_BYTES } from '@fizz/contracts/api'
+import type { SftpAbortInput } from '@fizz/workspace'
 import { t } from '@fizz/i18n'
 import { toast } from 'sonner'
 import type { AgentApi } from '@fizz/agent-client/api'

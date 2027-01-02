@@ -1,5 +1,5 @@
 /** 客户端工具结果回填：解开对应 run 中等待的工具调用。 */
-import type { ClientToolResultInput } from '@fizz/contracts/agent-api'
+import type { ClientToolResultInput } from '@fizz/agent'
 import { pendingClientTools } from '@/lib/server/state'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import { KeyRound, RotateCcw, ShieldCheck, ShieldOff } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { toast } from 'sonner'
-import type { TotpAction, TotpDraft, TotpStatus } from '@fizz/contracts/agent-api'
+import type { TotpAction, TotpDraft, TotpStatus } from '@fizz/workspace'
 import {
   DEFAULT_LOGIN_RATE_MAX,
   DEFAULT_LOGIN_RATE_WINDOW_SEC,

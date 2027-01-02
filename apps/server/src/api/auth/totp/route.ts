@@ -1,5 +1,5 @@
 /** 已登录用户管理验证器。业务校验失败用 400，避免触发客户端全局登出。 */
-import type { TotpStatus } from '@fizz/contracts/agent-api'
+import type { TotpStatus } from '@fizz/workspace'
 import { authEnabled, verifiedSessionIds } from '@/lib/auth-jwt'
 import { isPasswordHash, verifyPassword } from '@/lib/auth-password'
 import { clientIpOf, createRateLimiter, rateLimitedResponse } from '@/lib/rate-limit'

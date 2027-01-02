@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto'
 import { parsePaletteQuery, parsePaletteResult, type PluginPaletteProviderView } from '@fizz/contracts'
-import type { PluginClientEntryView, PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/contracts/agent-api'
+import type { PluginClientEntryView, PluginCommandView, PluginFileOpenerView, PluginSurfaceView } from '@fizz/plugin'
 import {
   clientBundleRev,
   discoverServerPlugins,

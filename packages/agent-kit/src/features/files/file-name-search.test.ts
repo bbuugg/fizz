@@ -3,7 +3,7 @@
  * `src-old`），高亮下标要同时支持连续子串与子序列（`fpnl` → `FilesPanel`）。
  */
 import { describe, expect, it } from 'vitest'
-import type { FsSearchHit } from '@fizz/contracts/agent-api'
+import type { FsSearchHit } from '@fizz/workspace'
 import { fileNameHighlightIndices, filterFileNameHitsByScope } from './file-name-search'
 
 const ENTRIES: FsSearchHit[] = [

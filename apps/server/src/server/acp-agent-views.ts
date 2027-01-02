@@ -7,7 +7,7 @@
  * 两边各拼一套就会出现「设置页说能发图、输入框却不给回形针」。
  */
 import { getAcpImageSupport } from '@fizz/acp'
-import type { AcpAgentView } from '@fizz/contracts/agent-api'
+import type { AcpAgentView } from '@fizz/acp'
 
 /** 给每个 agent 补上 `imageInput`（未探测过的不加字段 = 前端按「乐观显示」处理） */
 export function acpAgentViews(agents: AcpAgentView[]): AcpAgentView[] {

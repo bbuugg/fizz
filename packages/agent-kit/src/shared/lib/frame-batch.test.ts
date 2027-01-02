@@ -3,7 +3,7 @@
  * 防止 ACP 参数 delta 被合并后丢掉 profile，导致预览短暂套用内置或通用字段。
  */
 import { describe, expect, it } from 'vitest'
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 import { mergeDeltaFrames } from './frame-batch'
 
 const frame = (event: ChatStreamFrame['event']): ChatStreamFrame => ({

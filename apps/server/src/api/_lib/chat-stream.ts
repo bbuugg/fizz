@@ -5,7 +5,7 @@
  * （恢复现场），再消费本连接的直播队列。放 `app/api/_lib/` 是因为 route 文件只允许
  * 导出 HTTP 方法处理器，`pipeRun` 这种共用函数必须住在库文件里才能被两个路由引用。
  */
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 import {
   attach,
   type ChatRun,

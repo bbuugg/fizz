@@ -4,7 +4,8 @@
  */
 import { useEffect, useState } from 'react'
 import type { ServerEvent } from '@fizz/contracts/types'
-import { applyListPatch, type ConversationSummary } from '@fizz/contracts'
+import { applyListPatch } from '@fizz/contracts'
+import type { ConversationSummary } from '@fizz/workspace'
 import { openStateSocket } from '@fizz/agent-client/web-host'
 import { createManagedSocket } from '@fizz/agent-client/managed-socket'
 

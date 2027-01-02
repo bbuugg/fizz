@@ -9,7 +9,7 @@
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { McpOAuthStartResult } from '@fizz/contracts/agent-api'
+import type { McpOAuthStartResult } from '@fizz/mcp'
 import {
   completeMcpOAuth,
   createMcpOAuthProvider,

@@ -25,7 +25,7 @@ import {
   uninstallChromium
 } from '@fizz/tools'
 import type { BrowserProfileUsage } from '@fizz/contracts'
-import type { BrowserRuntimeResult } from '@fizz/contracts/agent-api'
+import type { BrowserRuntimeResult } from '@fizz/tools'
 import { listBackgroundTasks, startBackgroundTask } from './background-tasks'
 
 /** 安装任务的 kind（前端按它找「当前这次安装」） */

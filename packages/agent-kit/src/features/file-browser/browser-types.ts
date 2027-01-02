@@ -10,7 +10,7 @@
  */
 
 /** 共享浏览器的一条目录项（本地 / 远端同形） */
-import type { FmExtractOptions } from '@fizz/contracts/agent-api'
+import type { FmExtractOptions } from '@fizz/contracts'
 import type { LocalLinkMetadata } from '@fizz/contracts/types'
 
 export interface BrowserEntry extends LocalLinkMetadata {
@@ -71,7 +71,7 @@ export interface BrowserPreviewSource {
   read(path: string, signal: AbortSignal): Promise<{ content: string; encoding: 'utf8' | 'base64'; truncated: boolean }>
   mediaUrl(path: string, signal: AbortSignal, size?: number): Promise<string>
   download(entry: BrowserEntry): Promise<void>
-  archive?(path: string): Promise<Pick<import('@fizz/contracts/agent-api').FmArchiveResult, 'entries' | 'truncated'>>
+  archive?(path: string): Promise<Pick<import('@fizz/workspace').FmArchiveResult, 'entries' | 'truncated'>>
 }
 
 /** 可整批托管给数据源的耗时动作；远端未提供时保留原有逐项执行。 */

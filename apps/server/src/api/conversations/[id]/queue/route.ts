@@ -4,7 +4,7 @@
  * 队列持久化在服务端，所以刷新 / 换设备都能续上，排序也跨端一致。修改使用入队、
  * 删除、编辑、重排等操作。
  */
-import type { ConversationQueueMutationInput } from '@fizz/contracts/agent-api'
+import type { ConversationQueueMutationInput } from '@fizz/workspace'
 import { domain, emitServerEvent } from '@/lib/server/state'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

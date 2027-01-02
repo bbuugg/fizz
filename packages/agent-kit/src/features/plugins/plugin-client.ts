@@ -333,7 +333,7 @@ declare global {
 }
 
 import { createPluginChunkLoader } from './plugin-chunks'
-import type { PluginClientBundle } from '@fizz/contracts/agent-api'
+import type { PluginClientBundle } from '@fizz/plugin'
 import { ClientModules } from './client-modules'
 
 const STYLE_ATTR = 'data-fizz-plugin'

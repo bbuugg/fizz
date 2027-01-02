@@ -1,5 +1,5 @@
 /**
- * Agent 客户端的 API 层：与 CLI 调的是**同一份契约**（`@fizz/contracts/agent-api`）。
+ * Agent 客户端的 API 层：与 CLI 调的是**同一份契约**（`@fizz/contracts/api`）。
  *
  * 本模块**不关心宿主**：请求怎么发出去由调用方注入的 `fetchImpl` 决定 ——
  * - web：`globalThis.fetch` 打 HTTP/SSE（dev 由 vite 代理到 server，生产由 server 同源托管）；
@@ -10,21 +10,8 @@
  * - 对话是 SSE：`event: <start|event|end>` + `data: <ChatStreamFrame>`。
  */
 import type { GitWorkbenchQuery, GitWorkbenchResult } from '@fizz/git'
-import {
-  API_ROUTES,
-  FS_UPLOAD_CHUNK_BYTES,
-  FS_UPLOAD_MAX_BYTES,
-  type ChangePasswordInput,
-  type TotpInput,
-  type TotpResult,
-  type TotpStatus,
-  type LoginSessionsResult,
-  type RevokeLoginInput,
-  FILES_API,
-  normalizeUploadMediaType,
-  speechProviderPath,
-  ttsProviderPath,
-} from "@fizz/contracts/agent-api";
+import { API_ROUTES, FS_UPLOAD_CHUNK_BYTES, FS_UPLOAD_MAX_BYTES, FILES_API, normalizeUploadMediaType, speechProviderPath, ttsProviderPath } from "@fizz/contracts/api"
+import type { ChangePasswordInput, TotpInput, TotpResult, TotpStatus, LoginSessionsResult, RevokeLoginInput } from "@fizz/workspace";
 import type {
   AppLanguage,
   BrowserProfileUsage,
@@ -36,46 +23,8 @@ import type {
   TtsSynthesizeInput,
   TtsSynthesizeResult,
 } from "@fizz/contracts";
-import type {
-  AppLogFrame,
-  AppLogResult,
-  FmArchiveResult,
-  FmEntry,
-  FmListResult,
-  FmOpInput,
-  FmOperationTaskInput,
-  FmOperationTaskResult,
-  FmOpResult,
-  FmReadResult,
-  FmRootsResult,
-  FmTrashResult,
-  FmDownloadUrlInput,
-  FmDownloadUrlResult,
-  FmUploadChunkInput,
-  FmUploadInput,
-  FsContentSearchResult,
-  FsScaffoldInput,
-  FsScaffoldResult,
-  FsUploadInput,
-  FsUploadChunkInput,
-} from "@fizz/contracts/agent-api";
-import type {
-  SftpAbortInput,
-  SftpCopyInput,
-  SftpDownloadChunkInput,
-  SftpDownloadChunkResult,
-  SftpListInput,
-  SftpListResult,
-  SftpMkdirInput,
-  SftpMoveInput,
-  SftpMutationResult,
-  SftpRealpathInput,
-  SftpRealpathResult,
-  SftpRenameInput,
-  SftpRemoveInput,
-  SftpUploadChunkInput,
-  SftpUploadChunkResult,
-} from "@fizz/contracts/agent-api";
+import type { AppLogFrame, AppLogResult, FmArchiveResult, FmEntry, FmListResult, FmOpInput, FmOperationTaskInput, FmOperationTaskResult, FmOpResult, FmReadResult, FmRootsResult, FmTrashResult, FmDownloadUrlInput, FmDownloadUrlResult, FmUploadChunkInput, FmUploadInput, FsContentSearchResult, FsScaffoldInput, FsScaffoldResult, FsUploadInput, FsUploadChunkInput } from "@fizz/workspace";
+import type { SftpAbortInput, SftpCopyInput, SftpDownloadChunkInput, SftpDownloadChunkResult, SftpListInput, SftpListResult, SftpMkdirInput, SftpMoveInput, SftpMutationResult, SftpRealpathInput, SftpRealpathResult, SftpRenameInput, SftpRemoveInput, SftpUploadChunkInput, SftpUploadChunkResult } from "@fizz/workspace";
 import { searchConversations } from './conversation-search'
 import { getAgentHostOrNull } from "./host";
 import {
@@ -84,76 +33,13 @@ import {
   getServerBaseOverride,
 } from "./server-base";
 import { downloadFile, DownloadError, type DownloadFileOptions } from "./download-file";
-import type {
-  AgentBackend,
-  AgentStreamEvent,
-  AcpAgentInput,
-  AcpAgentCheckResult,
-  AcpAgentView,
-  AcpProcessInfo,
-  AcpTranscriptResult,
-  AgentChatMessage,
-  AgentConversation,
-  AgentFsFile,
-  AgentWorkspace,
-  AssistantSendInput,
-  ChatActiveResult,
-  ChatRequest,
-  DetectedAcpAgent,
-  ChatStreamFrame,
-  CommandHistoryEntry,
-  ConfirmReplyInput,
-  HostKeyCheckReplyInput,
-  TrustedHostKeyInput,
-  TrustedHostKeyView,
-  ClientToolResultInput,
-  ConversationSummary,
-  ConversationInput,
-  ConversationTargetInput,
-  ConversationTargetResult,
-  ConversationQueueOperation,
-  ConversationQueuePumpInput,
-  ConversationQueuePumpResult,
-  ConversationQueueState,
-  UsageSummary,
-  HostMetrics,
-  FollowupReplyInput,
-  FsDirsResult,
-  FsListResult,
-  FsSearchResult,
-  FsMkdirInput,
-  FsMkdirResult,
-  FsWorkspaceMkdirInput,
-  HealthInfo,
-  McpOAuthStartResult,
-  McpOAuthStatusResult,
-  McpServerToolsResult,
-  ModelInput,
-  ModelView,
-  UpstreamModelsInput,
-  UpstreamModelsResult,
-  UploadFileRef,
-  UploadInput,
-  UploadResult,
-  GitCommitMessageInput,
-  GitCommitMessageResult,
-  WorkspaceCloneInput,
-  WorkspaceCloneResult,
-  BackgroundTasksResult,
-  BackgroundTaskDetail,
-  WorkspaceDeleteInput,
-  WorkspaceInput,
-  WorktreeInput,
-  WorktreeLoadInput,
-  WorktreeScanEntry,
-  SteerResult,
-  SteerRemoveResult,
-  ForkResult,
-  CommandStopResult,
-  CommandDetachResult,
-  PermissionSetResult,
-  ContextWindowSetResult,
-} from "@fizz/contracts/agent-api";
+import type { AgentBackend, AgentStreamEvent, AgentChatMessage, AgentConversation, AgentFsFile, AgentWorkspace, UploadFileRef } from "@fizz/contracts/types"
+import type { AcpAgentInput, AcpAgentCheckResult, AcpAgentView, AcpProcessInfo, AcpTranscriptResult, DetectedAcpAgent } from "@fizz/acp"
+import type { AssistantSendInput, ChatActiveResult, ChatRequest, ChatStreamFrame, ConfirmReplyInput, ClientToolResultInput, FollowupReplyInput, BackgroundTasksResult, BackgroundTaskDetail, SteerResult, SteerRemoveResult, CommandStopResult, CommandDetachResult, PermissionSetResult, ContextWindowSetResult } from "@fizz/agent"
+import type { CommandHistoryEntry, HostKeyCheckReplyInput, TrustedHostKeyInput, TrustedHostKeyView, ConversationSummary, ConversationInput, ConversationTargetInput, ConversationTargetResult, ConversationQueueOperation, ConversationQueuePumpInput, ConversationQueuePumpResult, ConversationQueueState, UsageSummary, HostMetrics, FsDirsResult, FsListResult, FsSearchResult, FsMkdirInput, FsMkdirResult, FsWorkspaceMkdirInput, ModelInput, ModelView, UpstreamModelsInput, UpstreamModelsResult, UploadInput, UploadResult, WorkspaceCloneInput, WorkspaceCloneResult, WorkspaceDeleteInput, WorkspaceInput, ForkResult } from "@fizz/workspace"
+import type { HealthInfo } from "@fizz/contracts/api"
+import type { McpOAuthStartResult, McpOAuthStatusResult, McpServerToolsResult } from "@fizz/mcp"
+import type { GitCommitMessageInput, GitCommitMessageResult, WorktreeInput, WorktreeLoadInput, WorktreeScanEntry } from "@fizz/git";
 import type {
   AiPermissionMode,
   AiReasoningEffort,
@@ -190,12 +76,9 @@ import type { AcpModelChoices, AcpProbeResult } from "@fizz/acp";
 import type { ShellDetectResult } from "@fizz/shells";
 import type { McpServerInput, McpServerView, McpToolInfo } from "@fizz/mcp";
 import type { SkillDocResult, SkillListResult } from "@fizz/skills";
-import type {
-  BrowserRuntimeResult,
-  PluginRpcResponse,
-  PluginSurfacesResult,
-  SubagentsResponse,
-} from "@fizz/contracts/agent-api";
+import type { BrowserRuntimeResult } from "@fizz/tools"
+import type { PluginRpcResponse, PluginSurfacesResult } from "@fizz/plugin"
+import type { SubagentsResponse } from "@fizz/agent";
 // 容器型项目类型走根入口（子路径 alias 只在各端列出来的那几个里有效，见 packages/workspace/src/store.ts）
 import type {
   ContainerImagesSnapshot,
@@ -249,10 +132,7 @@ import type {
 } from "@fizz/contracts/workspace-config";
 
 /** `GET/POST /api/plugins` 的响应：磁盘上扫到的插件 + 启停设置 + 扫过的根目录 + 插件声明的 UI */
-export type {
-  PluginListeningServiceInfo,
-  PluginListeningServicesResponse,
-} from "@fizz/contracts/agent-api";
+export type { PluginListeningServiceInfo, PluginListeningServicesResponse } from "@fizz/plugin";
 
 export interface PluginRuntimeStatus {
   state: 'idle' | 'starting' | 'running' | 'stopping' | 'failed' | 'disabled' | 'circuit-open';
@@ -1423,7 +1303,7 @@ export function createApi(
       if (cursor) query.set('cursor', cursor);
       if (older) query.set('older', 'true');
       const suffix = query.size ? `?${query}` : '';
-      return request<import('@fizz/contracts/agent-api').ConversationHistoryResult>(
+      return request<import('@fizz/workspace').ConversationHistoryResult>(
         `${API_ROUTES.conversations}/${id}/messages${suffix}`,
       );
     },
@@ -2232,7 +2112,7 @@ export function createApi(
       request<PluginsResponse>("/api/plugins"),
     /** 当前插件底层监听中的 TCP 服务列表（状态栏「插件监听服务」面板用，socket 真值观测） */
     listPluginListeningServices: () =>
-      request<import("@fizz/contracts/agent-api").PluginListeningServicesResponse>(
+      request<import("@fizz/plugin").PluginListeningServicesResponse>(
         "/api/plugins/listening-services",
       ),
     pluginDiagnostics: (pluginId: string, action: 'read' | 'clear' = 'read') =>
@@ -2351,7 +2231,7 @@ export function createApi(
      * 三端共用这一条 JSON 通道，前端拿到源码后用 `new Function` 执行并只喂给模块表。
      */
     loadPluginClient: (pluginId: string) =>
-      request<import('@fizz/contracts/agent-api').PluginClientBundle>(
+      request<import('@fizz/plugin').PluginClientBundle>(
         `/api/plugins/client?pluginId=${encodeURIComponent(pluginId)}`,
       ),
 
@@ -2414,7 +2294,7 @@ export function createApi(
       request<ShellDetectResult>(API_ROUTES.terminalShells),
 
     listConversationTerminals: (id: string) =>
-      request<import('@fizz/contracts/agent-api').ConversationTerminal[]>(
+      request<import('@fizz/workspace').ConversationTerminal[]>(
         `/api/conversations/${encodeURIComponent(id)}/terminals`,
       ),
     closeConversationTerminal: (id: string, terminalId: string, force = false) =>
@@ -2423,7 +2303,7 @@ export function createApi(
         { method: 'DELETE' },
       ),
     terminalSessionDetails: () =>
-      request<import('@fizz/contracts/agent-api').TerminalSessionList>('/api/terminal/sessions'),
+      request<import('@fizz/workspace').TerminalSessionList>('/api/terminal/sessions'),
     renameTerminalSession: (id: string, label: string) =>
       request<{ ok: boolean }>('/api/terminal/sessions', { method: 'PATCH', body: JSON.stringify({ id, label }) }),
     closeHostTerminal: (terminalId: string) =>

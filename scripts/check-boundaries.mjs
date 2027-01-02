@@ -10,7 +10,7 @@
  * ## 判定口径（关键）
  * **`import type` 与纯类型的具名导入不算依赖** —— 编译期擦除，不进产物。这正是
  * `contracts` 能 `import type { AcpAgentConfig } from '@fizz/acp'` 的原因
- * （见 `packages/contracts/src/agent-api.ts` 的注释）。所以每条规则要说清是
+ * （见 `packages/contracts/src/api.ts` 的注释）。所以每条规则要说清是
  * 「连类型都禁」还是「只禁值导入」（`allowTypeOnly`）。
  *
  * 算纯类型的三条：`import type {X} from 'm'`、`import {type A, type B} from 'm'`（具名项

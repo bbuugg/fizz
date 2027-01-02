@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { defineTool as dynamicTool } from '@fizz/plugin'
-import type { ClientToolSpec } from '@fizz/contracts/agent-api'
+import type { ClientToolSpec } from '@fizz/agent'
 import type { AgentConfirmInput, AiPermissionMode } from '@fizz/contracts/types'
 import { emit, type ChatRun } from './chat-run'
 import { pendingClientTools } from './state'

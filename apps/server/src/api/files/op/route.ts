@@ -7,7 +7,7 @@
  * 这里只负责「JSON → 领域函数 → JSON」以及**冲突映射成 409**。
  * 携带 taskId + operations 的批量请求统一登记后台任务并立刻回 202，断连接不取消。
  */
-import type { FmOpInput, FmOperationTaskResult } from '@fizz/contracts/agent-api'
+import type { FmOpInput, FmOperationTaskResult } from '@fizz/workspace'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { ConflictError, runOp } from '@/lib/server/file-manager/ops'
 import { startFileOperationTask, validateFileOperationTask } from '@/lib/server/file-manager/operation-tasks'

@@ -9,7 +9,7 @@
  * 3. 单段就超容量上限时宁可不落盘（不要写爆配额把别的会话一起挤掉）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import {
   assistantConversationTitle,
   dropAssistantConversation,

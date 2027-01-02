@@ -1,6 +1,6 @@
 /** 防止撤销后重启恢复旧登录、误断其他设备或只拦截新请求而保留长连接。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LoginSession } from '@fizz/contracts/agent-api'
+import type { LoginSession } from '@fizz/workspace'
 import { LoginSessions } from './login-sessions'
 import { setClientIp } from './rate-limit'
 import { signJwt } from './auth-jwt'

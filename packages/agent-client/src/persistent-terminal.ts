@@ -1,4 +1,5 @@
-import { TERMINAL_WS_PATH, sshTerminalWsPath, type SshConnectProgress, type TerminalServerMessage } from '@fizz/contracts/agent-api'
+import { TERMINAL_WS_PATH, sshTerminalWsPath } from '@fizz/contracts/api'
+import type { SshConnectProgress, TerminalServerMessage } from '@fizz/workspace'
 import type { TerminalOpenOptions, TerminalProcess, WorkbenchSocket } from './host'
 import { createManagedSocket } from './managed-socket'
 
@@ -47,7 +48,7 @@ export function connectTerminal(o: PersistentOptions, open: (path: string) => Wo
   let boundAtOpen = false
   let writable = false
   let closed = false
-  const send = (message: import('@fizz/contracts/agent-api').TerminalClientMessage) => connection.current?.send(JSON.stringify(message))
+  const send = (message: import('@fizz/workspace').TerminalClientMessage) => connection.current?.send(JSON.stringify(message))
   const input = (chunk: string | Uint8Array) => {
     if (typeof chunk === 'string') send({ type: 'input', data: chunk })
     else connection.current?.send(chunk)

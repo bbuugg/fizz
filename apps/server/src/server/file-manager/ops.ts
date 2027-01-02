@@ -11,7 +11,7 @@
  */
 import { promises as fs } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
-import type { FmOpInput, FmOpResult } from '@fizz/contracts/agent-api'
+import type { FmOpInput, FmOpResult } from '@fizz/workspace'
 import { compressArchive } from './archive-compress'
 import type { ArchiveContext } from './archive-paths'
 import { extractArchive } from './archive'

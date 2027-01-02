@@ -13,7 +13,7 @@ import {
 import { ActionDrawer, ActionDrawerContent, ActionDrawerItem } from '@fizz/ui/action-drawer'
 import { linkKind } from '../file-browser/file-link'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
-import type { AgentFsEntry } from '@fizz/contracts/agent-api'
+import type { AgentFsEntry } from '@fizz/contracts/types'
 import type { Clipboard, MenuAction, NameDialogText } from '@fizz/agent-kit/features/files/files-panel-types'
 
 export function FilesPanelOverlays({

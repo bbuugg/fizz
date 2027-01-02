@@ -12,7 +12,7 @@
 import { randomBytes } from 'node:crypto'
 import iconv from 'iconv-lite'
 import type { Client, ClientChannel } from 'ssh2'
-import type { SshConnectProgress } from '@fizz/contracts/agent-api'
+import type { SshConnectProgress } from '@fizz/workspace'
 import type { SshCharset } from '@fizz/contracts/types'
 import type { ResolvedSshHost } from '@fizz/workspace'
 import { appLog, startTerminalTranscript, type TerminalTranscript } from '@fizz/workspace'

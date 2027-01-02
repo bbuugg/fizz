@@ -28,13 +28,7 @@
  * 自己那一下点成功了。
  */
 import { randomUUID } from 'node:crypto'
-import type {
-  BackgroundTaskDetail,
-  BackgroundTaskLogLevel,
-  BackgroundTaskLogLine,
-  BackgroundTaskStatus,
-  BackgroundTaskView
-} from '@fizz/contracts/agent-api'
+import type { BackgroundTaskDetail, BackgroundTaskLogLevel, BackgroundTaskLogLine, BackgroundTaskStatus, BackgroundTaskView } from '@fizz/agent'
 import { cleanLogLine } from '@fizz/tools'
 import { appLog } from '@fizz/workspace'
 import { emitServerEvent } from './state'

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { LoginSession, LoginSessionsResult, RevokeLoginInput } from '@fizz/contracts/agent-api'
+import type { LoginSession, LoginSessionsResult, RevokeLoginInput } from '@fizz/workspace'
 import type { LoginSessionStore } from '@fizz/workspace'
 import { signJwt, tokenTtlSec, verifyJwt } from './auth-jwt'
 import { clientIpOf } from './rate-limit'

@@ -9,7 +9,7 @@
  * （右对齐），也不改变行内布局宽度，分支 / 模型那一格不会跟着跳。
  */
 import type { CSSProperties } from 'react'
-import type { AcpAgentView } from '@fizz/contracts/agent-api'
+import type { AcpAgentView } from '@fizz/acp'
 import { AcpAgentIcon } from '@fizz/agent-kit/shared/components/AcpAgentIcon'
 import { IconTip } from '@fizz/agent-kit/shared/components/IconTip'
 import { useT } from '@fizz/agent-kit/shared/lib/language'

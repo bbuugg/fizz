@@ -9,7 +9,7 @@ import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/sha
 import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../storage";
 import { localSessionOf, updateLocalSession } from '../session-index';
 import type { ConvInternals } from "../internals/context";
-import type { ConversationTargetInput } from '@fizz/contracts';
+import type { ConversationTargetInput } from '@fizz/workspace';
 import type { ConversationSlice, DraftAcpState, ScopedSettings } from "../types";
 import { activeTabKey } from '@fizz/agent-kit/shared/lib/panel-store';
 import { draftAcpPermissionMode } from '@fizz/agent-kit/shared/lib/permission';

@@ -12,7 +12,7 @@ import { notifyWorkspaceFsChanged } from '@fizz/agent-kit/shared/lib/fs-changed'
 import { getAgentHostOrNull } from '@fizz/agent-client/host'
 import { ApiError } from '@fizz/agent-client/api'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { FsContentSearchResult, FsListResult, FsSearchResult } from '@fizz/contracts/agent-api'
+import type { FsContentSearchResult, FsListResult, FsSearchResult } from '@fizz/workspace'
 
 /**
  * 文件面板的**数据来源**抽象。

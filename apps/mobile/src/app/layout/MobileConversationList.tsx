@@ -29,8 +29,8 @@ import {
   SlidersHorizontal,
   Trash2
 } from 'lucide-react'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
-import type { ConversationSummary } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { ConversationSummary } from '@fizz/workspace'
 import { useAppContext } from '@fizz/agent-kit/shared/hooks/use-app-context'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { cn } from '@fizz/agent-kit/shared/lib/utils'

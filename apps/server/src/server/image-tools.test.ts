@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceTool } from '@fizz/plugin'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
-import { UPLOAD_MAX_BYTES } from '@fizz/contracts/agent-api'
+import { UPLOAD_MAX_BYTES } from '@fizz/contracts/api'
 import { imageExtension, imageTools, readWorkspaceImage } from './image-tools'
 
 const mocks = vi.hoisted(() => ({ write: vi.fn(), session: vi.fn() }))

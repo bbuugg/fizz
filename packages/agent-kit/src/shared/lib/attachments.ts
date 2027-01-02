@@ -5,7 +5,7 @@
  * 真正的上传在 `lib/api.ts` 的 `uploadFile`（desktop 走 IPC 桥、web 走 XHR 带进度），
  * 这里只管「哪些文件能传」与「附件列表条目长什么样」。
  */
-import { UPLOAD_MAX_BYTES, normalizeUploadMediaType } from '@fizz/contracts/agent-api'
+import { UPLOAD_MAX_BYTES, normalizeUploadMediaType } from '@fizz/contracts/api'
 import type { AgentMessagePart, UploadFileRef } from '@fizz/contracts/types'
 
 /** 输入框附件区的一条待发送附件（与 ainav 的 ChatAttachment 同形状） */

@@ -4,7 +4,7 @@
  * 绝对路径必须保留目录层级，不能用假文件名当基准，否则 `../` 在解析时会被吞掉。
  */
 import { describe, expect, it } from 'vitest'
-import type { FmEntry } from '@fizz/contracts/agent-api'
+import type { FmEntry } from '@fizz/workspace'
 import { htmlPreviewTargetFor } from './fm-html-preview'
 import { resolveAssetPath } from '@fizz/agent-kit/features/files/html-preview-assets'
 

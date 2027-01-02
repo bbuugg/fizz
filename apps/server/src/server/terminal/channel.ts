@@ -18,11 +18,7 @@
 import type { Duplex } from 'node:stream'
 import type { IncomingMessage } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
-import {
-  type SshConnectProgress,
-  type TerminalClientMessage,
-  type TerminalServerMessage
-} from '@fizz/contracts/agent-api'
+import type { SshConnectProgress, TerminalClientMessage, TerminalServerMessage } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 import { attachSocketHeartbeat, rejectSocket } from '../lib/ws'
 import { verifyWsToken } from '../auth'

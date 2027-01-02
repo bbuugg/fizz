@@ -10,7 +10,7 @@
  *    宿主按子进程实例 `ownerToken` 分组记账，子进程 `stop()` / 退出时整体清理。
  */
 import type { Server as NetServer } from 'node:net'
-import type { PluginListeningServiceInfo } from '@fizz/contracts/agent-api'
+import type { PluginListeningServiceInfo } from './api-types'
 import {
   currentPluginListenOrigin,
   observeTcpListen,

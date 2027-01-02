@@ -11,7 +11,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { mentionDirOf } from '@fizz/agent-kit/shared/lib/file-mentions'
 import { FileTypeIcon } from '@fizz/agent-kit/features/files/FileTreeRow'
 import { fileNameHighlightIndices } from '@fizz/agent-kit/features/files/file-name-search'
-import type { FsSearchHit, FsSearchResult } from '@fizz/contracts/agent-api'
+import type { FsSearchHit, FsSearchResult } from '@fizz/workspace'
 
 function highlightName(name: string, query: string): ReactNode {
   const indices = fileNameHighlightIndices(name, query)

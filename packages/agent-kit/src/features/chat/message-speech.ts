@@ -55,7 +55,7 @@ export function markdownToSpeechText(input: string): string {
 }
 
 /** 消息朗读只取可见正文，不把思考、工具参数或结果读出来。 */
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import { TTS_NONE_PROVIDER_ID } from '@fizz/contracts'
 import { plainTextOfComposer } from '@fizz/agent-kit/shared/lib/composer-doc'
 

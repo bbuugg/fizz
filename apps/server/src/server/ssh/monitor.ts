@@ -28,12 +28,7 @@
  * 注册表放到 `globalThis`，确保不同模块实例也能找到同一批 SSH 连接。
  */
 import type { Client } from 'ssh2'
-import type {
-  HostMetrics,
-  HostMetricsSample,
-  HostMetricsSnapshot,
-  HostMonitorUnsupportedReason
-} from '@fizz/contracts/agent-api'
+import type { HostMetrics, HostMetricsSample, HostMetricsSnapshot, HostMonitorUnsupportedReason } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 import { connectWithJumps, hostKeyRejectionOf, type ConnectedChain } from './connect'
 import { findSessionTrustedHostKey } from './host-key-gate'

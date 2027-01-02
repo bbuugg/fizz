@@ -1,6 +1,6 @@
 /** 防回归：标题只读已有摘要、无需等待正文；补充正文时标题优先且每个会话最多一条。 */
 import { describe, expect, it } from 'vitest'
-import type { ConversationSearchHit, ConversationSummary } from '@fizz/contracts/agent-api'
+import type { ConversationSearchHit, ConversationSummary } from '@fizz/workspace'
 import { conversationTitleHits, mergeConversationSearchHits } from './conversation-search'
 
 const summaries = [

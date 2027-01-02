@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { AgentConversation, ConversationHistoryResult } from '@fizz/contracts/agent-api'
+import type { AgentConversation } from '@fizz/contracts/types'
+import type { ConversationHistoryResult } from '@fizz/workspace'
 
 const PAGE_SIZE = 40
 

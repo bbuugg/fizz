@@ -10,14 +10,10 @@ import { existsSync, promises as fs } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import type {
-  AgentWorkspace,
-  FsDirEntry,
-  FsDirsResult,
-  WorktreeInput,
-  WorktreeScanEntry
-} from '@fizz/contracts/agent-api'
-import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
+import type { FsDirEntry, FsDirsResult } from '@fizz/workspace'
+import type { WorktreeInput, WorktreeScanEntry } from '@fizz/git'
+import { WORKTREE_IDENTIFIER_RE } from '@fizz/contracts/api'
 import { agentBrowserSessionId } from '@fizz/contracts'
 import { isRemoteWorkspace } from '@fizz/contracts/types'
 import { browserSessions } from '@fizz/tools'

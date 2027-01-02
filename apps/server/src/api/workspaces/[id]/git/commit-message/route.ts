@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { cleanCommitSubject, commitSubjectInstructions, generateGitCommitMessage } from '@fizz/agent'
 import { abortAcpTurn, runAcpAgent } from '@fizz/acp'
-import type { GitCommitMessageInput, GitCommitMessageResult } from '@fizz/contracts/agent-api'
+import type { GitCommitMessageInput, GitCommitMessageResult } from '@fizz/git'
 import { withModelApiStyle } from '@fizz/contracts/types'
 import { stagedContext } from '@fizz/git'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'

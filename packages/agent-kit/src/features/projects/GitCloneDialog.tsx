@@ -31,7 +31,7 @@ import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { Input } from '@fizz/ui/input'
 import { useDirectoryPicker } from '@fizz/agent-kit/shared/hooks/use-directory-picker'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 
 /** 与服务端 `repoNameFromUrl` 同源的目录名推导（预览用；真值以服务端为准） */
 function repoNameFromUrl(url: string): string {

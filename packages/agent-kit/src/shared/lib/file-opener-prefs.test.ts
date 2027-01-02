@@ -1,6 +1,6 @@
 /** 防回归：显式默认优先于插件 priority；临时选择不落盘；失效打开器不残留。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PluginFileOpenerView } from '@fizz/contracts/agent-api'
+import type { PluginFileOpenerView } from '@fizz/plugin'
 import { findFileOpener, setFileOpeners } from './file-openers'
 import { getFileOpenerDefaults, setDefaultFileOpener } from './file-opener-prefs'
 vi.mock('./prefs-sync', () => ({ writePref: (key: string, value: string) => localStorage.setItem(key, value) }))

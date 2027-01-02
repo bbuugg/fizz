@@ -6,7 +6,7 @@
  *
  * 只读 + 清理，两条都不会打断正在跑的活。
  */
-import type { BackgroundTasksResult } from '@fizz/contracts/agent-api'
+import type { BackgroundTasksResult } from '@fizz/agent'
 import { clearFinishedBackgroundTasks, listBackgroundTasks } from '@/lib/server/background-tasks'
 
 export async function GET() {

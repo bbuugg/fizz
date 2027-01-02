@@ -88,8 +88,8 @@ import type {
   AcpAuthMethod,
   AcpProtocolVersion
 } from '@fizz/acp'
-import type { AcpAgentView, AcpProcessInfo, DetectedAcpAgent } from '@fizz/contracts/agent-api'
-import { acpAgentKey } from '@fizz/contracts/agent-api'
+import type { AcpAgentView, AcpProcessInfo, DetectedAcpAgent } from '@fizz/acp'
+import { acpAgentKey } from '@fizz/contracts/api'
 
 /** 上次检测时间的展示（坏时间戳不显示，别让配置里的一颗脏值把整行搞崩） */
 function formatCheckedAt(ts: number): string {

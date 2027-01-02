@@ -21,8 +21,9 @@
  * 统一时间线的 reset / 全量历史按稳定 id 合并，不能套用旧 ACP 回放的同角色覆盖规则。
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { AgentChatMessage, ConversationHistoryResult } from '@fizz/contracts/agent-api'
-import { assistantSliceId } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
+import type { ConversationHistoryResult } from '@fizz/workspace'
+import { assistantSliceId } from '@fizz/contracts/api'
 import { createConversationSlice } from '../index'
 import { emptySlice } from '../state'
 import type { ConvSlice } from '../types'

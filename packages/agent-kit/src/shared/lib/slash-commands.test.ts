@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLanguage } from '@fizz/i18n'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
-import type { PluginCommandView } from '@fizz/contracts/agent-api'
+import type { PluginCommandView } from '@fizz/plugin'
 import { builtinSlashCommands, resolveSlashDispatch, type SlashCommandContext } from './slash-commands'
 import { setPluginCommands } from './plugin-commands'
 

@@ -15,7 +15,7 @@
  * 4. `openExternal` 优先走 `chrome.tabs.create`：侧栏里 `window.open` 会弹一个**独立小窗**
  *    （而且没有地址栏），用户想「在新标签页里看这个链接」的意图会落空。
  */
-import type { AiPermissionMode } from '@fizz/contracts/agent-api'
+import type { AiPermissionMode } from '@fizz/contracts/types'
 import type { Connection } from '@fizz/agent-client/api'
 import { getServerBaseOverride, type AgentHost } from '@fizz/agent-client/host'
 import { loadRemoteConnection, saveRemoteConnection } from './runtime/remote-connection'

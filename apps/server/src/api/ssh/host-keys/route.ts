@@ -6,7 +6,7 @@
  *
  * 指纹是公钥派生数据、明文；撤销信任即删除对应条目。
  */
-import type { TrustedHostKeyInput } from '@fizz/contracts/agent-api'
+import type { TrustedHostKeyInput } from '@fizz/workspace'
 import { domain, rejectedHostKeys } from '@/lib/server/state'
 import { hostIdentity } from '@/lib/server/ssh/host-key'
 import { forgetSessionHostKey } from '@/lib/server/ssh/host-key-gate'

@@ -1,6 +1,6 @@
 /** URL 下载只有一份服务端任务；复用后台清单轮询，刷新后只接回仍在运行的任务。 */
 import { t } from '@fizz/i18n'
-import type { BackgroundTaskView } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskView } from '@fizz/agent'
 import { dirOf, nameOf } from '@fizz/agent-kit/features/file-browser/paths'
 import { useAgentStore } from '../stores/agent-store'
 import { directoryChanged } from './jobs'

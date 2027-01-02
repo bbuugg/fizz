@@ -1,7 +1,7 @@
 /** 单用户 TOTP。校验、消费、持久化之间没有 await，避免并发请求重复消费同一份凭据。 */
 import { createHash, randomBytes } from 'node:crypto'
 import { Secret, TOTP } from 'otpauth'
-import type { TotpAction, TotpResult } from '@fizz/contracts/agent-api'
+import type { TotpAction, TotpResult } from '@fizz/workspace'
 import type { AuthFactor, AuthFactorState, AuthFactorStore } from '@fizz/workspace'
 import { createRateLimiter } from './rate-limit'
 

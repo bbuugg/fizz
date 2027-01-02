@@ -2,7 +2,7 @@
 import * as yauzl from 'yauzl'
 import iconv from 'iconv-lite'
 import type { Readable } from 'node:stream'
-import type { FmArchiveEntry } from '@fizz/contracts/agent-api'
+import type { FmArchiveEntry } from '@fizz/workspace'
 import { archivePath, MAX_ARCHIVE_ENTRIES, type ArchiveContext } from './archive-paths'
 
 export type ArchiveVisitor = (entry: FmArchiveEntry, content: () => Promise<Readable>) => Promise<void>

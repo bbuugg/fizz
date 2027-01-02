@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import { Check, RefreshCw } from 'lucide-react'
-import type { SshConnectProgress, SshConnectStage } from '@fizz/contracts/agent-api'
+import type { SshConnectProgress, SshConnectStage } from '@fizz/workspace'
 
 /** 建连阶段文案（进度卡片顶部那句） */
 const CONNECT_STAGE_TEXT: Record<SshConnectStage, string> = {

@@ -17,8 +17,8 @@
  * ⚠️ 客户端断开连接**不再**杀克隆(上一版会):关标签页不该等于放弃一个跑了十分钟的克隆,
  * 它现在的身份就是后台任务,回来还能在状态栏里看见。要停就显式取消。
  */
-import type { WorkspaceCloneInput, WorkspaceCloneResult } from '@fizz/contracts/agent-api'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { WorkspaceCloneInput, WorkspaceCloneResult } from '@fizz/workspace'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 import { maskRepoUrl } from '@fizz/git'
 import { createProject, prepareGitClone, projectError } from '@/lib/server/projects'
 import { startBackgroundTask } from '@/lib/server/background-tasks'

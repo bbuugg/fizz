@@ -25,6 +25,7 @@ import { buildHandoff } from './handoff-context';
 import { ACP_COLLABORATION_INSTRUCTIONS } from './collaboration';
 import { AcpContextUsageGuard } from './context-usage-guard';
 import { acpLog } from './log';
+import type { AcpProcessInfo } from './api-types';
 import type {
   AcpConfigOptionState,
   AcpModesState,
@@ -1410,23 +1411,6 @@ export function disposeAcpSessions(): void {
     acpIdleTimer = null;
   }
   for (const key of [...sessions.keys()]) teardown(key);
-}
-
-/** 当前常驻的 ACP 进程快照（诊断 / `GET /api/acp/sessions` 用） */
-export interface AcpProcessInfo {
-  agentId: string;
-  conversationId: string;
-  pid: number | null;
-  /** agent 侧会话 id；还没建立会话时为 null */
-  sessionId: string | null;
-  /** 有一轮正在跑（空闲回收会跳过它） */
-  running: boolean;
-  /** 进程还活着（没退出 / 没被 kill） */
-  alive: boolean;
-  /** 距最近一次活动过了多久（毫秒） */
-  idleMs: number;
-  /** 这个进程从建立到现在多久（毫秒） */
-  uptimeMs: number;
 }
 
 /**

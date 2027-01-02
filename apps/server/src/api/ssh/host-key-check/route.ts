@@ -4,7 +4,7 @@
  *
  * 与 /api/chat/confirm 同款「答复上来」的反向通道，但不依赖任何 ChatRun。
  */
-import type { HostKeyCheckReplyInput } from '@fizz/contracts/agent-api'
+import type { HostKeyCheckReplyInput } from '@fizz/workspace'
 import { resolveHostKeyCheck } from '@/lib/server/ssh/host-key-gate'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

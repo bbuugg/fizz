@@ -6,7 +6,7 @@
  *
  * 幂等：任务不存在 / 已结束都回 200 + 最新清单。
  */
-import type { BackgroundTasksResult } from '@fizz/contracts/agent-api'
+import type { BackgroundTasksResult } from '@fizz/agent'
 import { detachBackgroundTask, listBackgroundTasks } from '@/lib/server/background-tasks'
 
 export async function POST(

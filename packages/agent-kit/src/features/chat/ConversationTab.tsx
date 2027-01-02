@@ -61,11 +61,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type {
-  CliAgentCatalogEntry,
-  TerminalAgentStatus,
-  TerminalSessionSummary
-} from '@fizz/contracts/agent-api'
+import type { CliAgentCatalogEntry, TerminalAgentStatus } from '@fizz/contracts'
+import type { TerminalSessionSummary } from '@fizz/workspace'
 import {
   Box,
   Bot,

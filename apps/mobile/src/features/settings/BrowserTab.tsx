@@ -38,7 +38,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Cookie, Download, Globe, Loader2, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { BrowserProfileUsage, BrowserRuntimeResult } from '@fizz/contracts'
+import type { BrowserProfileUsage } from '@fizz/contracts'
+import type { BrowserRuntimeResult } from '@fizz/tools'
 import { Button } from '@fizz/ui/button'
 import {
   AlertDialog,

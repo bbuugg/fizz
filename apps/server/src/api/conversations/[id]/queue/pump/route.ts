@@ -1,4 +1,4 @@
-import type { ConversationQueuePumpInput } from '@fizz/contracts/agent-api'
+import type { ConversationQueuePumpInput } from '@fizz/workspace'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { pumpConversationQueue } from '@/lib/server/chat-turn'
 

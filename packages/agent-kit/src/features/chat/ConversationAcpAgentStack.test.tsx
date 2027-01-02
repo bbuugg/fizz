@@ -8,7 +8,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@fizz/ui/tooltip'
-import type { AcpAgentView } from '@fizz/contracts/agent-api'
+import type { AcpAgentView } from '@fizz/acp'
 import { ConversationAcpAgentStack } from './ConversationAcpAgentStack'
 
 vi.mock('@fizz/agent-kit/shared/lib/language', () => ({

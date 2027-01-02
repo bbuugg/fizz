@@ -17,7 +17,7 @@ import {
   listTerminalHistory,
   removeTerminalHistory
 } from '@/lib/server/terminal/history'
-import type { TerminalHistoryData } from '@fizz/contracts/agent-api'
+import type { TerminalHistoryData } from '@fizz/workspace'
 
 async function respond(workspaceId: string): Promise<Response> {
   const workspace = domain.getWorkspace(workspaceId)

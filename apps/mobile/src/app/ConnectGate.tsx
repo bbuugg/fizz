@@ -51,7 +51,7 @@ import logoSrc from '@fizz/agent-kit/shared/assets/logo.png'
 import { useErrorToast } from '@fizz/agent-kit/shared/hooks/use-error-toast'
 import { useCaptcha } from '@fizz/agent-kit/shared/components/captcha'
 import { TotpLogin, type LoginChallenge } from '@fizz/agent-kit/shared/components/TotpLogin'
-import type { LoginResult } from '@fizz/contracts/agent-api'
+import type { LoginResult } from '@fizz/workspace'
 import {
   createApi,
   normalizeServerBase,

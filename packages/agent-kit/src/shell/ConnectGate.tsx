@@ -40,7 +40,7 @@ import { useErrorToast } from '@fizz/agent-kit/shared/hooks/use-error-toast'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { useCaptcha } from '@fizz/agent-kit/shared/components/captcha'
 import { TotpLogin, type LoginChallenge } from '@fizz/agent-kit/shared/components/TotpLogin'
-import type { LoginResult } from '@fizz/contracts/agent-api'
+import type { LoginResult } from '@fizz/workspace'
 import { resolveServerUrl, type Connection } from '@fizz/agent-client/api'
 // 服务端地址只认 `setServerBase()` 那一份覆盖（各端 `main.tsx` 在 render 之前注入）：
 // 不自己读 env / localStorage，也不读某个宿主的 `loadConnection` —— 各端 localStorage

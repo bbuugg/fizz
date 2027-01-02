@@ -1,7 +1,7 @@
 /** 防止新文档无法下载、返回错误 MIME，或以同源 HTML 方式打开用户上传的文本。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GET, HEAD } from './route'
-import { UPLOAD_EXT_BY_MIME } from '@fizz/contracts/agent-api'
+import { UPLOAD_EXT_BY_MIME } from '@fizz/contracts/api'
 
 const mocks = vi.hoisted(() => ({ stat: vi.fn(), mediaResponse: vi.fn() }))
 vi.mock('node:fs', () => ({ promises: { stat: mocks.stat } }))

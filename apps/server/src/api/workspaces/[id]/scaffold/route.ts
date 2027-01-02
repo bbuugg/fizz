@@ -4,7 +4,7 @@
  * 逻辑在 `lib/server/scaffold.ts`，这里只做「解析 body → 调领域 → 转响应」。
  * 斜线命令 `/create-skill` 已移除，目前没有界面入口（这条路由作为服务端能力保留）。
  */
-import type { FsScaffoldInput } from '@fizz/contracts/agent-api'
+import type { FsScaffoldInput } from '@fizz/workspace'
 import { scaffoldFile, ScaffoldError } from '@/lib/server/scaffold'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

@@ -14,7 +14,7 @@
  * 过滤交给调用方（两处搜索字段口径不同：筛选面板只按名字 / 路径，下拉还认主机名），
  * 这里只负责把 `workspaces` 原样画出来。
  */
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 import { Folder, Settings2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {

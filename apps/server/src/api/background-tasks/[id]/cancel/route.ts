@@ -6,7 +6,7 @@
  *
  * 幂等：任务已结束 / 不存在都回 200 + 最新清单，不当错误（取消是用户的正常操作）。
  */
-import type { BackgroundTasksResult } from '@fizz/contracts/agent-api'
+import type { BackgroundTasksResult } from '@fizz/agent'
 import { cancelBackgroundTask, listBackgroundTasks } from '@/lib/server/background-tasks'
 
 export async function POST(

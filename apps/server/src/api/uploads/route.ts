@@ -1,5 +1,6 @@
 /** 对话附件统一使用 JSON + base64 上传到内置存储，不支持 URL 或插件上传源。 */
-import { normalizeUploadMediaType, UPLOAD_MAX_BYTES, type UploadInput } from '@fizz/contracts/agent-api'
+import { normalizeUploadMediaType, UPLOAD_MAX_BYTES } from '@fizz/contracts/api'
+import type { UploadInput } from '@fizz/workspace'
 import { jsonError } from '@/app/api/_lib/auth'
 import { resolveUploadAdapter } from '@/lib/server/upload/index'
 import { documentWarnings, extractDocumentText } from '@/lib/server/upload/documents'

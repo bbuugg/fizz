@@ -1,26 +1,27 @@
 /** Pi 负责模型请求、步骤调度与上下文策略；Fizz 保留配置、权限、安全边界和持久化。
  * 整轮共用一个内存会话，由 Pi 原生重试与插话队列推进，绝不发现 ~/.pi、项目扩展或 Pi 自带的本地工具。
  */
-import { assistantSliceId } from '@fizz/contracts/agent-api'
+import { assistantSliceId } from '@fizz/contracts/api'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { pluginsSafeMode } from '@fizz/plugin/loader'
 import type { Message } from '@earendil-works/pi-ai'
-import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, InMemoryCredentialStore, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
+import { createAssistantMessageEventStream, getCurrentSystemMessage, getSystemMessageText, type SimpleStreamOptions, type TranscriptContext, type AssistantMessage, type ToolCall } from '@earendil-works/pi-ai'
 import {
-  type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, ModelRuntime, SettingsManager,
+  type AgentSession, createAgentSession, createExtensionRuntime, DefaultResourceLoader, SettingsManager,
   type ExtensionFactory, type LoadExtensionsResult, type ResourceLoader, type ToolDefinition
 } from '@earendil-works/pi-coding-agent'
 import type { AgentStreamEvent, AiModelConfig } from '@fizz/contracts/types'
-import { piContextMeasurement, piHistory, type PiSessionState } from './pi-history'
+import { piCompactionPolicy, piContextMeasurement, piHistory, type PiSessionState } from './pi-history'
 import { installedPiExtensions } from './pi-extensions'
 import { piTransport } from './pi-transport'
+import { sharedPiRuntime } from './pi-runtime'
 import { currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
 import { limitToolConcurrency, type AgentEngine, type AgentEngineOptions, type AgentEngineResult } from './engine'
 import { guardStream, LoopGuard } from './loop-guard'
-import { compactionSummaryMessage, isConversationUserMessage, toToolOutput } from './model-messages'
+import { compactionSummaryMessage, isConversationUserMessage, projectedNativeSource, toToolOutput } from './model-messages'
 import { estimateMessagesTokens } from './context'
 import { withoutLoopHint } from './step-context'
 import { interruptibleStream } from './stream-lifecycle'
@@ -43,29 +44,39 @@ interface PiOptions extends AgentEngineOptions {
 
 type SavedCompaction = NonNullable<Parameters<ReturnType<typeof piHistory>['finish']>[0]>
 
-export async function resources(system: string, factories?: readonly ExtensionFactory[], extensionDir?: string): Promise<ResourceLoader> {
+const HOST_EXTENSION_PATH = '<inline:fizz-host>'
+
+/** 除宿主工具扩展外是否还有可信扩展（决定系统提示词是否走 Pi 默认 sections）。 */
+export function hasUserExtensions(loader: ResourceLoader): boolean {
+  return loader.getExtensions().extensions.some(ext => ext.path !== HOST_EXTENSION_PATH)
+}
+
+export async function resources(system: string, factories?: readonly ExtensionFactory[], extensionDir?: string,
+  host?: ExtensionFactory): Promise<ResourceLoader> {
   let extensions: LoadExtensionsResult = { extensions: [], errors: [], runtime: createExtensionRuntime() }
   const safe = pluginsSafeMode()
   const paths = !safe && extensionDir ? await installedPiExtensions(extensionDir) : []
-  if (!safe && (factories?.length || paths.length)) {
+  const userFactories = safe ? [] : (factories ?? [])
+  const extensionFactories = [
+    ...userFactories,
+    ...(host ? [{ name: 'fizz-host', factory: host }] : [])
+  ]
+  if (extensionFactories.length || paths.length) {
     // 仅加载宿主显式传入的代码。使用不存在的隔离路径，不把工作区或 ~/.pi 当作包源。
     const root = join(tmpdir(), `fizz-pi-${randomUUID()}`)
     const loader = new DefaultResourceLoader({
       cwd: root, agentDir: root, settingsManager: SettingsManager.inMemory(),
-      // 固定 Fizz 基础提示词，不让 SDK 把服务进程 cwd 和内部 provider 名追加到远端工作区。
       additionalExtensionPaths: paths,
-      extensionFactories: [{ name: 'fizz-base', factory: pi => {
-        pi.on('before_agent_start', () => ({ systemPrompt: system }))
-      } }, ...(factories ?? [])],
+      extensionFactories,
       noExtensions: true, noContextFiles: true,
       noSkills: true, noPromptTemplates: true, noThemes: true
     })
     extensions = await loader.loadProjectTrustExtensions()
     if (extensions.errors.length) throw new Error(extensions.errors.map(e => `${e.path}: ${e.error}`).join('; '))
-    // SDK 先加载磁盘再加载内联工厂。宿主基础提示必须排第一，不能覆盖扩展修改。
-    const base = extensions.extensions.findIndex(ext => ext.path === '<inline:fizz-base>')
-    if (base > 0) extensions.extensions.unshift(...extensions.extensions.splice(base, 1))
-    if (extensions.extensions.some(ext => ext.tools.size)) throw new Error('Pi: tools must be registered through Fizz')
+    // 宿主工具经 Pi 扩展注册；其余可信扩展不能绕过 Fizz 自行注册工具。
+    if (extensions.extensions.some(ext => ext.path !== HOST_EXTENSION_PATH && ext.tools.size)) {
+      throw new Error('Pi: tools must be registered through Fizz')
+    }
   }
   return {
     getExtensions: () => extensions,
@@ -73,7 +84,8 @@ export async function resources(system: string, factories?: readonly ExtensionFa
     getPrompts: () => ({ prompts: [], diagnostics: [] }),
     getThemes: () => ({ themes: [], diagnostics: [] }),
     getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => extensions.extensions.length ? system : undefined,
+    // 系统提示词统一由 transformContext 按 Pi 原生 sections 组装（含受信任扩展的强制覆盖）。
+    getSystemPrompt: () => undefined,
     getSystemPromptSource: () => undefined,
     getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [],
     extendResources: () => {}, reload: async () => {}
@@ -113,7 +125,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     let started = 0
     let timings: StepTiming['tools'] = []
     let activeTools = new Set<string>()
-    let runtime: ModelRuntime | undefined
     let forceFinal = false
     let compatibleSystem = opts.system
     const outputs = new Map<string, { raw: unknown; content: unknown }>()
@@ -126,9 +137,14 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     // 扩展在 turn_end / agent_before_settle 写回的压缩要折回 Fizz 的持久消息。
     const fizzIndex = new WeakMap<object, number>()
     const fizzByToolCall = new Map<string, number>()
+    // 已持久化的原生条目 id → 模型消息下标（模型消息与 Pi 会话条目顺序一致）。
+    let entryFizzIndex = new Map<string, number>()
     const processedCompactions = new Set<string>()
     let compactionCheckpoint: SavedCompaction | undefined
     let promptFizzIndex: number | undefined
+    let compactionStarted = false
+    let compactionStream = false
+    let compactionStreamedText = false
     // 原始流只做重试前校验和循环截断；事件、用量与断点统一消费 Pi 会话事件。
     function request(sdkStream: AgentSession['agent']['streamFunction'],
       enabled: string[], context: TranscriptContext, hooks?: SimpleStreamOptions) {
@@ -141,14 +157,16 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
       async function generate() {
         stream.abortSignal.throwIfAborted()
-        activeTools = new Set(forceFinal ? [] : enabled.filter(name => Object.hasOwn(limited, name)))
+        activeTools = new Set(forceFinal || compactionStream ? [] : enabled.filter(name => Object.hasOwn(limited, name)))
         requestSignal.throwIfAborted()
         started = performance.now()
         timings = []
         outputs.clear()
-        const [head, ...transcript] = context.messages
-        if (head?.role !== 'system') throw new Error('Pi: context lost the system prompt')
-        const system = getSystemMessageText(head)
+        const first = context.messages[0]
+        const head = first?.role === 'system' ? first : undefined
+        const transcript = head ? context.messages.slice(1) : context.messages
+        const system = head ? getSystemMessageText(head) : ''
+        if (!head && !compactionStream) throw new Error('Pi: context lost the system prompt')
         if (!transport) throw new Error('Pi: model transport unavailable')
         send({ type: 'request-start' })
         const native = await transport.request(sdkStream, transcript, activeTools, requestSignal, system, hooks)
@@ -162,6 +180,12 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             throw error
           }
           if (part.type === 'text_delta') {
+            if (compactionStream) {
+              compactionStreamedText = true
+              if (part.delta) send({ type: 'compaction-delta', delta: part.delta })
+              bus.push(part)
+              continue
+            }
             const delta = stream.text(part.delta)
             if (delta) bus.push({ ...part, delta })
             if (stream.interrupted && guard.stop?.stopReason === 'text-loop' && !signal.aborted) {
@@ -206,17 +230,20 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
 
     try {
       signal.throwIfAborted()
-      runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null,
-        refreshOnCreate: false, allowModelNetwork: false, signal })
-      const customTools: ToolDefinition[] = []
+      const runtime = await sharedPiRuntime(opts.piModel)
+      const toolDefinitions: ToolDefinition[] = []
       for (const [name, tool] of Object.entries(limited)) {
         const execute = tool.execute
         if (!execute || /[*]/.test(name) || /^[+-]/.test(name)) throw new Error(`Pi: unsupported tool ${name}`)
-        const parameters = tool.parameters
         const description = typeof tool.description === 'function'
           ? tool.description({ context: undefined }) : tool.description
-        customTools.push({ name, label: name, description: description ?? name,
-          parameters: parameters as ToolDefinition['parameters'],
+        toolDefinitions.push({
+          name, label: tool.label ?? name, description: description ?? name,
+          ...(tool.promptSnippet !== undefined ? { promptSnippet: tool.promptSnippet } : {}),
+          ...(tool.promptGuidelines !== undefined ? { promptGuidelines: tool.promptGuidelines } : {}),
+          ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}),
+          ...(tool.executionMode !== undefined ? { executionMode: tool.executionMode } : {}),
+          parameters: tool.parameters,
           async execute(toolCallId, input, piSignal) {
             const call = calls.get(toolCallId)
             if (!call || call.name !== name || !activeTools.has(name) || call.argumentsError) throw new Error('Invalid tool call')
@@ -233,7 +260,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         })
       }
       const history = piHistory(opts.piSession, opts.piModel)
-      transport = await piTransport(runtime, opts.piModel, opts, customTools,
+      transport = await piTransport(runtime, opts.piModel, opts, toolDefinitions,
         opts.piWindow ?? 200000, opts.allowImages !== false, opts.reasoning !== false, history)
       if (!transport) throw new Error('Pi: model unavailable')
       const { model, checkpoint } = transport
@@ -245,10 +272,19 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       if (projected && projected.length === expanded.length) {
         projected.forEach((m, index) => fizzIndex.set(m as object, expanded[index]!))
       }
+      entryFizzIndex = new Map<string, number>()
+      prior.forEach((message, index) => {
+        const source = projectedNativeSource(message)
+        if (source) entryFizzIndex.set(source.entry.id, index)
+      })
       for (const entry of history.manager.getEntries()) {
         if (entry.type === 'compaction') processedCompactions.add(entry.id)
       }
-      const resourceLoader = await resources(opts.system, opts.piExtensions, opts.piSession?.extensionDir)
+      // 宿主工具经真实 Pi 扩展注册，不再走 customTools 旁路。
+      const hostExtension: ExtensionFactory = pi => {
+        for (const definition of toolDefinitions) pi.registerTool(definition)
+      }
+      const resourceLoader = await resources(opts.system, opts.piExtensions, opts.piSession?.extensionDir, hostExtension)
       const effort = opts.modelSettings?.reasoningEffort
       const thinkingLevel = effort ?? 'off'
       const unlimitedRetries = opts.maxRetries === Infinity
@@ -258,9 +294,10 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       const { session } = await createAgentSession({
         modelRuntime: runtime, model, thinkingLevel, resourceLoader,
         sessionManager: history.manager, settingsManager: SettingsManager.inMemory({
-          compaction: { enabled: false }, retry: { enabled: true, maxRetries: retryLimit,
+          compaction: { ...piCompactionPolicy(opts.piWindow ?? 200000).settings, enabled: true },
+          retry: { enabled: true, maxRetries: retryLimit,
             provider: { maxRetries: 0 } }, cacheWarming: 'off'
-        }), noTools: 'builtin', tools: customTools.map(t => t.name), customTools
+        }), noTools: 'builtin', tools: toolDefinitions.map(t => t.name)
       })
       // 通过公开的边界钩子结束循环，不再伪造一条空 assistant 来挡住下一次请求。
       const nativeFinishTurn = session.agent.finishTurn
@@ -286,13 +323,15 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           throw new Error('Pi: model selection must go through Fizz')
         }
         const enabled = session.getActiveToolNames()
-        if (opts.piSession && resourceLoader.getExtensions().extensions.length) {
+        if (opts.piSession && hasUserExtensions(resourceLoader)) {
           opts.piSession.turn = { system: compatibleSystem, tools: enabled }
         }
         return request(sdkStream, enabled, context, hooks)
       }
       if (opts.piSession) opts.piSession.active = history.manager
       const fizzIndexOfEntry = (entryId: string) => {
+        const stored = entryFizzIndex.get(entryId)
+        if (stored !== undefined) return stored
         const entry = history.manager.getEntry(entryId)
         if (!entry || entry.type !== 'message') return undefined
         const message = entry.message
@@ -302,7 +341,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
         if (message.role === 'user') return promptFizzIndex
         return undefined
       }
-      // 扩展（如轮次上限插件）在边界写回 compaction / custom_message；把摘要折回 Fizz 持久消息。
+      // Pi 原生压缩与扩展写回的 compaction 统一折回 Fizz 持久消息与展示事件。
       const applyExtensionCompactions = () => {
         for (const entry of history.manager.getBranch()) {
           if (entry.type !== 'compaction' || processedCompactions.has(entry.id)) continue
@@ -312,19 +351,35 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           if (!summary) continue
           const keptIndex = entry.firstKeptEntryId ? fizzIndexOfEntry(entry.firstKeptEntryId) : undefined
           if (keptIndex === undefined) continue
-          let anchor = keptIndex
-          while (anchor >= 0 && !(messages[anchor]?.role === 'user' && isConversationUserMessage(messages[anchor]!))) anchor -= 1
-          if (anchor < 0) continue
-          const kept = messages.slice(anchor)
+          const kept = messages.slice(keptIndex)
+          const firstKeptIsUser = messages[keptIndex]?.role === 'user' && isConversationUserMessage(messages[keptIndex]!)
           const keptUsers = kept.filter(isConversationUserMessage).length
-          const retainedFrom = opts.userMessageIds?.at(-keptUsers)
+          const usersBefore = messages.slice(0, keptIndex).filter(isConversationUserMessage).length
+          const retainedFrom = firstKeptIsUser
+            ? opts.userMessageIds?.at(-keptUsers)
+            : opts.userMessageIds?.at(usersBefore - 1)
           if (!retainedFrom) continue
-          const before = estimateMessagesTokens(messages)
+          let compactedThrough: string | undefined
+          if (!firstKeptIsUser) {
+            for (let i = keptIndex - 1; i >= 0; i--) {
+              const m = messages[i]
+              if (m?.role === 'toolResult') { compactedThrough = m.toolCallId; break }
+              if (m?.role === 'user' && isConversationUserMessage(m)) break
+            }
+          }
+          const before = entry.tokensBefore || estimateMessagesTokens(messages)
           const next = [compactionSummaryMessage(summary), ...kept]
           messages = next
-          send({ type: 'compaction-delta', delta: '', before })
-          send({ type: 'compaction-delta', delta: summary })
-          send({ type: 'compaction-end', after: estimateMessagesTokens(next), retainedFrom })
+          if (!compactionStarted) {
+            compactionStarted = true
+            send({ type: 'compaction-delta', delta: '', before })
+          }
+          if (!compactionStreamedText) send({ type: 'compaction-delta', delta: summary })
+          compactionStarted = false
+          compactionStream = false
+          compactionStreamedText = false
+          send({ type: 'compaction-end', after: estimateMessagesTokens(next), retainedFrom,
+            ...(compactedThrough ? { compactedThrough } : {}) })
           const { systemMessage: _system, ...checkpoint } = entry
           compactionCheckpoint = checkpoint as SavedCompaction
         }
@@ -339,6 +394,23 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
             send({ type: 'retry', attempt: event.attempt,
               maxRetries: unlimitedRetries || !Number.isFinite(event.maxAttempts) ? null : event.maxAttempts,
               message: event.errorMessage, ...(result.steps ? { resume: true } : {}) })
+          }
+          if (event.type === 'compaction_start') {
+            compactionStarted = true
+            compactionStream = true
+            compactionStreamedText = false
+            send({ type: 'compaction-delta', delta: '', before: estimateMessagesTokens(messages) })
+          }
+          if (event.type === 'compaction_end') {
+            if (event.aborted || !event.result) {
+              if (compactionStarted) send({ type: 'compaction-abort' })
+              compactionStarted = false
+              compactionStream = false
+              compactionStreamedText = false
+            } else {
+              compactionStream = false
+              applyExtensionCompactions()
+            }
           }
           if (event.type === 'message_update') {
             const part = event.assistantMessageEvent
@@ -418,13 +490,11 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           result.contextMeasurement = { messages, usage: result.lastStepUsage, toolMessages }
           previousStep = { durationMs: performance.now() - started, tools: timings }
         })
-        if (resourceLoader.getExtensions().extensions.length) {
-          await session.bindExtensions({})
-          if (opts.piSession) opts.piSession.runner = session.extensionRunner
-        }
+        await session.bindExtensions({})
+        if (opts.piSession && hasUserExtensions(resourceLoader)) opts.piSession.runner = session.extensionRunner
         // 在 SDK 的上下文阶段同步 Fizz 断点。原生 transformContext、convertToLlm 各自只跑一次，
         // 插话、压缩及末步限制先于扩展，扩展改写不覆盖持久历史。
-        const restored = continuing && resourceLoader.getExtensions().extensions.length ? opts.piSession?.turn : undefined
+        const restored = continuing && hasUserExtensions(resourceLoader) ? opts.piSession?.turn : undefined
         if (restored) session.setActiveToolsByName(session.getActiveToolNames().filter(name => restored.tools.includes(name)))
         const sdkTransform = session.agent.transformContext
         const runner = session.extensionRunner
@@ -441,9 +511,15 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
           }
           const clean = withoutLoopHint(messages)
           const current = transport?.project(clean)
-          const sections = getCurrentSystemMessage(branch)?.sections
-          compatibleSystem = resourceLoader.getExtensions().extensions.length ? restored?.system ?? session.systemPrompt
-            : [sections?.preamble, sections?.rules, opts.system].filter(Boolean).join('\n\n')
+          const currentSystem = getCurrentSystemMessage(branch)
+          const currentSections = currentSystem?.sections
+          if (restored) compatibleSystem = restored.system
+          else if (currentSections) {
+            const rendered = getSystemMessageText({ role: 'system', content: '', sections: currentSections, timestamp: 0 })
+            compatibleSystem = session.systemPrompt && session.systemPrompt !== rendered
+              ? session.systemPrompt
+              : [currentSections.preamble, currentSections.rules, opts.system].filter(Boolean).join('\n\n')
+          } else compatibleSystem = session.systemPrompt || opts.system
           const system = { role: 'system' as const, content: compatibleSystem, timestamp: 0 }
           const nativeContext = current && piContextMeasurement([system, ...history.requestContext(current, clean)])
           const piTokens = nativeContext?.tokens
@@ -502,8 +578,6 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
     } catch (error) {
       result.error = error
-    } finally {
-      await runtime?.dispose()
     }
     if (stream.abortSignal.aborted) {
       result.finishReason = signal.aborted ? 'aborted' : 'stop'

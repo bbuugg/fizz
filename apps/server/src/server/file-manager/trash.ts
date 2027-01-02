@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { FmTrashItem } from '@fizz/contracts/agent-api'
+import type { FmTrashItem } from '@fizz/workspace'
 import { localLinkMetadata } from './links'
 import { baseNameOf, isInsideTrash, trashRoot } from './paths'
 

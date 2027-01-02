@@ -1,7 +1,7 @@
 /** 侧栏第三行：已有 Git 信息优先，否则显示会话自己的模型，再回落到助手身份；绝不借用全局默认。 */
 import { findModelEntry } from "@fizz/contracts/types";
 import type { AiModelConfig } from "@fizz/contracts/types";
-import type { ConversationSummary } from "@fizz/contracts/agent-api";
+import type { ConversationSummary } from "@fizz/workspace";
 import type { GitLineInfo } from "./workspace-git-line";
 
 type ConversationTarget = Pick<ConversationSummary, "backend" | "configId" | "modelId">;

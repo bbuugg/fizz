@@ -5,7 +5,7 @@
  * - `__all__`：全部日志；
  * - `__errors__`：「错误」分组，聚合所有命名空间里 level === 'error' 的条目。
  */
-import type { AppLogEntry } from '@fizz/contracts/agent-api'
+import type { AppLogEntry } from '@fizz/workspace'
 
 export const LOG_ALL_SCOPE = '__all__'
 export const LOG_ERRORS_SCOPE = '__errors__'

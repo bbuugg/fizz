@@ -24,11 +24,7 @@
  * - **少算了每核细分 / 温度 / Top 进程**：远端要么得再跑命令、要么 `/proc` 里没有；
  * - **网络速率过滤了容器 / 网桥虚拟网卡**（见 `VIRTUAL_IFACE_RE` 的说明）。
  */
-import type {
-  HostDiskUsage,
-  HostMetricsSnapshot,
-  HostMonitorUnsupportedReason
-} from '@fizz/contracts/agent-api'
+import type { HostDiskUsage, HostMetricsSnapshot, HostMonitorUnsupportedReason } from '@fizz/workspace'
 
 /** 采集间隔（毫秒）缺省值：与前端缺省轮询节奏对齐 */
 export const DEFAULT_INTERVAL_MS = 2_000

@@ -24,7 +24,7 @@ export type {
 } from './model-messages'
 import { buildAgentTools, type AgentPermissionMode, type AgentToolOptions } from '@fizz/tools'
 import { buildSkillsPromptSection, type AgentSkill } from '@fizz/skills'
-import { DEFAULT_MAX_STEPS } from '@fizz/contracts/agent-api'
+import { DEFAULT_MAX_STEPS } from '@fizz/contracts/api'
 
 /**
  * Agent 单轮对话的最大工具步数（**缺省值**，调用方可用 `RunAgentOptions.maxSteps` 覆盖）。

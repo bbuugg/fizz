@@ -19,7 +19,7 @@
  * 两处必须保持等价（否则「直播合并」与「重连回放合并」会产出不同的 parts）。只合并
  * **相邻且同类型同目标**的 delta，帧的顺序与语义都不变。
  */
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 
 /** 一次合批最多攒多久（ms）。~16ms ≈ 一帧，把渲染压到 ≤60 次/秒 */
 const FLUSH_MS = 16

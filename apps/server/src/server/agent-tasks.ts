@@ -5,7 +5,7 @@
  * 放在独立文件里是为了让 chat-turn 保持只做接线；容器链路不注入它（保持无桥接回退）。
  */
 import type { AgentTaskBridge, SubagentTaskHandle } from '@fizz/agent'
-import type { CommandDetachResult } from '@fizz/contracts/agent-api'
+import type { CommandDetachResult } from '@fizz/agent'
 import { stripAnsi, type AdoptCommandRequest } from '@fizz/tools'
 import {
   DEFAULT_BACKGROUND_HARD_TIMEOUT_MS,

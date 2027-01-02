@@ -19,7 +19,7 @@
  * ⚠️ 与其他 `useSyncExternalStore` 单例（`activity-state` / `mobile-sidebar`）不同，这里
  * **不落盘**：日志是服务端的事实，本地缓存一份到 localStorage 只会在跨端时显示陈旧数据。
  */
-import type { AppLogEntry, AppLogFrame, AppLogNamespace } from '@fizz/contracts/agent-api'
+import type { AppLogEntry, AppLogFrame, AppLogNamespace } from '@fizz/workspace'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { useAgentStore } from '@fizz/agent-kit/shared/lib/stores/agent-store'
 

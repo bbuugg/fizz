@@ -1,7 +1,7 @@
 /** 防回归：调用绑定原终端，停止/超时撤销等待，重复帧不能再次执行写入。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentApi } from '@fizz/agent-client/api'
-import type { ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame } from '@fizz/agent'
 
 const terminal = vi.hoisted(() => ({
   callTerminalTool: vi.fn(),

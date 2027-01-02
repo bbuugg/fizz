@@ -18,7 +18,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { AgentChatMessage, AgentConfirmInput, AiPermissionMode, QueuedMessage } from '@fizz/contracts/types'
-import type { ChatRunSummary, ChatStreamFrame } from '@fizz/contracts/agent-api'
+import type { ChatRunSummary, ChatStreamFrame } from '@fizz/agent'
 import { abortAcpTurn } from '@fizz/acp'
 import { emitTrace, hasTraceSubscribers } from '@fizz/plugin'
 import { chatRuns } from './state'

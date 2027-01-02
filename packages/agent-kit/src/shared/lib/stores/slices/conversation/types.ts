@@ -2,18 +2,9 @@
  * 对话 slice 的类型真源：每会话的「对话现场」（`ConvSlice`）、草稿 ACP 档位，
  * 以及整块 `ConversationSlice`（store 上暴露的字段与方法签名）。纯类型，运行时零成本。
  */
-import type {
-  AgentBackend,
-  AgentChatMessage,
-  AgentConfirmRequest,
-  AgentConversation,
-  AiPermissionMode,
-  AiReasoningEffort,
-  AskFollowupRequest,
-  ChatStreamFrame,
-  ConversationHistoryResult,
-  UploadFileRef,
-} from "@fizz/contracts/agent-api";
+import type { AgentBackend, AgentChatMessage, AgentConfirmRequest, AgentConversation, AiPermissionMode, AiReasoningEffort, AskFollowupRequest, UploadFileRef } from "@fizz/contracts/types"
+import type { ChatStreamFrame } from "@fizz/agent"
+import type { ConversationHistoryResult } from "@fizz/workspace";
 import type {
   AcpConfigOptionState,
   AcpModesState,

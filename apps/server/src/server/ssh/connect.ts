@@ -20,7 +20,7 @@
  */
 import type { Duplex } from 'node:stream'
 import { Client, type ConnectConfig } from 'ssh2'
-import type { SshConnectStage } from '@fizz/contracts/agent-api'
+import type { SshConnectStage } from '@fizz/workspace'
 import type { ResolvedSshHost } from '@fizz/workspace'
 import { appLog } from '@fizz/workspace'
 import { domain } from '../state'
@@ -50,7 +50,7 @@ const HANDSHAKE_BUFFER_MS = 20_000
 const UNKNOWN_HOST_READY_TIMEOUT_MS = HOST_KEY_PROMPT_TIMEOUT_MS + HANDSHAKE_BUFFER_MS
 
 /**
- * 连接阶段真源在 `@fizz/contracts/agent-api`（渲染端也用同一套枚举）。
+ * 连接阶段真源在 `@fizz/workspace` 的 API DTO（渲染端也用同一套枚举）。
  * `resolving → handshake → authenticating` 由本模块上报；`opening-shell` / `ready`
  * 由 `session.ts` 在打开 shell 前 / shell 流建立后补上（见 `SshConnectStage`）。
  */

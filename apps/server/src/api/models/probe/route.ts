@@ -1,4 +1,4 @@
-import type { UpstreamModelsInput } from '@fizz/contracts/agent-api'
+import type { UpstreamModelsInput } from '@fizz/workspace'
 import { probeModelsFromUpstream } from '@/lib/server/model-probe'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 

@@ -13,10 +13,8 @@
  * 其余 `'a'` 追加，且首片会建好父目录前先校验父目录存在）。
  */
 import { promises as fs } from 'node:fs'
-import {
-  FS_UPLOAD_CHUNK_BYTES,
-  type FsUploadChunkInput
-} from '@fizz/contracts/agent-api'
+import { FS_UPLOAD_CHUNK_BYTES } from '@fizz/contracts/api'
+import type { FsUploadChunkInput } from '@fizz/workspace'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { domain } from '@/lib/server/state'
 import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'

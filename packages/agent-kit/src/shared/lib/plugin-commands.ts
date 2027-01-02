@@ -4,7 +4,7 @@
  * 单独成零重依赖模块：斜线命令纯逻辑 / 单测可以直接同步读取，不必把插件前端运行时
  * （React / UI 原语 / Monaco）拖进 Node 测试环境。
  */
-import type { PluginCommandView } from '@fizz/contracts/agent-api'
+import type { PluginCommandView } from '@fizz/plugin'
 
 let commands: PluginCommandView[] = []
 const listeners = new Set<() => void>()

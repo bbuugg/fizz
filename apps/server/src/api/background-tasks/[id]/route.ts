@@ -8,7 +8,7 @@
  * DELETE 不碰任何磁盘产物；仍在跑的任务回 409 —— 让它「消失」而不打断进程会很误导
  * （活还在跑，界面上却什么都没了），要停请走 cancel。
  */
-import type { BackgroundTaskDetail, BackgroundTasksResult } from '@fizz/contracts/agent-api'
+import type { BackgroundTaskDetail, BackgroundTasksResult } from '@fizz/agent'
 import {
   dismissBackgroundTask,
   getBackgroundTaskDetail,

@@ -1,7 +1,7 @@
 /** 登录记录独立存放，不参与配置导出。文件中不存 JWT。 */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { LoginSession } from '@fizz/contracts/agent-api'
+import type { LoginSession } from './api-types'
 
 export class LoginSessionStore {
   private readonly file: string

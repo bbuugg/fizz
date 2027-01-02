@@ -16,11 +16,8 @@
  */
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
-import {
-  FM_UPLOAD_INLINE_MAX_BYTES,
-  type FmOpResult,
-  type FmUploadInput
-} from '@fizz/contracts/agent-api'
+import { FM_UPLOAD_INLINE_MAX_BYTES } from '@fizz/contracts/api'
+import type { FmOpResult, FmUploadInput } from '@fizz/workspace'
 import { describeError, jsonError, parseJsonBody } from '@/app/api/_lib/auth'
 import { assertEntryName, normalizeTarget } from '@/lib/server/file-manager/paths'
 

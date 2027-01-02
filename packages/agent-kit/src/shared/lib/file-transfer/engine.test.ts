@@ -30,7 +30,7 @@ vi.mock('@fizz/agent-kit/shared/lib/stores/agent-store', () => ({
   useAgentStore: { getState: () => mocks.state }
 }))
 
-import { SFTP_CHUNK_BYTES } from '@fizz/contracts/agent-api'
+import { SFTP_CHUNK_BYTES } from '@fizz/contracts/api'
 import {
   cancelTransfer,
   runDownload,

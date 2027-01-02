@@ -1,5 +1,5 @@
 /** Broker client-tool frames to the terminal that started the assistant request. */
-import type { ChatStreamFrame, ClientToolSpec } from '@fizz/contracts/agent-api'
+import type { ChatStreamFrame, ClientToolSpec } from '@fizz/agent'
 import type { AgentApi } from '@fizz/agent-client/api'
 import { callTerminalTool, listTerminalToolSpecs } from '@fizz/agent-kit/shared/lib/terminal/terminal-mcp'
 

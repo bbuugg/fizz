@@ -9,7 +9,7 @@ import { Image as ImageIcon, Loader2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@fizz/ui/button'
 import { Label } from '@fizz/ui/label'
-import type { AgentWorkspace } from '@fizz/contracts/agent-api'
+import type { AgentWorkspace } from '@fizz/contracts/types'
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 

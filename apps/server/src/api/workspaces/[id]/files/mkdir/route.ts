@@ -8,7 +8,7 @@
  *
  * 已存在同名目录返回 409 —— 文件树的「新建文件夹」不该静默复用一个已有目录。
  */
-import type { FsWorkspaceMkdirInput } from '@fizz/contracts/agent-api'
+import type { FsWorkspaceMkdirInput } from '@fizz/workspace'
 import { domain } from '@/lib/server/state'
 import { reservedSegment, workspaceFilesBackend } from '@/lib/workspace-files'
 import { invalidateWorkspaceFileIndex } from '@/lib/workspace-file-index'

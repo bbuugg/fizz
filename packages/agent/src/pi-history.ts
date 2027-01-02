@@ -4,7 +4,7 @@ import type { Message } from '@earendil-works/pi-ai'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { calculateContextTokens, convertToLlm, DEFAULT_COMPACTION_SETTINGS, estimateTokens, shouldCompact, SessionManager, type AgentSession, type ExtensionRunner, type FileEntry } from '@earendil-works/pi-coding-agent'
 import type { AgentChatMessage } from '@fizz/contracts/types'
-import { NATIVE_HISTORY, type NativeHistory, type NativeTurnHistory } from '@fizz/contracts'
+import { NATIVE_HISTORY, type NativeHistory, type NativeSessionFile, type NativeTurnHistory } from '@fizz/contracts'
 import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
 import { bindNativeSource, projectedNativeSource, projectedSummary } from './model-messages'
 
@@ -71,6 +71,8 @@ export interface PiSessionState {
   extensionDir?: string
   id?: string
   history: AgentChatMessage[]
+  /** 扁平 Pi 会话快照（v2 history.json 的 session）；有它时直接加载原生会话，不再从消息分桶重建。 */
+  session?: NativeSessionFile
   pending?: NativeTurnHistory
   assistantMessageId?: string
   /** 插话切片改变当前 owner，但外层重试仍从同一个永久回复 ID 派生。 */
@@ -109,6 +111,26 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
   const custom = records.flatMap(r => r.custom).filter(validCustom)
   let manager = SessionManager.inMemory(undefined, state?.id ? { id: session } : undefined)
   let initial = 0
+  /** 已从扁平 Pi 会话条目直接加载：seed() 不再按 Fizz 消息重建。 */
+  let preloaded = false
+  const storedEntries = state?.session?.entries
+  if (Array.isArray(storedEntries) && storedEntries.length > 0) {
+    const header = manager.getHeader()!
+    const normalized: FileEntry[] = [header]
+    const seen = new Set<string>()
+    let parentId: string | null = null
+    for (const raw of storedEntries) {
+      if (!raw || typeof raw !== 'object') continue
+      const entry = raw as Entry
+      const id = typeof entry.id === 'string' && entry.id && !seen.has(entry.id) ? entry.id : randomUUID()
+      seen.add(id)
+      normalized.push({ ...entry, id, parentId } as Entry)
+      parentId = id
+    }
+    manager = SessionManager.inMemory(undefined, { id: session }, normalized)
+    initial = manager.getEntries().length
+    preloaded = true
+  }
   function bucket(id = owner): NativeHistory {
     return pending[id] ??= { session, endpoint, messages: [], custom: [] }
   }
@@ -168,6 +190,7 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
       return [...current.slice(0, last), ...extra, ...current.slice(last)]
     },
     seed(messages: Message[], projected: Message[]) {
+      if (preloaded) return
       const summary = messages.length && projectedSummary(messages[0]!)
       const previous = summary && records.map(r => r.compaction as Extract<Entry, { type: 'compaction' }> | undefined).findLast(c => c?.summary === summary)
       let first: string | undefined

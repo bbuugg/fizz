@@ -1,7 +1,7 @@
 /** AI 消息手动朗读：与设置页共用全局播放队列；会话级断点由 manual-read-aloud 保存。 */
 import { useEffect, useSyncExternalStore } from 'react'
 import { Loader2, Square, Volume2 } from 'lucide-react'
-import type { AgentChatMessage } from '@fizz/contracts/agent-api'
+import type { AgentChatMessage } from '@fizz/contracts/types'
 import { ttsPlayback } from '@fizz/agent-client/tts'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import { usePreference } from '@fizz/agent-kit/shared/lib/speech-prefs'

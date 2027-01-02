@@ -5,7 +5,7 @@
  * 正则输入框。本地走随包 ripgrep，远端工作区走 ssh 上的 `rg --json`，忽略规则由
  * backend 自己施加（与 Agent 的 grep 工具同一个底层）。
  */
-import type { FsContentSearchResult } from '@fizz/contracts/agent-api'
+import type { FsContentSearchResult } from '@fizz/workspace'
 import type { WorkspaceBackend } from '@fizz/contracts/workspace'
 
 /** 一次搜索最多返回的命中**行数**（不是文件数） */
