@@ -2,3 +2,5 @@
 plugins/**/client.js text eol=lf
 plugins/**/client.manifest.json text eol=lf
 plugins/**/client-chunks/*.js text eol=lf
+# 容器入口脚本由 Linux 的 /bin/sh 直接执行，CRLF 会让 shebang 失效
+*.sh text eol=lf
