@@ -1864,9 +1864,6 @@ var init_quote_pointer = __esmMin((() => {
 function object(value) {
 	return !!value && typeof value === "object" && !Array.isArray(value);
 }
-function nativeSessionOf(messages) {
-	return messages[NATIVE_SESSION];
-}
 function withNativeSession(messages, session) {
 	if (session) Object.defineProperty(messages, NATIVE_SESSION, {
 		value: session,
@@ -2145,6 +2142,18 @@ function bindNativeSource(message, history, entry) {
 		history,
 		entry
 	});
+}
+/** 领域消息的稳定 Pi 条目 ID：同一条时间线消息在每轮重建时得到同一 ID，压缩锚点不失效。 */
+function domainEntryId(owner) {
+	return `fizz-domain:${owner.messageId ?? `#${owner.historyIndex}`}:${owner.ordinal}`;
+}
+/** 模型消息对应的 Pi 会话条目 ID：原生记录沿用已落盘 ID，其余消息用稳定派生 ID。 */
+function projectedEntryId(message, index) {
+	const source = sources.get(message);
+	if (source) return source.entry.id;
+	const owner = owners.get(message);
+	if (owner) return domainEntryId(owner);
+	return `fizz-local:${index}`;
 }
 function compactionSummaryMessage(text) {
 	const message = {
@@ -2581,10 +2590,20 @@ async function toModelMessageGroups(history, opts) {
 		}
 		flush();
 	}
+	for (let i = 0; i < history.length; i++) {
+		const messageId = history[i].id;
+		groups[i].forEach((message, ordinal) => {
+			owners.set(message, {
+				...typeof messageId === "string" && messageId ? { messageId } : {},
+				historyIndex: i,
+				ordinal
+			});
+		});
+	}
 	if (compactSummary !== void 0) groups[firstIndex].unshift(compactionSummaryMessage(compactSummary));
 	return groups;
 }
-var COMPACTION_MARKER, sources, projectedNativeSource, summaries, projectedSummary, MAX_STRUCTURED_OUTPUT_CHARS, MAX_INLINE_TOTAL_BYTES, MAX_ATTACHMENT_TEXT_CHARS;
+var COMPACTION_MARKER, sources, projectedNativeSource, owners, summaries, projectedSummary, MAX_STRUCTURED_OUTPUT_CHARS, MAX_INLINE_TOTAL_BYTES, MAX_ATTACHMENT_TEXT_CHARS;
 var init_model_messages = __esmMin((() => {
 	init_quote_pointer();
 	init_native_history();
@@ -2593,6 +2612,7 @@ var init_model_messages = __esmMin((() => {
 	COMPACTION_MARKER = "[Compacted conversation history]";
 	sources = /* @__PURE__ */ new WeakMap();
 	projectedNativeSource = (message) => sources.get(message);
+	owners = /* @__PURE__ */ new WeakMap();
 	summaries = /* @__PURE__ */ new WeakMap();
 	projectedSummary = (message) => summaries.get(message);
 	MAX_STRUCTURED_OUTPUT_CHARS = 8e3;
@@ -13249,29 +13269,6 @@ function piHistory(state, config) {
 	const custom = records.flatMap((r) => r.custom).filter(validCustom);
 	let manager = SessionManager.inMemory(void 0, state?.id ? { id: session } : void 0);
 	let initial = 0;
-	/** 已从扁平 Pi 会话条目直接加载：seed() 不再按 Fizz 消息重建。 */
-	let preloaded = false;
-	const storedEntries = state?.session?.entries;
-	if (Array.isArray(storedEntries) && storedEntries.length > 0) {
-		const normalized = [manager.getHeader()];
-		const seen = /* @__PURE__ */ new Set();
-		let parentId = null;
-		for (const raw of storedEntries) {
-			if (!raw || typeof raw !== "object") continue;
-			const entry = raw;
-			const id = typeof entry.id === "string" && entry.id && !seen.has(entry.id) ? entry.id : randomUUID();
-			seen.add(id);
-			normalized.push({
-				...entry,
-				id,
-				parentId
-			});
-			parentId = id;
-		}
-		manager = SessionManager.inMemory(void 0, { id: session }, normalized);
-		initial = manager.getEntries().length;
-		preloaded = true;
-	}
 	function bucket(id = owner) {
 		return pending[id] ??= {
 			session,
@@ -13342,7 +13339,7 @@ function piHistory(state, config) {
 			const projection = manager.buildSessionProjection().messages;
 			const extra = convertToLlm(projection.filter((m) => m.role === "custom"));
 			const summary = messages.length && projectedSummary(messages[0]);
-			const checkpoint = summary && projection.find((m) => m.role === "compactionSummary" && m.summary === summary);
+			const checkpoint = summary && projection.find((m) => m.role === "compactionSummary" && m.summary.trim() === summary);
 			const current = checkpoint ? [...convertToLlm([checkpoint]), ...input.slice(1)] : input;
 			if (!extra.length) return current;
 			const last = current.at(-1)?.role === "user" ? current.length - 1 : current.length;
@@ -13353,15 +13350,15 @@ function piHistory(state, config) {
 			];
 		},
 		seed(messages, projected) {
-			if (preloaded) return;
-			const summary = messages.length && projectedSummary(messages[0]);
-			const previous = summary && records.map((r) => r.compaction).findLast((c) => c?.summary === summary);
-			let first;
-			let parentId = null;
+			const summary = messages.length ? projectedSummary(messages[0]) : void 0;
+			const previous = summary ? records.map((r) => r.compaction).findLast((c) => c?.summary?.trim() === summary) : void 0;
 			const entries = [manager.getHeader()];
+			let parentId = null;
+			let first;
 			const used = /* @__PURE__ */ new Set();
 			const append = (entry) => {
-				const id = used.has(entry.id) ? randomUUID() : entry.id;
+				const preferred = typeof entry.id === "string" && entry.id ? entry.id : "";
+				const id = preferred && !used.has(preferred) ? preferred : randomUUID();
 				entries.push({
 					...entry,
 					id,
@@ -13375,19 +13372,32 @@ function piHistory(state, config) {
 				const m = projected[i];
 				const id = append({
 					type: "message",
-					id: projectedNativeSource(messages[i])?.entry.id ?? randomUUID(),
+					id: projectedEntryId(messages[i], i),
 					parentId,
 					timestamp: new Date(Number.isFinite(m.timestamp) ? m.timestamp : 0).toISOString(),
 					message: m
 				});
 				first ??= id;
 			}
-			manager = SessionManager.inMemory(void 0, { id: session }, entries);
-			if (summary) manager.appendCompaction(summary, first ?? null, previous ? previous.tokensBefore : 0, previous ? previous.details : void 0, previous ? previous.fromHook : void 0, previous ? previous.usage : void 0);
-			const checkpoint = summary ? records.findLastIndex((r) => r.compaction?.summary === summary) : -1;
+			if (summary) {
+				const id = previous?.id && !used.has(previous.id) ? previous.id : randomUUID();
+				append({
+					type: "compaction",
+					id,
+					parentId,
+					timestamp: previous?.timestamp ?? (/* @__PURE__ */ new Date()).toISOString(),
+					summary,
+					firstKeptEntryId: first ?? id,
+					tokensBefore: previous?.tokensBefore ?? 0,
+					...previous?.details !== void 0 ? { details: previous.details } : {},
+					...previous?.fromHook !== void 0 ? { fromHook: previous.fromHook } : {},
+					...previous?.usage !== void 0 ? { usage: previous.usage } : {}
+				});
+			}
+			const checkpoint = summary ? records.findLastIndex((r) => r.compaction?.summary?.trim() === summary) : -1;
 			const retained = new Set(checkpoint < 0 ? custom : records.slice(checkpoint).flatMap((r) => r.custom).filter(validCustom));
-			for (const entry of custom) if (entry.type === "custom") manager.appendCustomEntry(entry.customType, entry.data);
-			else if (entry.type === "custom_message" && retained.has(entry)) manager.appendCustomMessageEntry(entry.customType, entry.content, entry.display, entry.details);
+			for (const entry of custom) if (entry.type === "custom" || entry.type === "custom_message" && retained.has(entry)) append(entry);
+			manager = SessionManager.inMemory(void 0, { id: session }, entries);
 			initial = manager.getEntries().length;
 		},
 		bindRequest(messages) {
@@ -13998,8 +14008,7 @@ function runPiEngine(opts) {
 			if (projected && projected.length === expanded.length) projected.forEach((m, index) => fizzIndex.set(m, expanded[index]));
 			entryFizzIndex = /* @__PURE__ */ new Map();
 			prior.forEach((message, index) => {
-				const source = projectedNativeSource(message);
-				if (source) entryFizzIndex.set(source.entry.id, index);
+				entryFizzIndex.set(projectedEntryId(message, index), index);
 			});
 			for (const entry of history.manager.getEntries()) if (entry.type === "compaction") processedCompactions.add(entry.id);
 			const hostExtension = (pi) => {
@@ -15507,7 +15516,6 @@ If tasks are still running, this call waits for at most 1 minute total (not 1 mi
 // packages/agent/src/agent.ts
 init_context$1();
 init_src$1();
-init_native_history();
 init_step_context();
 init_pi_engine();
 init_engine();
@@ -15844,7 +15852,6 @@ async function runAgentInternal(opts, callContext) {
 	const piSession = {
 		id: opts.traceTarget?.conversationId,
 		history: opts.history,
-		...nativeSessionOf(opts.history) ? { session: nativeSessionOf(opts.history) } : {},
 		onSave: opts.onNativeHistory,
 		assistantMessageId: opts.assistantMessageId,
 		extensionDir: opts.piExtensionDir

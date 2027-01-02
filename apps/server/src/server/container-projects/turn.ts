@@ -32,7 +32,7 @@ import { scheduleConversationWake } from '../conversation-notices'
 import { createConfirmGate, DEFAULT_CONFIRM_TIMEOUT_MS } from '../confirm-gate'
 import { createFollowupGate } from '../followup-gate'
 import { createRun, emit, finishRun, type ChatRun } from '../chat-run'
-import { errorPart, excerptOf, foldEventIntoParts } from '../agent-parts'
+import { excerptOf, foldEventIntoParts } from '../agent-parts'
 import { scheduleConversationTitle } from '../conversation-title'
 import {
   beginTurnUserMessage,
@@ -369,7 +369,7 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
    */
   const { userMessage, title: autoTitle, conversationTitle } = beginTurnUserMessage(input, conversation)
   const rejectTurn = (status: 400 | 404 | 500, message: string): StartTurnResult => {
-    persistAssistantMessage(conversation.id, [errorPart(message)], undefined, input.assistantMessageId)
+    // 错误通过 HTTP 响应交给客户端弹 toast，不再落成 `⚠️ ` 助手消息（会永久留在消息列表最下）。
     return { ok: false, status, message }
   }
 
@@ -781,7 +781,9 @@ export async function startContainerTurn(input: ChatRequest): Promise<StartTurnR
       const message = describeError(err).message
       console.error('[server] 容器里这一轮失败：', err)
       appLog.error('container', '容器里这一轮失败', errorDetail(err))
-      persistAssistantMessage(conversation.id, [errorPart(message)], undefined, input.assistantMessageId)
+      // 错误只发 SSE 事件（客户端转成 toast），不写成 `⚠️ ` 文本 part 落盘；
+      // 已生成的部分内容照常保存，避免刷新后整轮消失。
+      persistAssistantMessage(conversation.id, assistantParts, undefined, input.assistantMessageId)
       emit(run, { type: 'event', requestId, event: { type: 'error', message } })
       runError = message
       settleTurn('error')

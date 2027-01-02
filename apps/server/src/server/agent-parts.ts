@@ -6,17 +6,6 @@
 import type { AgentChatMessage, AgentMessagePart } from '@fizz/workspace/message-types'
 import type { AgentStreamEvent } from '@fizz/agent/types'
 import { appendPartDelta, foldToolResult, foldCompactionEvent, mergeAcpToolContent, preserveCompactionSummary } from '@fizz/workspace/message-parts'
-import { ERROR_TEXT_PREFIX } from '@fizz/workspace/message-types'
-
-/**
- * 错误占位的文本 part（`⚠️ ` 前缀，渲染成醒目的一段）。
- *
- * 前缀与前端 `shared/lib/parts.ts` 共用 contracts 里那个常量：客户端靠它把这段文本认成
- * 「错误」并挂上「重新加载」按钮（历史里只有纯文本，没有独立 part 类型可认）。
- */
-export function errorPart(message: string): AgentMessagePart {
-  return { type: 'text', text: `${ERROR_TEXT_PREFIX}${message}` }
-}
 
 /** 助手正文的摘要:取第一段文本(截断)当通知正文 */
 export function excerptOf(parts: AgentChatMessage['parts'], max = 120): string | undefined {
@@ -154,7 +143,9 @@ export function foldEventIntoParts(parts: AgentMessagePart[], event: AgentStream
       }
     }
   } else if (event.type === 'error') {
-    parts.push(errorPart(event.message))
+    // 错误只作为 SSE 事件下发（前端转成全局 toast），不再落成 `⚠️ ` 文本 part：
+    // 落盘会让它永久留在消息列表最下、刷新后仍在，还会被当成助手正文进模型上下文。
+    return
   } else if (event.type === 'retry') {
     // 重试有两种,对已累积内容的影响不同:
     // - 整轮重来:丢掉失败尝试已累积的全部输出(避免正文重复);

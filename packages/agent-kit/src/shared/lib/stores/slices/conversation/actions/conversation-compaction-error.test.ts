@@ -48,6 +48,8 @@ describe('手动压缩错误提示', () => {
     await actions.compactConversation('conv-1')
 
     expect(conversationSlice.streaming).toBe(false)
+    // 失败 / 中止后占位消息必须被摘掉：否则增量合并会把空占位一直留在消息列表最下面
+    expect(conversationSlice.messages).toEqual([])
     if (result === 'success') {
       expect(order).toEqual(['reload'])
       expect(state.setError).not.toHaveBeenCalled()

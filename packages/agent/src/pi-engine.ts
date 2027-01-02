@@ -22,7 +22,7 @@ import { sharedPiRuntime } from './pi-runtime'
 import { currentPluginCallContext, withPluginCallContext, type StepTiming } from '@fizz/plugin'
 import { limitToolConcurrency, type AgentEngine, type AgentEngineOptions, type AgentEngineResult } from './engine'
 import { guardStream, LoopGuard } from './loop-guard'
-import { compactionSummaryMessage, isConversationUserMessage, projectedNativeSource, toToolOutput } from './model-messages'
+import { compactionSummaryMessage, isConversationUserMessage, projectedEntryId, toToolOutput } from './model-messages'
 import { estimateMessagesTokens } from './context'
 import { withoutLoopHint } from './step-context'
 import { interruptibleStream } from './stream-lifecycle'
@@ -138,7 +138,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
     // 扩展在 turn_end / agent_before_settle 写回的压缩要折回 Fizz 的持久消息。
     const fizzIndex = new WeakMap<object, number>()
     const fizzByToolCall = new Map<string, number>()
-    // 已持久化的原生条目 id → 模型消息下标（模型消息与 Pi 会话条目顺序一致）。
+    // 模型投影条目 id → 模型消息下标（投影与 Pi 会话条目一一对应，含 ACP 等非原生轮次）。
     let entryFizzIndex = new Map<string, number>()
     const processedCompactions = new Set<string>()
     let compactionCheckpoint: SavedCompaction | undefined
@@ -275,8 +275,7 @@ export function runPiEngine(opts: PiOptions): AgentEngine {
       }
       entryFizzIndex = new Map<string, number>()
       prior.forEach((message, index) => {
-        const source = projectedNativeSource(message)
-        if (source) entryFizzIndex.set(source.entry.id, index)
+        entryFizzIndex.set(projectedEntryId(message, index), index)
       })
       for (const entry of history.manager.getEntries()) {
         if (entry.type === 'compaction') processedCompactions.add(entry.id)

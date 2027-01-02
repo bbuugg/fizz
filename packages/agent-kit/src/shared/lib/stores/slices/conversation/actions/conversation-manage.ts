@@ -4,7 +4,7 @@
  */
 import { emptyDraftSettings } from '../state';
 import type { AgentChatMessage } from "@fizz/workspace/message-types";
-import { applyEvent } from "@fizz/agent-kit/shared/lib/parts";
+import { applyEvent, isBlankPart } from "@fizz/agent-kit/shared/lib/parts";
 import { errorMessage, nextLocalId } from "@fizz/agent-kit/shared/lib/stores/shared";
 import { saveActiveWorkspaceId, saveActiveConversationId, saveQueue } from "../storage";
 import { localSessionOf, updateLocalSession } from '../session-index';
@@ -433,11 +433,17 @@ export function createConversationManageActions(
         request: { id: "", controller, assistantId },
       }));
       let compactionError: string | null = null;
+      let completed = false;
       try {
         await api.streamCompact(conversationId, assistantId, (frame) => {
           const event = frame.type === "event" ? frame.event : undefined;
           if (!event) return;
-          if (event.type === "error") compactionError = event.message;
+          if (event.type === "error") {
+            // 错误只在流结束后交给全局 toast（见下面 `setError`），不折进占位消息
+            compactionError = event.message;
+            return;
+          }
+          if (event.type === "compaction-end") completed = true;
           writeSlice(conversationId, (s) => ({
             ...s,
             messages: s.messages.map((m) =>
@@ -470,8 +476,21 @@ export function createConversationManageActions(
           s.request?.controller === controller ? { ...s, streaming: false, request: null } : s,
         );
         await get().reloadConversation(conversationId);
+        /**
+         * 压缩失败 / 中止时服务端没有这条占位消息：增量合并（`appendHistory`）在服务端
+         * 无新增消息时会把本地列表原样返回，空占位会一直挂在消息列表最下面（之前那条
+         * 「⚠️ 未能压缩上下文，已保留原始历史。」就是这么留下来的）。这里显式摘掉它。
+         */
+        if (!completed) {
+          writeSlice(conversationId, (s) => ({
+            ...s,
+            messages: s.messages.filter(
+              (m) => m.id !== assistantId || m.parts.some((part) => !isBlankPart(part)),
+            ),
+          }));
+        }
       }
-      // 流里的错误先挂在临时占位消息上，会随上面的权威历史刷新移除；刷新结束后再交给全局常驻 toast。
+      // 失败原因在权威历史刷新后交给全局 toast，不再留在消息列表里。
       if (compactionError) get().setError(compactionError);
     },
     deleteMessage: async (messageId, scope) => {

@@ -6,9 +6,10 @@ import { z } from 'zod'
 import type { AgentStreamEvent } from './types'
 import type { AiModelConfig } from '@fizz/workspace/model-settings'
 import { runPiEngine } from './pi-engine'
-import { NATIVE_HISTORY } from '@fizz/workspace/native-history'
+import { NATIVE_HISTORY, buildNativeSession, withNativeSession, type NativeHistory } from '@fizz/workspace/native-history'
+import type { AgentChatMessage } from '@fizz/workspace/message-types'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
-import { compactionSummaryMessage, toModelMessageGroups } from './model-messages'
+import { compactionSummaryMessage, modelUserMessageIds, toModelMessageGroups } from './model-messages'
 import { compactContext } from './compaction'
 
 const fetchMock = vi.hoisted(() => vi.fn<typeof fetch>())
@@ -735,5 +736,85 @@ describe('Pi native transport', () => {
     expect(String(fetchMock.mock.calls[1][1]?.body)).toContain('RECOVERED')
     expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u1' }))
     expect(events.some(e => e.type === 'error')).toBe(false)
+  })
+
+  it('maps an extension compaction anchor on an ACP domain entry back to Fizz history', async () => {
+    const { opts } = options()
+    const history: AgentChatMessage[] = [
+      { id: 'u-acp', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'acp request' }] },
+      { id: 'a-acp', role: 'assistant', createdAt: 2, agentTarget: { backend: 'acp' },
+        parts: [{ type: 'text', text: 'acp answer' }] },
+      { id: 'u-next', role: 'user', createdAt: 3, parts: [{ type: 'text', text: 'next' }] }
+    ]
+    opts.piSession = { id: 'acp-anchor', assistantMessageId: 'a-new', history }
+    const groups = await toModelMessageGroups(history)
+    opts.messages = groups.flat()
+    opts.userMessageIds = modelUserMessageIds(history, groups)
+    opts.piExtensions = [pi => {
+      pi.on('turn_end', (event, ctx) => {
+        if (event.type !== 'turn_end') return
+        const user = ctx.sessionManager.getBranch().find(entry => entry.type === 'message' && entry.message.role === 'user')
+        if (!user) return
+        return { entries: [{ type: 'compaction' as const, summary: 'domain anchor', firstKeptEntryId: user.id }] }
+      })
+    }]
+    const events: AgentStreamEvent[] = []
+    fetchMock.mockResolvedValueOnce(completion(false))
+    const engine = runPiEngine(opts)
+    for await (const event of engine.events) events.push(event)
+    expect((await engine.done).error).toBeUndefined()
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end', retainedFrom: 'u-acp' }))
+    expect((opts.piSession.pending!['a-new']!.compaction as { summary: string }).summary).toBe('domain anchor')
+  })
+
+  it('rebuilds a mixed ACP and native timeline into the Pi branch so auto-compaction sees external turns', async () => {
+    const { runAgent } = await import('./agent')
+    const nativeHistory: NativeHistory = {
+      session: 's', custom: [],
+      messages: [{
+        id: 'native-1',
+        message: {
+          role: 'assistant', timestamp: 3, api: 'openai-completions', provider: 'p', model: 'custom-model',
+          stopReason: 'stop',
+          usage: { input: 85000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 85001,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          content: [{ type: 'text', text: 'answer ' + 'x'.repeat(80000) }]
+        }
+      }]
+    }
+    const history: AgentChatMessage[] = [
+      { id: 'u-acp', role: 'user', createdAt: 1, parts: [{ type: 'text', text: 'acp earlier request' }] },
+      { id: 'a-acp', role: 'assistant', createdAt: 2, agentTarget: { backend: 'acp' },
+        parts: [{ type: 'text', text: 'ACP unique external answer' }] },
+      { id: 'a-native', role: 'assistant', createdAt: 3, [NATIVE_HISTORY]: nativeHistory,
+        parts: [{ type: 'text', text: 'native answer' }] },
+      { id: 'u-next', role: 'user', createdAt: 4, parts: [{ type: 'text', text: 'continue' }] }
+    ]
+    // 旧会话的扁平快照只含原生条目；ACP 轮次只在时间线领域消息里。
+    const attached = withNativeSession(history, buildNativeSession(history))
+    const branchEntries: Array<{ type: string; id?: string; message?: unknown }> = []
+    const summarized: string[] = []
+    const events: AgentStreamEvent[] = []
+    fetchMock.mockResolvedValueOnce(completion(false)).mockResolvedValueOnce(completion(false))
+    await runAgent({
+      scope: { kind: 'global', id: 'w1', name: 'W' }, model: options().opts.piModel!,
+      skills: [], assemble: () => ({ instructions: 'SYS' }), maxRetries: 0, onEvent: e => events.push(e),
+      contextWindow: 100000,
+      history: attached,
+      piExtensions: [pi => {
+        pi.on('session_start', (_, ctx) => { branchEntries.push(...ctx.sessionManager.getBranch()) })
+        pi.on('session_before_compact', e => {
+          summarized.push(JSON.stringify(e.preparation.messagesToSummarize))
+          summarized.push(JSON.stringify(e.preparation.turnPrefixMessages))
+        })
+      }]
+    })
+    const messages = branchEntries.filter(entry => entry.type === 'message').map(entry => entry.message)
+    expect(JSON.stringify(messages)).toContain('ACP unique external answer')
+    expect(JSON.stringify(messages)).toContain('acp earlier request')
+    expect(branchEntries).toContainEqual(expect.objectContaining({ type: 'message', id: 'native-1' }))
+    expect(summarized.join('')).toContain('ACP unique external answer')
+    expect(String(fetchMock.mock.calls[0]?.[1]?.body)).toContain('ACP unique external answer')
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-end' }))
   })
 })

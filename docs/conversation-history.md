@@ -10,7 +10,7 @@
 
 会话目录继续由 `packages/workspace` 管理。元信息与配置独立保存，`history.json` 保存版本化时间线。内置 Agent 消息的内容使用原生记录及展示引用，避免再完整保存一份相同的展示正文；ACP 消息、尚未交给 Pi 的输入与业务通知使用领域内容。
 
-这里的 `history.json` 是 **Fizz 的存储信封，不是 Pi CLI 的 JSONL 文件**。SDK 的 `SessionManager` 在进程内使用原生消息和稳定条目 ID 构建会话；Fizz 负责文件事务及资产生命周期，Pi 负责消息语义和执行。`packages/workspace` 等纯 Node 领域包不依赖 Agent SDK 运行时。
+这里的 `history.json` 是 **Fizz 的存储信封，不是 Pi CLI 的 JSONL 文件**。SDK 的 `SessionManager` 在进程内使用原生消息和稳定条目 ID 构建会话；Fizz 负责文件事务及资产生命周期，Pi 负责消息语义和执行。每轮进入 Pi 前，时间线上的原生记录与 ACP 等非原生轮次一起按模型投影重建会话分支：原生条目沿用已落盘 ID，领域消息使用按消息 ID 派生的稳定条目 ID，因此切回内置 Agent 后自动压缩、扩展读取的会话分支都包含外部 Agent 轮次。`packages/workspace` 等纯 Node 领域包不依赖 Agent SDK 运行时。
 
 原生数据只通过服务端 Symbol 绑定到时间线消息；JSON 序列化后的浏览器历史不含签名或扩展私有数据。容器使用私有 `history` 帧回传原生记录，宿主消费后落盘，不转发浏览器。
 

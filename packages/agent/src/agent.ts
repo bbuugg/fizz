@@ -44,7 +44,6 @@ import {
   type AgentPromptMode,
   type ResolveAttachment
 } from './prompt'
-import { nativeSessionOf } from '@fizz/workspace/native-history'
 import { applyStepContext } from './step-context'
 import type { StepContextInput, StepTiming } from '@fizz/plugin'
 import {
@@ -901,7 +900,6 @@ async function runAgentInternal(opts: RunAgentOptions, callContext: PluginCallCo
       : undefined
   const piSession: PiSessionState = {
     id: opts.traceTarget?.conversationId, history: opts.history,
-    ...(nativeSessionOf(opts.history) ? { session: nativeSessionOf(opts.history) } : {}),
     onSave: opts.onNativeHistory, assistantMessageId: opts.assistantMessageId, extensionDir: opts.piExtensionDir
   }
   /**

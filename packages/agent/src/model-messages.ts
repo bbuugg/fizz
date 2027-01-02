@@ -110,6 +110,30 @@ export const projectedNativeSource = (message: Message) => sources.get(message)
 export function bindNativeSource(message: Message, history: NativeHistory, entry: NativeHistoryEntry) {
   sources.set(message, { history, entry })
 }
+
+/** 每条模型消息属于哪条 Fizz 时间线消息（第几段），用于给领域消息（如 ACP 轮次）派生稳定条目 ID。 */
+export interface ProjectedOwner {
+  messageId?: string
+  historyIndex: number
+  ordinal: number
+}
+const owners = new WeakMap<Message, ProjectedOwner>()
+export const projectedMessageOwner = (message: Message) => owners.get(message)
+
+/** 领域消息的稳定 Pi 条目 ID：同一条时间线消息在每轮重建时得到同一 ID，压缩锚点不失效。 */
+export function domainEntryId(owner: ProjectedOwner): string {
+  const scope = owner.messageId ?? `#${owner.historyIndex}`
+  return `fizz-domain:${scope}:${owner.ordinal}`
+}
+
+/** 模型消息对应的 Pi 会话条目 ID：原生记录沿用已落盘 ID，其余消息用稳定派生 ID。 */
+export function projectedEntryId(message: Message, index: number): string {
+  const source = sources.get(message)
+  if (source) return source.entry.id
+  const owner = owners.get(message)
+  if (owner) return domainEntryId(owner)
+  return `fizz-local:${index}`
+}
 const summaries = new WeakMap<Message, string>()
 export const projectedSummary = (message: Message) => summaries.get(message)
 
@@ -615,6 +639,13 @@ export async function toModelMessageGroups(
       // reasoning：思考内容不回传（对模型无价值，部分 provider 还要求签名才能回传）
     }
     flush()
+  }
+  // 每条 Fizz 消息产出的模型消息按顺序绑定归属，领域消息据此获得稳定 Pi 条目 ID。
+  for (let i = 0; i < history.length; i++) {
+    const messageId = history[i]!.id
+    groups[i]!.forEach((message, ordinal) => {
+      owners.set(message, { ...(typeof messageId === 'string' && messageId ? { messageId } : {}), historyIndex: i, ordinal })
+    })
   }
   if (compactSummary !== undefined) groups[firstIndex]!.unshift(compactionSummaryMessage(compactSummary))
   return groups

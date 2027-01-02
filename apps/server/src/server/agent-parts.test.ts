@@ -141,3 +141,10 @@ it('原生重试回滚到本次请求前，保留此前文本、工具和插话�
   emit({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
   expect(parts.at(-1)).toEqual({ type: 'text', text: '成功的新回复' })
 })
+
+// 防回归：错误只下发 SSE 事件（前端 toast），不再落成 `⚠️ ` 文本 part 进入历史/模型上下文。
+it('error 事件不写入消息 parts', () => {
+  const parts: AgentMessagePart[] = [{ type: 'text', text: '已生成' }]
+  foldEventIntoParts(parts, { type: 'error', message: '未能压缩上下文，已保留原始历史。' })
+  expect(parts).toEqual([{ type: 'text', text: '已生成' }])
+})

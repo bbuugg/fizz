@@ -416,3 +416,10 @@ it('原生重试回滚到本次请求前，保留此前文本、工具和插话�
   emit({ type: 'retry', attempt: 1, maxRetries: 2, message: '503', resume: true })
   expect(parts.at(-1)).toEqual({ type: 'text', text: '成功的新回复' })
 })
+
+// 防回归：流里的 error 事件是通知（前端转 toast），不是对话内容，不得写进消息 parts。
+it('错误事件不生成 ⚠️ 文本 part（错误只走 toast）', () => {
+  let parts: AgentMessagePart[] = [{ type: 'text', text: '已生成的正文' }]
+  parts = applyEvent(parts, { type: 'error', message: '未能压缩上下文，已保留原始历史。' })
+  expect(parts).toEqual([{ type: 'text', text: '已生成的正文' }])
+})

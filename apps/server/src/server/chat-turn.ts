@@ -72,7 +72,7 @@ import { createFollowupGate, releaseFollowupsFor } from './followup-gate'
 import { createElicitationGate } from './acp-elicitation-gate'
 import { startContainerTurn } from './container-projects/turn'
 import { buildCodingAssembly } from './profiles/coding'
-import { errorPart, excerptOf, foldEventIntoParts } from './agent-parts'
+import { excerptOf, foldEventIntoParts } from './agent-parts'
 import {
   abortRun,
   createRun,
@@ -377,9 +377,8 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
   const assistantMessageId = input.assistantMessageId ?? `a-${Date.now()}`
 
   const rejectTurn = (status: 400 | 404 | 409 | 500, message: string): StartTurnResult => {
-    // 错误也落成**这一轮那条助手消息**（沿用客户端给的 id）：客户端收尾拉权威历史时
-    // 把它换成本地已渲染的那条错误，id 一致就不会重挂载
-    persistAssistantMessage(conversation.id, [errorPart(message)], undefined, assistantMessageId)
+    // 错误通过 HTTP 响应交给客户端弹 toast，不再落成 `⚠️ ` 助手消息：
+    // 落盘会让它永久留在消息列表最下（用户消息已经落过盘，保持原样即可）。
     return { ok: false, status, message }
   }
 
@@ -1424,7 +1423,9 @@ async function startTurnReserved(input: ChatRequest, host: TurnHostOptions): Pro
       const message = describeError(err).message
       console.error('[server] 对话执行失败：', err)
       appLog.error('agent', '对话执行失败', errorDetail(err))
-      persistAssistant([errorPart(message)])
+      // 错误只发 SSE 事件（客户端转成 toast），不写成 `⚠️ ` 文本 part 落盘；
+      // 已生成的部分内容照常保存，避免刷新后整轮消失。
+      persistAssistant(assistantParts)
       assistantPersisted = true
       emit(run, { type: 'event', requestId, event: { type: 'error', message } })
       runError = message

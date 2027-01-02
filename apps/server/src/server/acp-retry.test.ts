@@ -20,8 +20,9 @@ describe('OpenCode ACP 重试', () => {
       for (const event of events) foldEventIntoParts(parts, event)
     }
     foldEventIntoParts(parts, { type: 'text-delta', delta: '最后一次' })
+    // 错误事件只下发 SSE（前端弹 toast），不再折成 `⚠️ ` 文本 part 落盘
     foldEventIntoParts(parts, { type: 'error', message: '最终失败' })
-    expect(parts).toEqual([{ type: 'text', text: '已调研' }, tool, { type: 'text', text: '最后一次' }, { type: 'text', text: '⚠️ 最终失败' }])
+    expect(parts).toEqual([{ type: 'text', text: '已调研' }, tool, { type: 'text', text: '最后一次' }])
   })
 
   it('清空通知、非法计数和子会话重试不能回滚主会话', () => {

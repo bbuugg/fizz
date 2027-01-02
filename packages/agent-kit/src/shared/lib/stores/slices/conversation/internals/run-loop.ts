@@ -13,6 +13,7 @@ import { buildUserParts } from "@fizz/workspace/upload";
 import { resolveEffectiveContextWindow } from "@fizz/workspace/model-settings";
 import {
   applyEvent,
+  isBlankPart,
   textOf,
 } from "@fizz/agent-kit/shared/lib/parts";
 import { fileRefsOfParts } from "@fizz/agent-kit/shared/lib/attachments";
@@ -540,6 +541,14 @@ export function createConversationRunLoop(ctx: ConvCore) {
     if (event.type === "tool-result" && !event.isError && isFizzBrowserToolName(event.toolName) &&
         typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(APP_EVENTS.browserActive, { detail: { conversationId } }));
+    }
+    if (event.type === "error") {
+      // 错误统一走全局 toast（`setError` → `useErrorToast`），不写进消息 part：
+      // 否则它会以 `⚠️ …` 文本的形式挂在消息列表最下，刷新后也擦不掉。
+      // 重试提示随错误一起撤掉（和原先「任何内容/结束事件都会清 retryNotice」一致）。
+      writeSlice(conversationId, (s) => (s.retryNotice ? { ...s, retryNotice: null } : s));
+      get().setError(event.message);
+      return;
     }
     if (event.type === "retry") {
       // Pi 只重试当前请求；按 request-start 检查点回滚局部输出，保留成功步骤和插话切片。
@@ -1539,21 +1548,20 @@ export function createConversationRunLoop(ctx: ConvCore) {
             failed = true;
             const message = errorMessage(err);
             /**
-             * 先把错误渲染出来（马上能看到发生了什么），同时**记下待对账**：服务端那轮
-             * 很可能在断线期间跑完并落盘了（`peekActiveRun` 查不到只说明「现在没有在跑的
-             * run」—— 它刚结束、或已经被 retention 清掉，两种都查不到）。对账会用服务端
-             * 权威历史把这条错误换成真正的回复，不用刷新页面。
+             * 错误统一走全局 toast，不再写进消息 part（`applyEvent` 的 error 分支已移除）。
+             * 同时**记下待对账**：服务端那轮很可能在断线期间跑完并落盘了（`peekActiveRun`
+             * 查不到只说明「现在没有在跑的 run」—— 它刚结束、或已经被 retention 清掉，
+             * 两种都查不到）。对账会用服务端权威历史把这一轮真正的回复补回来。
+             *
+             * 空占位（没有任何非空 part）直接撤掉：错误已经由 toast 说明，留着只会多出一条
+             * 空助手消息；有半截正文的保留，等对账或刷新决定去留。
              */
+            get().setError(message);
             writeSlice(conversationId, (s) => ({
               ...s,
               droppedRound: { baseCount },
-              messages: s.messages.map((m) =>
-                m.id === assistantId
-                  ? {
-                      ...m,
-                      parts: applyEvent(m.parts, { type: "error", message }),
-                    }
-                  : m,
+              messages: s.messages.filter(
+                (m) => m.id !== assistantId || m.parts.some((part) => !isBlankPart(part)),
               ),
             }));
           }

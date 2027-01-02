@@ -16,7 +16,7 @@ import { pluginToolSummaryOf, pluginToolTitleOf } from './plugin-tool-views'
 /**
  * 这条文本 part 是不是**一条错误**（见 `ERROR_TEXT_PREFIX` 的注释）。
  *
- * 错误在历史里就是一段以 `⚠️ ` 开头的纯文本（服务端落盘时也这么写），所以只能按前缀认。
+ * 只用于识别旧数据里落盘的 `⚠️ ` 前缀错误文本（新错误统一走 toast，不再写进 parts）。
  * 渲染层用它保持错误可见，并在最新错误旁提供「重新加载」入口。
  */
 export function isErrorText(text: string): boolean {
@@ -377,7 +377,11 @@ function applyContentEvent(parts: AgentMessagePart[], event: AgentStreamEvent): 
       return next
     }
     case 'error':
-      next.push({ type: 'text', text: `${ERROR_TEXT_PREFIX}${event.message}` })
+      /**
+       * 错误不是对话内容：流式期由 run-loop 转成全局 toast（`setError`），这里不再写成
+       * `⚠️ ` 文本 part。写成 part 会把它留在消息列表最下、刷新后仍在，还会被当成助手正文
+       * 进模型上下文。历史里已有的 `⚠️ ` part（旧数据）仍由 `isErrorText` 识别并原样渲染。
+       */
       return next
     case 'retry':
       // 两种重试对渲染的要求不同：

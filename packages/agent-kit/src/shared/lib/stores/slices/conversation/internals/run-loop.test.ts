@@ -308,6 +308,33 @@ function sliceCall(state: Record<string, unknown>, name: string): unknown {
   return state[name]
 }
 
+/** 防回归：流里的 error 事件走全局 toast，不写成消息 part（也不会留在消息列表最下）。 */
+describe('错误事件走全局 toast', () => {
+  it('error 帧只上报 setError，不往消息里追加 ⚠️ 文本 part', () => {
+    const setError = vi.fn()
+    let state: ConvSlice = {
+      ...emptySlice(),
+      retryNotice: { attempt: 1, maxRetries: 1, message: 'network' },
+      messages: [{
+        id: 'a', role: 'assistant', createdAt: 1,
+        parts: [{ type: 'text', text: '已生成' }]
+      }]
+    }
+    const loop = createConversationRunLoop({
+      get: () => ({ ...state, setError }),
+      readSlice: () => state,
+      writeSlice: (_id: string, update: (s: ConvSlice) => ConvSlice) => { state = update(state) }
+    } as unknown as ConvCore)
+    loop.handleFrame('conv', 'a', {
+      type: 'event', requestId: 'r',
+      event: { type: 'error', message: '未能压缩上下文，已保留原始历史。' }
+    })
+    expect(setError).toHaveBeenCalledWith('未能压缩上下文，已保留原始历史。')
+    expect(state.messages[0]?.parts).toEqual([{ type: 'text', text: '已生成' }])
+    expect(state.retryNotice).toBeNull()
+  })
+})
+
 /** 防回归：handleFrame 的 retry 特判也必须保留成功摘要，不能绕过 applyEvent 的共用规则。 */
 describe('重试帧保留压缩锚点', () => {
   it.each([false, true])('resume=%s 只回滚失败输出，不丢成功摘要', (resume) => {

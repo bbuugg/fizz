@@ -4,9 +4,9 @@ import type { Message } from '@earendil-works/pi-ai'
 import type { AssistantMessage } from '@earendil-works/pi-ai'
 import { calculateContextTokens, convertToLlm, DEFAULT_COMPACTION_SETTINGS, estimateTokens, shouldCompact, SessionManager, type AgentSession, type ExtensionRunner, type FileEntry } from '@earendil-works/pi-coding-agent'
 import type { AgentChatMessage } from '@fizz/workspace/message-types'
-import { NATIVE_HISTORY, type NativeHistory, type NativeSessionFile, type NativeTurnHistory } from '@fizz/workspace/native-history'
+import { NATIVE_HISTORY, type NativeHistory, type NativeTurnHistory } from '@fizz/workspace/native-history'
 import { LOOP_GUARD_MARKER, STEP_CONTEXT_MARKER } from './step-context'
-import { bindNativeSource, projectedNativeSource, projectedSummary } from './model-messages'
+import { bindNativeSource, projectedEntryId, projectedNativeSource, projectedSummary } from './model-messages'
 
 // 只保存请求前缀指纹。编辑、截断或压缩改写前缀后，旧 usage 仍可用于账单，但不能用于触发压缩。
 const measuredPrefixes = new WeakMap<AssistantMessage, string>()
@@ -71,8 +71,6 @@ export interface PiSessionState {
   extensionDir?: string
   id?: string
   history: AgentChatMessage[]
-  /** 扁平 Pi 会话快照（v2 history.json 的 session）；有它时直接加载原生会话，不再从消息分桶重建。 */
-  session?: NativeSessionFile
   pending?: NativeTurnHistory
   assistantMessageId?: string
   /** 插话切片改变当前 owner，但外层重试仍从同一个永久回复 ID 派生。 */
@@ -111,26 +109,6 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
   const custom = records.flatMap(r => r.custom).filter(validCustom)
   let manager = SessionManager.inMemory(undefined, state?.id ? { id: session } : undefined)
   let initial = 0
-  /** 已从扁平 Pi 会话条目直接加载：seed() 不再按 Fizz 消息重建。 */
-  let preloaded = false
-  const storedEntries = state?.session?.entries
-  if (Array.isArray(storedEntries) && storedEntries.length > 0) {
-    const header = manager.getHeader()!
-    const normalized: FileEntry[] = [header]
-    const seen = new Set<string>()
-    let parentId: string | null = null
-    for (const raw of storedEntries) {
-      if (!raw || typeof raw !== 'object') continue
-      const entry = raw as Entry
-      const id = typeof entry.id === 'string' && entry.id && !seen.has(entry.id) ? entry.id : randomUUID()
-      seen.add(id)
-      normalized.push({ ...entry, id, parentId } as Entry)
-      parentId = id
-    }
-    manager = SessionManager.inMemory(undefined, { id: session }, normalized)
-    initial = manager.getEntries().length
-    preloaded = true
-  }
   function bucket(id = owner): NativeHistory {
     return pending[id] ??= { session, endpoint, messages: [], custom: [] }
   }
@@ -183,43 +161,59 @@ export function piHistory(state?: PiSessionState, config?: { id: string; kind: s
       const projection = manager.buildSessionProjection().messages
       const extra = convertToLlm(projection.filter(m => m.role === 'custom'))
       const summary = messages.length && projectedSummary(messages[0]!)
-      const checkpoint = summary && projection.find(m => m.role === 'compactionSummary' && m.summary === summary)
+      const checkpoint = summary && projection.find(m => m.role === 'compactionSummary' && m.summary.trim() === summary)
       const current = checkpoint ? [...convertToLlm([checkpoint]), ...input.slice(1)] : input
       if (!extra.length) return current
       const last = current.at(-1)?.role === 'user' ? current.length - 1 : current.length
       return [...current.slice(0, last), ...extra, ...current.slice(last)]
     },
     seed(messages: Message[], projected: Message[]) {
-      if (preloaded) return
-      const summary = messages.length && projectedSummary(messages[0]!)
-      const previous = summary && records.map(r => r.compaction as Extract<Entry, { type: 'compaction' }> | undefined).findLast(c => c?.summary === summary)
-      let first: string | undefined
+      const summary = messages.length ? projectedSummary(messages[0]!) : undefined
+      const previous = summary ? records.map(r => r.compaction as Extract<Entry, { type: 'compaction' }> | undefined)
+        .findLast(c => c?.summary?.trim() === summary) : undefined
+      const header = manager.getHeader()!
+      const entries: FileEntry[] = [header]
       let parentId: string | null = null
-      const entries: FileEntry[] = [manager.getHeader()!]
+      let first: string | undefined
       const used = new Set<string>()
       const append = (entry: Entry) => {
-        const id = used.has(entry.id) ? randomUUID() : entry.id
+        const preferred = typeof entry.id === 'string' && entry.id ? entry.id : ''
+        const id = preferred && !used.has(preferred) ? preferred : randomUUID()
         entries.push({ ...entry, id, parentId } as Entry)
         parentId = id
         used.add(id)
         return id
       }
+      // 模型投影（含 ACP 等非原生轮次）与 Pi 会话条目一一对应；原生条目沿用已落盘 ID，
+      // 领域消息用稳定派生 ID，压缩锚点在切换目标 / 重启后仍能映射回 Fizz 时间线。
       for (let i = summary ? 1 : 0; i < projected.length; i++) {
         const m = projected[i]!
-        const native = projectedNativeSource(messages[i]!)
-        const id = append({ type: 'message', id: native?.entry.id ?? randomUUID(), parentId,
+        const id = append({ type: 'message', id: projectedEntryId(messages[i]!, i), parentId,
           timestamp: new Date(Number.isFinite(m.timestamp) ? m.timestamp : 0).toISOString(), message: m })
         first ??= id
       }
-      manager = SessionManager.inMemory(undefined, { id: session }, entries)
-      if (summary) manager.appendCompaction(summary, first ?? null, previous ? previous.tokensBefore : 0,
-        previous ? previous.details : undefined, previous ? previous.fromHook : undefined, previous ? previous.usage : undefined)
-      const checkpoint = summary ? records.findLastIndex(r => (r.compaction as { summary?: string } | undefined)?.summary === summary) : -1
+      if (summary) {
+        const id = previous?.id && !used.has(previous.id) ? previous.id : randomUUID()
+        const compaction: Extract<Entry, { type: 'compaction' }> = {
+          type: 'compaction',
+          id,
+          parentId,
+          timestamp: previous?.timestamp ?? new Date().toISOString(),
+          summary,
+          firstKeptEntryId: first ?? id,
+          tokensBefore: previous?.tokensBefore ?? 0,
+          ...(previous?.details !== undefined ? { details: previous.details } : {}),
+          ...(previous?.fromHook !== undefined ? { fromHook: previous.fromHook } : {}),
+          ...(previous?.usage !== undefined ? { usage: previous.usage } : {})
+        }
+        append(compaction)
+      }
+      const checkpoint = summary ? records.findLastIndex(r => (r.compaction as { summary?: string } | undefined)?.summary?.trim() === summary) : -1
       const retained = new Set(checkpoint < 0 ? custom : records.slice(checkpoint).flatMap(r => r.custom).filter(validCustom))
       for (const entry of custom) {
-        if (entry.type === 'custom') manager.appendCustomEntry(entry.customType, entry.data)
-        else if (entry.type === 'custom_message' && retained.has(entry)) manager.appendCustomMessageEntry(entry.customType, entry.content, entry.display, entry.details)
+        if (entry.type === 'custom' || (entry.type === 'custom_message' && retained.has(entry))) append(entry)
       }
+      manager = SessionManager.inMemory(undefined, { id: session }, entries)
       initial = manager.getEntries().length
     },
     bindRequest(messages: Message[]) {

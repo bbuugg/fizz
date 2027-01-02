@@ -180,14 +180,12 @@ export interface QueuedMessage {
 
 
 /**
- * 一条「错误」在 parts 里的**文本前缀**。
+ * 一条「错误」在 parts 里的**文本前缀**（只用于识别**旧数据**里已经落盘的错误文本）。
  *
- * 错误**不是**独立 part 类型，而是走消息流落成一条 `text` part（服务端
- * `server/agent-parts.ts` 的 `errorPart` 与前端 `shared/lib/parts.ts` 的 `applyEvent`
- * 两处都这么写），历史里存的也就是这段纯文本 —— 所以加新字段也救不了老数据。
- *
- * 两端共用这个常量、渲染层靠它认出「这一段是错误」（`isErrorText`）：
- * 认出来才能挂「重新加载」按钮，否则用户只能刷新整页 / 重启 App。
+ * 错误**不是**独立 part 类型。早先错误会被写成一条以本前缀开头的 `text` part 随消息落盘；
+ * 现在流式错误统一走前端全局 toast，`applyEvent` 与服务端 `foldEventIntoParts` 都不再
+ * 生成这种 part。历史里仍可能存着旧数据留下的这段纯文本，渲染层靠它认出「这一段是错误」
+ * （`isErrorText`）：认出来才能保持可见并挂「重新加载」按钮。
  * **改前缀 = 老消息上的按钮会消失**，别随手动。
  */
 export const ERROR_TEXT_PREFIX = '⚠️ '
