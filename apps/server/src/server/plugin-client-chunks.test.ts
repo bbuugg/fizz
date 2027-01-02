@@ -43,6 +43,20 @@ it('清单拒绝越界路径、重复路径和没有列出的静态依赖', () =
   expect(() => parseClientChunkManifest(missing)).toThrow('清单不合法')
 })
 
+it('Windows 检出把换行改成 CRLF 时仍能通过校验，但改内容的 CRLF 产物依然被拒绝', async () => {
+  const entry = await fixture()
+  const lf = `${source}\nexports.other = 1;`
+  const m = manifest()
+  m.chunks[0]!.bytes = Buffer.byteLength(lf)
+  m.chunks[0]!.sha256 = digest(lf)
+  await writeFile(join(root, 'client.manifest.json'), JSON.stringify(m))
+  await writeFile(entry, code.replace(/\n/g, '\r\n'))
+  await writeFile(join(root, file), lf.replace(/\n/g, '\r\n'))
+  await expect(validateClientChunks(entry)).resolves.toBeUndefined()
+  await writeFile(join(root, file), lf.replace('42', '99').replace(/\n/g, '\r\n'))
+  await expect(validateClientChunks(entry)).rejects.toThrow('分包损坏')
+})
+
 it('入口与清单不匹配时拒绝，防止更新中途拿到半套产物', async () => {
   const entry = await fixture()
   await expect(readClientChunkManifest(entry, Buffer.from(code + '\n'))).rejects.toThrow('不匹配')

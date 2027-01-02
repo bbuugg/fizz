@@ -1,0 +1,4 @@
+# 插件前端产物参与内容哈希校验（client.manifest.json），禁止 git 做换行转换
+plugins/**/client.js text eol=lf
+plugins/**/client.manifest.json text eol=lf
+plugins/**/client-chunks/*.js text eol=lf

@@ -12,6 +12,8 @@ const CHUNK_PATH = /^client-chunks\/[A-Za-z0-9_-]+\.js$/
 const HASH = /^[a-f0-9]{64}$/
 export const CLIENT_SPLIT_MARKER = '/* Fizz split bundle v1 */'
 const digest = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+/** 产物参与内容哈希；Windows 检出（core.autocrlf）会把换行改成 CRLF，校验前统一按 LF 归一化，避免合法产物被误判。 */
+const normalizeEol = (bytes: Buffer) => bytes.includes(0x0d) ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n')) : bytes
 
 export async function readClientFile(file: string, max = MAX_CLIENT_BYTES): Promise<Buffer> {
   const info = await lstat(file)
@@ -60,7 +62,7 @@ export async function readClientChunkManifest(clientFile: string, code: Buffer):
   if (!code.toString('utf8', 0, CLIENT_SPLIT_MARKER.length).startsWith(CLIENT_SPLIT_MARKER)) return undefined
   const bytes = await readClientFile(join(dirname(clientFile), 'client.manifest.json'), 256 * 1024)
   const manifest = parseClientChunkManifest(JSON.parse(bytes.toString('utf8')))
-  if (manifest.entrySha256 !== digest(code)) throw new Error('插件入口与分包清单不匹配，请重新构建或安装插件')
+  if (manifest.entrySha256 !== digest(normalizeEol(code))) throw new Error('插件入口与分包清单不匹配，请重新构建或安装插件')
   return manifest
 }
 
@@ -69,7 +71,7 @@ export async function readClientChunk(clientFile: string, chunk: PluginClientChu
   const root = dirname(clientFile)
   const dir = await lstat(join(root, 'client-chunks'))
   if (!dir.isDirectory() || dir.isSymbolicLink()) throw new Error('插件分包目录不能是符号链接')
-  const bytes = await readClientFile(join(root, chunk.file))
+  const bytes = normalizeEol(await readClientFile(join(root, chunk.file)))
   if (bytes.length !== chunk.bytes || digest(bytes) !== chunk.sha256) {
     throw new Error(`插件分包损坏或已更新，请重新安装或刷新插件列表：${chunk.file}`)
   }
