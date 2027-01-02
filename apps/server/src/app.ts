@@ -22,7 +22,7 @@ import { compareRoutePaths, mountRouteModule, routePathFromModuleKey, type Route
 import { installHostListenObserver } from '@fizz/plugin/listen-registry'
 
 const NAME = 'fizz-server'
-const VERSION = '0.0.52'
+const VERSION = '0.0.53'
 
 /**
  * 编译期收集全部 Next 风格路由模块（`api/**\/route.ts`）。
