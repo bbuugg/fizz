@@ -18,6 +18,7 @@ import { SettingsChoicePopover } from '@fizz/agent-kit/features/settings/ChoiceP
 import type { AgentApp } from '@fizz/agent-kit/shared/hooks/useAgentApp'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import {
+  browserProxyCompatibilityError,
   parseProxyUrl,
   type ProxySettings,
   type ProxySettingsPatch,
@@ -91,11 +92,16 @@ export function ProxySection({ app }: { app: AgentApp }) {
   }, [load])
 
   const parsed = draft?.mode === 'manual' ? parseProxyUrl(draft.url) : null
-  const canApply = !!draft && (draft.mode !== 'manual' || parsed?.ok === true)
+  const compatibilityError = parsed?.ok && draft
+    ? browserProxyCompatibilityError(parsed.value.protocol, Boolean(
+      draft.username.trim() || (clearPassword ? '' : password || view?.hasPassword)
+    ))
+    : null
+  const canApply = !!draft && (draft.mode !== 'manual' || parsed?.ok === true) && !compatibilityError
   const validationError =
     draft && draft.mode === 'manual' && draft.url.trim() !== '' && parsed && !parsed.ok
       ? parsed.error
-      : null
+      : compatibilityError
 
   // 修改即存：同一时刻只发一个保存请求，串行排队；模式切换与清密码立即生效，输入停顿后提交
   useEffect(() => {
@@ -286,7 +292,8 @@ export function ProxySection({ app }: { app: AgentApp }) {
             className="h-8 font-mono text-xs"
           />
           <p className="text-xs leading-5 text-muted-foreground">
-            {tr('支持 http://、https://、socks5://；本机回环（localhost / 127.0.0.1 / ::1）始终直连；地址列表用逗号或换行分隔')}
+            {tr('支持 http://、https://、socks5://；本机回环（localhost / 127.0.0.1 / ::1）始终直连；地址列表用逗号或换行分隔')}{' '}
+            {tr('SOCKS5 仅支持无认证代理；需要用户名或密码时请使用 HTTP(S) 代理')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -318,7 +325,7 @@ export function ProxySection({ app }: { app: AgentApp }) {
       )}
 
       {showError && (
-        <p className="break-words px-3.5 pb-3 text-[11px] leading-4 text-destructive">{showError}</p>
+        <p className="break-words px-3.5 pb-3 text-[11px] leading-4 text-destructive">{tr(showError)}</p>
       )}
     </>
   )

@@ -1,5 +1,6 @@
 /**
  * 防回归：在线插件目录从 fizz-plugins 组织清单发现插件，缓存命中不重复请求；
+ * 本地安装 / 更新 / 卸载状态不能随远端目录缓存冻结。
  * 强制刷新失败应抛出错误（前端据此 toast 并保留旧列表），且不能清掉服务端缓存。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -75,6 +76,52 @@ describe('在线插件目录', () => {
     await expect(listOnlinePluginCatalog({ refresh: true })).rejects.toThrow('network down')
     const stale = await listOnlinePluginCatalog()
     expect(stale.map(item => item.id)).toEqual(['snow-fox'])
+  })
+
+  it('命中远端缓存后仍反映安装和更新，并且不修改之前的响应', async () => {
+    const fetchMock = makeFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const { listOnlinePluginCatalog } = await freshModule()
+    const before = await listOnlinePluginCatalog()
+    const requests = fetchMock.mock.calls.length
+    installed.plugins = [{ id: 'snow-fox', manifest: { version: '1.0.2' } }]
+    expect((await listOnlinePluginCatalog())[0]).toMatchObject({
+      installed: true, installedVersion: '1.0.2', updateAvailable: true
+    })
+    installed.plugins = [{ id: 'snow-fox', manifest: { version: '1.0.3' } }]
+    expect((await listOnlinePluginCatalog())[0]).toMatchObject({
+      installed: true, installedVersion: '1.0.3', updateAvailable: false
+    })
+    expect(before[0].installed).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(requests)
+  })
+
+  it('命中远端缓存后立即反映卸载，不保留已安装版本', async () => {
+    vi.stubGlobal('fetch', makeFetch())
+    installed.plugins = [{ id: 'snow-fox', manifest: { version: '1.0.2' } }]
+    const { listOnlinePluginCatalog } = await freshModule()
+    await listOnlinePluginCatalog()
+    installed.plugins = []
+    const items = await listOnlinePluginCatalog()
+    expect(items[0].installed).toBe(false)
+    expect(items[0].installedVersion).toBeUndefined()
+    expect(items[0].updateAvailable).toBe(false)
+  })
+
+  it('远端过期且离线时，回退缓存仍合并最新本地安装状态', async () => {
+    vi.stubGlobal('fetch', makeFetch())
+    const { listOnlinePluginCatalog } = await freshModule()
+    await listOnlinePluginCatalog()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60 * 1000)
+    try {
+      installed.plugins = [{ id: 'snow-fox', manifest: { version: '1.0.3' } }]
+      vi.stubGlobal('fetch', makeFetch({ fail: true }))
+      expect((await listOnlinePluginCatalog())[0]).toMatchObject({
+        installed: true, installedVersion: '1.0.3', updateAvailable: false
+      })
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('清单 id 与仓库名不一致时跳过，避免点安装装错仓库', async () => {

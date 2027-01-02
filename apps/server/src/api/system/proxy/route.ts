@@ -10,11 +10,13 @@
  *
  * 密码落盘走 SecretBox（同模型 apiKey），任何响应都只回 `hasPassword`，不回传密码本身。
  */
+import { browserProxyCompatibilityError } from '@fizz/workspace/proxy'
 import { domain } from '@/lib/server/state'
 import {
   configureOutboundProxy,
   getAutoProxyDetection,
-  previewAutoProxyDetection
+  previewAutoProxyDetection,
+  resolveProxyRuntime
 } from '@/lib/server/outbound-proxy'
 import { parseProxyPatch } from '@/lib/server/proxy-settings'
 import { jsonError, parseJsonBody } from '@/app/api/_lib/auth'
@@ -32,6 +34,12 @@ export async function POST(request: Request): Promise<Response> {
   const current = domain.getProxySettings().settings
   const parsed = parseProxyPatch(body, current)
   if (!parsed.ok) return jsonError(400, parsed.error)
+
+  const { resolved } = resolveProxyRuntime(domain.resolveProxyDraftConfig(parsed.patch))
+  const compatibilityError = resolved && browserProxyCompatibilityError(
+    resolved.protocol, Boolean(resolved.username || resolved.password)
+  )
+  if (compatibilityError) return jsonError(400, compatibilityError)
 
   domain.saveProxySettings(parsed.patch)
   configureOutboundProxy(domain.getProxyRuntimeConfig(), { force: true })

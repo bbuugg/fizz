@@ -123,6 +123,9 @@ beforeEach(() => {
 describe('插件注册的模型跳转', () => {
   const pluginModel = {
     id: 'plugin:meet:main',
+    model: '',
+    createdAt: 1,
+    updatedAt: 1,
     name: '会议模型',
     kind: 'openai',
     models: [],
@@ -131,7 +134,7 @@ describe('插件注册的模型跳转', () => {
     source: 'plugin',
     sourceName: '视频会议',
     pluginId: 'meet'
-  } as AgentApp['models'][number]
+  } satisfies AgentApp['models'][number]
 
   it('点击插件注册的模型直接打开对应插件的设置详情页', () => {
     const f = fixture()

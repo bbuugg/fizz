@@ -41,8 +41,11 @@ interface Manifest {
   i18n?: PluginCatalogItem['i18n']
 }
 
-let cache: { items: PluginCatalogItem[]; fetchedAt: number } | null = null
-let inflight: Promise<PluginCatalogItem[]> | null = null
+// 远端目录可缓存；本机安装状态每次响应时重新合并。
+type OnlinePluginMetadata = Omit<PluginCatalogItem, 'installed' | 'installedVersion' | 'updateAvailable'>
+
+let cache: { items: OnlinePluginMetadata[]; fetchedAt: number } | null = null
+let inflight: Promise<OnlinePluginMetadata[]> | null = null
 
 async function fetchBytes(url: string, maxBytes = 256 * 1024): Promise<Buffer> {
   const response = await fetch(url, {
@@ -89,7 +92,7 @@ async function loadIcon(repo: string, branch: string, icon: string | undefined):
   }
 }
 
-async function loadRepoItem(repo: OrgRepo, installed: Map<string, string>): Promise<PluginCatalogItem | null> {
+async function loadRepoItem(repo: OrgRepo): Promise<OnlinePluginMetadata | null> {
   if (!REPO_NAME_RE.test(repo.name) || repo.archived || repo.fork) return null
   const branch = repo.default_branch ?? 'main'
   if (!BRANCH_RE.test(branch)) return null
@@ -101,7 +104,6 @@ async function loadRepoItem(repo: OrgRepo, installed: Map<string, string>): Prom
   }
   // 清单 id 必须与仓库名一致，否则「点安装」会装错仓库
   if (manifest.id !== repo.name || !manifest.name) return null
-  const installedVersion = installed.get(manifest.id)
   const icon = await loadIcon(repo.name, branch, manifest.icon)
   return {
     id: manifest.id,
@@ -110,24 +112,20 @@ async function loadRepoItem(repo: OrgRepo, installed: Map<string, string>): Prom
     ...(manifest.version ? { version: manifest.version } : {}),
     ...(manifest.tags ? { tags: manifest.tags } : {}),
     ...(manifest.i18n ? { i18n: manifest.i18n } : {}),
-    ...(icon ? { icon } : {}),
-    installed: Boolean(installedVersion),
-    ...(installedVersion ? { installedVersion } : {}),
-    updateAvailable: isNewerPluginVersion(manifest.version, installedVersion)
+    ...(icon ? { icon } : {})
   }
 }
 
-async function fetchOnlineCatalog(): Promise<PluginCatalogItem[]> {
+async function fetchOnlineCatalog(): Promise<OnlinePluginMetadata[]> {
   const repos = JSON.parse(await fetchText(REPOS_API)) as OrgRepo[]
   if (!Array.isArray(repos)) throw new Error('组织仓库列表格式不正确')
-  const installed = new Map((await discoverServerPlugins()).map(item => [item.id, item.manifest?.version]))
-  const items = await mapWithLimit(repos, CONCURRENCY, repo => loadRepoItem(repo, installed))
-  return items.filter((item): item is PluginCatalogItem => item !== null)
+  const items = await mapWithLimit(repos, CONCURRENCY, loadRepoItem)
+  return items.filter((item): item is OnlinePluginMetadata => item !== null)
     .sort((a, b) => a.id.localeCompare(b.id))
 }
 
 /** `refresh` 强制重新拉取；普通请求在缓存有效期内直接复用，失败时回退到上次成功的缓存。 */
-export async function listOnlinePluginCatalog(opts: { refresh?: boolean } = {}): Promise<PluginCatalogItem[]> {
+async function loadOnlinePluginMetadata(opts: { refresh?: boolean }): Promise<OnlinePluginMetadata[]> {
   if (!opts.refresh && cache && Date.now() - cache.fetchedAt < CACHE_TTL_MS) return cache.items
   if (inflight) return inflight
   inflight = fetchOnlineCatalog().then(items => {
@@ -140,4 +138,19 @@ export async function listOnlinePluginCatalog(opts: { refresh?: boolean } = {}):
     if (!opts.refresh && cache) return cache.items
     throw err
   }
+}
+
+/** 安装 / 更新 / 卸载后即使远端目录命中缓存，本地标记也立即更新。 */
+export async function listOnlinePluginCatalog(opts: { refresh?: boolean } = {}): Promise<PluginCatalogItem[]> {
+  const items = await loadOnlinePluginMetadata(opts)
+  const installed = new Map((await discoverServerPlugins()).map(item => [item.id, item.manifest?.version]))
+  return items.map(item => {
+    const installedVersion = installed.get(item.id)
+    return {
+      ...item,
+      installed: installed.has(item.id),
+      ...(installedVersion ? { installedVersion } : {}),
+      updateAvailable: isNewerPluginVersion(item.version, installedVersion)
+    }
+  })
 }
