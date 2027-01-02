@@ -25,7 +25,9 @@ export function TtsOutputControls({ providerId, providers, synthesize }: {
   const [previewing, setPreviewing] = useState(false)
   const preview = useRef<AbortController | null>(null)
   const state = useSyncExternalStore(ttsPlayback.subscribe, ttsPlayback.getState, () => 'idle')
-  const browser = providerId === TTS_BROWSER_PROVIDER_ID || providerId === TTS_AUTO_PROVIDER_ID
+  const browser = providerId === TTS_BROWSER_PROVIDER_ID || (
+    providerId === TTS_AUTO_PROVIDER_ID && !providers.some(p => p.configured)
+  )
   const supported = browserTtsSupported()
   useEffect(() => {
     const refresh = () => setVoices(browserTtsVoices())

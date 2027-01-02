@@ -184,10 +184,30 @@ export default defineConfig(({ mode }) => {
           import.meta.dirname,
           'src/app/layout/MobileBranchPicker.tsx'
         ),
-        // CLI 智能体不做手机副本：精确排在 settings 目录别名之前，直接共用 agent-kit 实现
+        // 以下设置页组件不做手机副本：精确排在 settings 目录别名之前，直接共用 agent-kit 实现
         '@fizz/agent-kit/features/settings/CliAgentsTab': resolve(
           import.meta.dirname,
           '../../packages/agent-kit/src/features/settings/CliAgentsTab.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/DefaultFileOpenersTab': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/DefaultFileOpenersTab.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/SettingsShell': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/SettingsShell.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/SettingsTabContent': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/SettingsTabContent.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/DesktopSettingsPanel': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/DesktopSettingsPanel.tsx'
+        ),
+        '@fizz/agent-kit/features/settings/MobileSettingsPanel': resolve(
+          import.meta.dirname,
+          '../../packages/agent-kit/src/features/settings/MobileSettingsPanel.tsx'
         ),
         // 手机设置页独立副本：与 web 端 `packages/agent-kit/.../settings` 不再共用，
         // 两端可以各自调整布局、背景与交互，不会互相牵动。必须排在下面通用 features 之前。

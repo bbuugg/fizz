@@ -71,6 +71,7 @@ import {
   useSettingsNavigation
 } from '@fizz/agent-kit/features/settings/navigation'
 import { TtsOutputControls } from './TtsOutputControls'
+import { notifyAutoReadAloudSettingsChanged } from '@fizz/agent-kit/features/chat/auto-read-aloud'
 import '@fizz/agent-kit/features/settings/voice-mic-demo.css'
 
 /** 电平条的刷新间隔：采集是 20ms 一块，逐块 setState 会把设置页重渲到卡 */
@@ -449,7 +450,10 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
             valueLabel={ttsSelectedLabel}
             value={ttsProviderPref}
             options={ttsOptions}
-            onSelect={(value) => setPreference('fizz.agent.ttsProvider', value)}
+            onSelect={(value) => {
+              setPreference('fizz.agent.ttsProvider', value)
+              notifyAutoReadAloudSettingsChanged()
+            }}
             footer={ttsFooter}
           />
           <SettingsRow
@@ -497,7 +501,10 @@ export function VoiceTab({ app, subpage }: { app: AgentApp; subpage?: string }) 
                   min={MIN_TTS_PREFETCH_COUNT}
                   max={MAX_TTS_PREFETCH_COUNT}
                   disabled={!ttsAutoPlay || ttsProviderPref === TTS_NONE_PROVIDER_ID}
-                  onValueChange={(next) => setPreference('fizz.agent.ttsPrefetchCount', String(next ?? DEFAULT_TTS_PREFETCH_COUNT))}
+                  onValueChange={(next) => {
+                    setPreference('fizz.agent.ttsPrefetchCount', String(next ?? DEFAULT_TTS_PREFETCH_COUNT))
+                    notifyAutoReadAloudSettingsChanged()
+                  }}
                   invalidHint={tr('需为 0–5 的整数')}
                   aria-label={tr('自动朗读预取段数')}
                   className="w-24 font-mono"
