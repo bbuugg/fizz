@@ -1180,7 +1180,28 @@ export function createOrchestrationToolCallbacks(input: {
       await authorize('worker_stop', `停止协作 Agent：${stopInput.dispatchId}`)
       return cancelOrchestrationDispatch(stopInput.dispatchId)
     },
-    agents: async () => (await listCliAgents()).filter(agent => canDelegate(agent.id))
-      .map(({ id, name, description, preset, installed }) => ({ id, name, description, preset, installed }))
+    agents: async (agentInput = {}) => {
+      const all = agentInput.all === true
+      return (await listCliAgents())
+        .filter(agent => all || (agent.installed && canDelegate(agent.id)))
+        .map(agent => all
+          ? {
+              id: agent.id,
+              name: agent.name,
+              description: agent.description,
+              preset: agent.preset,
+              installed: agent.installed,
+              enabled: agent.enabled,
+              allowDelegation: agent.allowDelegation,
+              delegatable: canDelegate(agent.id)
+            }
+          : {
+              id: agent.id,
+              name: agent.name,
+              description: agent.description,
+              preset: agent.preset,
+              installed: agent.installed
+            })
+    }
   }
 }

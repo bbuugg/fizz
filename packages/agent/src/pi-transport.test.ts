@@ -31,6 +31,20 @@ function completionToolCalls(toolCalls: Array<Record<string, unknown>>) {
   return new Response(`data: ${JSON.stringify(data)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
 }
 
+function streamText(chunks: string[]) {
+  const data = chunks.map((content, index) => ({
+    id: 'chatcmpl-x', model: 'custom-model', object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta: index === 0 ? { role: 'assistant', content } : { content }, finish_reason: null }]
+  }))
+  const final = {
+    id: 'chatcmpl-x', model: 'custom-model', object: 'chat.completion.chunk',
+    choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 }
+  }
+  const body = [...data, final].map(item => `data: ${JSON.stringify(item)}`).join('\n\n') + '\n\ndata: [DONE]\n\n'
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+}
+
 function completion(call: boolean, finish = 'stop') {
   const delta = call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_x', type: 'function',
     function: { name: 'inspect', arguments: '{}' } }] } : { role: 'assistant', content: 'answer' }
@@ -507,6 +521,44 @@ describe('Pi native transport', () => {
     expect(result).toMatchObject({ retainedFrom: 'u', compactedThrough: 't', kept: [{ content: 'request' }, { content: [{ type: 'text', text: 'kept response' }] }] })
     expect(result?.text).toContain('Turn Context')
     expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
+  it('streams a split-turn prefix summary delta by delta instead of flushing it at the end', async () => {
+    const { opts } = options()
+    fetchMock.mockResolvedValueOnce(streamText(['Turn ', 'summary']))
+    const onDelta = vi.fn()
+    const result = await compactContext({ piModel: opts.piModel,
+      messages: [{ timestamp: 0, role: 'user', content: 'request' },
+        { ...historyAssistant([]), role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'inspect', arguments: {} }] },
+        {role:'toolResult',timestamp:0,toolCallId:'t',toolName:'inspect',isError:false,content:[{type:'text',text:'x'.repeat(5000)}]},
+        { ...historyAssistant([]), role: 'assistant', content: [{type:'text',text:'kept response'}] }], userMessageIds: ['u'], maxTailTokens: 100, onDelta })
+    expect(result?.text).toBe('No prior history.\n\n---\n\n**Turn Context (split turn):**\n\nTurn summary')
+    expect(onDelta.mock.calls.map(call => call[0])).toEqual([
+      'No prior history.\n\n---\n\n**Turn Context (split turn):**\n\n', 'Turn ', 'summary'
+    ])
+  })
+
+  it('streams both history and turn-prefix summaries in a split turn', async () => {
+    const { opts } = options()
+    fetchMock.mockResolvedValueOnce(streamText(['History ', 'summary']))
+      .mockResolvedValueOnce(streamText(['Prefix ', 'summary']))
+    const onDelta = vi.fn()
+    const result = await compactContext({ piModel: opts.piModel, piWindow: 1000,
+      messages: [
+        { timestamp: 0, role: 'user', content: 'old request' },
+        { ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: 'old answer' }] },
+        { timestamp: 0, role: 'user', content: 'current request' },
+        { ...historyAssistant([]), role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'inspect', arguments: {} }] },
+        { role: 'toolResult', timestamp: 0, toolCallId: 't', toolName: 'inspect', isError: false,
+          content: [{ type: 'text', text: 'x'.repeat(4000) }] },
+        { ...historyAssistant([]), role: 'assistant', content: [{ type: 'text', text: 'kept response' }] }
+      ],
+      userMessageIds: ['old', 'current'], maxTailTokens: 100, onDelta })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(onDelta.mock.calls.map(call => call[0])).toEqual([
+      'History ', 'summary', '\n\n---\n\n**Turn Context (split turn):**\n\n', 'Prefix ', 'summary'
+    ])
+    expect(result?.text).toBe('History summary\n\n---\n\n**Turn Context (split turn):**\n\nPrefix summary')
   })
 
   it('refuses a mismatched tool result before summary generation', async () => {

@@ -111,16 +111,30 @@ export async function withPiCompaction(opts: CompactOptions,
       signal.throwIfAborted()
       fromExtension = !!decision?.compaction
       let streamed = ''
+      let summaryCall = 0
+      // 与 Pi compact() 的拼接格式一致：拆分轮次先摘要历史，再摘要当前轮前缀，中间有固定分隔。
+      const splitTurnWithPrefix = preparation.isSplitTurn && preparation.turnPrefixMessages.length > 0
+      const hasHistorySummary = preparation.messagesToSummarize.length > 0
+      const prefixLead = hasHistorySummary ? '' : `${preparation.previousSummary ?? 'No prior history.'}\n\n---\n\n**Turn Context (split turn):**\n\n`
+      const prefixSeparator = '\n\n---\n\n**Turn Context (split turn):**\n\n'
       result = decision?.compaction ?? (override ? { summary: override, firstKeptEntryId, tokensBefore: before } :
         await compact(preparation, { ...transport.model, maxTokens: limit }, undefined, undefined, instructions,
           signal, 'off', async (model, context, request) => {
             signal.throwIfAborted()
+            const summaryIndex = summaryCall++
+            if (splitTurnWithPrefix && (!hasHistorySummary || summaryIndex > 0)) {
+              const lead = hasHistorySummary ? prefixSeparator : prefixLead
+              if (lead) {
+                streamed += lead
+                opts.onDelta(lead, before)
+              }
+            }
             const source = await providerStream(model, context, { signal, apiKey: config.apiKey || 'EMPTY',
               sessionId: request?.sessionId, fetch: debugHttpFetch, cacheRetention: 'none', maxRetries: 0, maxTokens: limit })
             let completed = false
             for await (const part of interruptibleStream(source, signal)) {
               if (part.type === 'done') completed = true
-              if (part.type === 'text_delta' && !preparation.isSplitTurn) {
+              if (part.type === 'text_delta') {
                 streamed += part.delta
                 opts.onDelta(part.delta, before)
               }

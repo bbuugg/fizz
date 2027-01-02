@@ -39,7 +39,7 @@ export interface OrchestrationToolCallbacks {
   }): Promise<unknown>
   send(input: { dispatchId: string; message: string }): Promise<unknown>
   stop(input: { dispatchId: string }): Promise<unknown>
-  agents(): Promise<unknown>
+  agents(input?: { all?: boolean }): Promise<unknown>
 }
 
 const stringify = (value: unknown): string => JSON.stringify(value ?? null, null, 2)
@@ -148,9 +148,14 @@ export function buildOrchestrationTools(callbacks: OrchestrationToolCallbacks): 
       execute: async (input) => stringify(await callbacks.stop(input))
     }),
     worker_agents: tool({
-      description: 'List CLI profiles enabled for delegation, their purpose, preset and installation status. Several profiles can share a preset; use the profile id.',
-      parameters: z.object({}),
-      execute: async () => stringify(await callbacks.agents())
+      description:
+        'List installed CLI profiles enabled for delegation, their purpose, preset and installation status. ' +
+        'Several profiles can share a preset; use the profile id. ' +
+        'Pass all=true only when diagnosing missing profiles: it returns the full catalog with installed/enabled/allowDelegation/delegatable status.',
+      parameters: z.object({
+        all: z.boolean().optional().describe('Include uninstalled, disabled and non-delegatable profiles with their status')
+      }),
+      execute: async (input) => stringify(await callbacks.agents(input))
     })
   }
 }

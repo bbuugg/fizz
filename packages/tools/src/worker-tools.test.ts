@@ -6,8 +6,8 @@
  * 还重新 `worker_start` 拉起了同类 agent 而不是 `worker_adopt` 接管。
  * 工具本身没错——错在提示词没有告诉模型这个列表会变、必须现查。
  */
-import { describe, expect, it } from 'vitest'
-import { ORCHESTRATION_HINT, buildOrchestrationTools } from './worker-tools'
+import { describe, expect, it, vi } from 'vitest'
+import { ORCHESTRATION_HINT, buildOrchestrationTools, buildOrchestrationHostedTools } from './worker-tools'
 
 describe('orchestration worker tool guidance', () => {
   it('hint says terminalAgents is live state and must be re-queried in the current turn', () => {
@@ -37,5 +37,44 @@ describe('orchestration worker tool guidance', () => {
     expect(tools.worker_start?.description).toMatch(/worker_list in the current turn/i)
     expect(tools.worker_start?.description).toMatch(/worker_adopt/)
     expect(tools.worker_adopt?.description).toMatch(/worker_list in the current turn/i)
+  })
+})
+
+/** 防回归：内置工具和 hosted MCP 必须透传全量目录参数，不能只有 schema 声明而执行时丢失。 */
+function agentCallbacks() {
+  return {
+    start: async () => null, list: async () => null, adopt: async () => null,
+    dispatch: async () => null, wait: async () => null, send: async () => null,
+    stop: async () => null, agents: vi.fn(async (_input?: { all?: boolean }) => [])
+  }
+}
+
+describe('worker_agents 参数传递', () => {
+  it('内置工具保留无参调用，并透传 all=true 和 all=false', async () => {
+    const callbacks = agentCallbacks()
+    const tools = buildOrchestrationTools(callbacks)
+    const execute = tools.worker_agents!.execute!
+    const options = { toolCallId: 'agents', messages: [] }
+    expect(await execute({}, options)).toBe('[]')
+    await execute({ all: true }, options)
+    await execute({ all: false }, options)
+    expect(callbacks.agents.mock.calls).toEqual([[{}], [{ all: true }], [{ all: false }]])
+  })
+
+  it('hosted MCP 公布相同的可选参数并透传到回调', async () => {
+    const callbacks = agentCallbacks()
+    const tools = await buildOrchestrationHostedTools(callbacks)
+    const agents = tools.find(tool => tool.name === 'worker_agents')!
+    expect(agents.inputSchema).toMatchObject({ properties: { all: { type: 'boolean' } } })
+    expect(await agents.execute({})).toBe('[]')
+    await agents.execute({ all: true })
+    expect(callbacks.agents.mock.calls).toEqual([[{}], [{ all: true }]])
+  })
+
+  it('非法 all 类型在调用回调前拒绝', async () => {
+    const callbacks = agentCallbacks()
+    const tools = buildOrchestrationTools(callbacks)
+    await expect(tools.worker_agents!.execute!({ all: 'true' }, { toolCallId: 'agents', messages: [] })).rejects.toThrow()
+    expect(callbacks.agents).not.toHaveBeenCalled()
   })
 })

@@ -1,11 +1,14 @@
 /**
  * 防回归：编排层把「一轮完成」与「进程结束」分开，避免误判等待、串写、重启残留和依赖提前放行。
  *
+ * worker_agents 默认只列已安装且可委派的配置；全量查询也不能泄露启动参数或环境变量。
+ *
  * completed 只代表当前一轮结束（交互式 CLI 还停在提示符上），此时 worker_send 应能再开
  * 一轮并重新进入 running；只有进程真正退出（processEndedAt）后才拒绝写入。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OrchestrationDispatch, OrchestrationMessage, OrchestrationRun, OrchestrationTask } from '@fizz/contracts'
+import type { CliAgentView } from '@fizz/contracts'
 import type { AgentConfirmInput } from '@fizz/contracts/types'
 
 const mock = vi.hoisted(() => {
@@ -18,6 +21,7 @@ const mock = vi.hoisted(() => {
   return {
     data,
     profile: { completionMode: 'auto', enabled: true },
+    cliAgents: [] as CliAgentView[],
     workerRuntimes: new Map<string, {
       terminalId: string
       write(text: string): boolean
@@ -123,9 +127,12 @@ vi.mock('./terminal/pty', () => ({
 
 vi.mock('./terminal/agent-resolver', () => ({
   resolveCliLaunch: () => ({ command: 'claude', args: [] }),
-  canDelegate: () => mock.profile.enabled,
+  canDelegate: (id: string) => {
+    const agent = mock.cliAgents.find(agent => agent.id === id)
+    return agent ? agent.enabled && agent.allowDelegation && agent.promptMode !== 'none' : mock.profile.enabled
+  },
   cliProfile: (id: string) => ({ id, name: 'Claude Code', ...mock.profile }),
-  listCliAgents: () => []
+  listCliAgents: () => mock.cliAgents
 }))
 
 vi.mock('./terminal/agent-hooks', () => ({
@@ -184,6 +191,7 @@ async function finishRound(message: string) {
 beforeEach(() => {
   vi.clearAllMocks()
   mock.profile = { completionMode: 'auto', enabled: true }
+  mock.cliAgents.length = 0
   clearConversationNotices()
   mock.data.orchestrationRuns.length = 0
   mock.data.orchestrationTasks.length = 0
@@ -210,6 +218,73 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+function catalogAgent(id: string, overrides: Partial<CliAgentView> = {}): CliAgentView {
+  return {
+    id, name: id, description: 'purpose', preset: 'claude', installed: true,
+    enabled: true, allowDelegation: true, launchMode: 'auto', command: 'claude', args: [],
+    promptMode: 'arg', completionMode: 'auto', builtin: false, overridden: false, envKeys: [],
+    ...overrides
+  }
+}
+
+describe('orchestration · worker_agents 目录', () => {
+  beforeEach(() => {
+    mock.cliAgents.push(
+      catalogAgent('ready'),
+      catalogAgent('missing', { installed: false }),
+      catalogAgent('disabled', { enabled: false }),
+      catalogAgent('no-delegation', { allowDelegation: false }),
+      catalogAgent('no-prompt', { promptMode: 'none' })
+    )
+  })
+
+  it('不传参数时只列已安装、启用且可委派的配置', async () => {
+    const tools = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    expect(await tools.agents()).toEqual([expect.objectContaining({ id: 'ready', installed: true })])
+  })
+
+  it('all=false 与默认过滤一致', async () => {
+    const tools = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    expect(await tools.agents({ all: false })).toEqual(await tools.agents())
+  })
+
+  it('all=true 返回完整目录和状态，不把禁止委派的配置标成可委派', async () => {
+    const tools = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    expect(await tools.agents({ all: true })).toEqual([
+      expect.objectContaining({ id: 'ready', installed: true, enabled: true, allowDelegation: true, delegatable: true }),
+      expect.objectContaining({ id: 'missing', installed: false, delegatable: true }),
+      expect.objectContaining({ id: 'disabled', enabled: false, delegatable: false }),
+      expect.objectContaining({ id: 'no-delegation', allowDelegation: false, delegatable: false }),
+      expect.objectContaining({ id: 'no-prompt', delegatable: false })
+    ])
+  })
+
+  it('没有可用配置时返回空数组，不回退到不可用目录', async () => {
+    mock.cliAgents.shift()
+    const tools = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    expect(await tools.agents()).toEqual([])
+  })
+
+  it('同一回调每次查询都按最新配置过滤', async () => {
+    const tools = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    await tools.agents()
+    mock.cliAgents[0]!.enabled = false
+    mock.cliAgents[1]!.installed = true
+    expect(await tools.agents()).toEqual([expect.objectContaining({ id: 'missing' })])
+  })
+
+  it('全量查询仍只返回目录字段，不暴露路径、参数和环境变量名', async () => {
+    mock.cliAgents = [catalogAgent('custom', {
+      command: '/private/agent', path: '/private/agent', args: ['--token', 'secret'], envKeys: ['PRIVATE_TOKEN']
+    })]
+    const tools = createOrchestrationToolCallbacks({ conversationId: 'conv', workspaceId: 'ws' })
+    expect(await tools.agents({ all: true })).toEqual([{
+      id: 'custom', name: 'custom', description: 'purpose', preset: 'claude', installed: true,
+      enabled: true, allowDelegation: true, delegatable: true
+    }])
+  })
 })
 
 describe('orchestration · 委派边界', () => {
