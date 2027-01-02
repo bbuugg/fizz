@@ -9,6 +9,7 @@ import { Input } from '@fizz/ui/input'
 import { openExternal } from '@fizz/agent-client/web-host'
 import { useT } from '@fizz/agent-kit/shared/lib/language'
 import type { ModelOAuthPrompt } from '@fizz/workspace/model-oauth'
+import { handleModelOAuthPromptKeyDown, submitModelOAuthPrompt } from './model-oauth-prompt'
 import type { ModelOAuthController } from './useModelOAuth'
 
 function PromptForm({
@@ -43,13 +44,7 @@ function PromptForm({
   }
   const inputType = prompt.type === 'secret' ? 'password' : 'text'
   return (
-    <form
-      className="flex min-w-0 items-center gap-1.5"
-      onSubmit={(event) => {
-        event.preventDefault()
-        onSubmit(value)
-      }}
-    >
+    <div role="group" aria-label={tr(prompt.message)} className="flex min-w-0 items-center gap-1.5">
       <Input
         variant="muted"
         type={inputType}
@@ -57,12 +52,19 @@ function PromptForm({
         placeholder={prompt.placeholder ? tr(prompt.placeholder) : undefined}
         value={value}
         onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => handleModelOAuthPromptKeyDown(event, () => onSubmit(value))}
         aria-label={tr(prompt.message)}
       />
-      <Button type="submit" size="sm" variant="secondary" className="shrink-0">
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        className="shrink-0"
+        onClick={(event) => submitModelOAuthPrompt(event, () => onSubmit(value))}
+      >
         {tr('提交')}
       </Button>
-    </form>
+    </div>
   )
 }
 

@@ -96,6 +96,13 @@ export interface ResolvedProxy {
   bypass: string[]
 }
 
+/** 全局代理同时供内置浏览器使用，不能接受 Chromium 无法使用的认证 SOCKS5。 */
+export function browserProxyCompatibilityError(protocol: ProxyProtocol, hasCredentials: boolean): string | null {
+  return protocol === 'socks5' && hasCredentials
+    ? '内置浏览器不支持需要用户名或密码的 SOCKS5 代理，请改用 HTTP(S) 代理或无认证 SOCKS5 代理'
+    : null
+}
+
 /** Playwright `proxy` launch 选项的形状（不直接 import playwright，避免工具包循环依赖） */
 export interface PlaywrightProxyOption {
   server: string
@@ -359,6 +366,8 @@ export function buildProxyEnv(resolved: ResolvedProxy | null): Record<ProxyEnvKe
 /** Playwright `proxy` launch 选项；直连返回 undefined */
 export function playwrightProxyOption(resolved: ResolvedProxy | null): PlaywrightProxyOption | undefined {
   if (!resolved) return undefined
+  const error = browserProxyCompatibilityError(resolved.protocol, Boolean(resolved.username || resolved.password))
+  if (error) throw new Error(error)
   const entries: string[] = []
   const seen = new Set<string>()
   for (const item of resolved.bypass) {

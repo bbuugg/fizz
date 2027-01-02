@@ -933,6 +933,10 @@ export const SETTINGS: Record<string, string> = {
   '清除已保存的密码': 'Clear saved password',
   '不走代理的地址（可选），如 .corp.local, 10.0.0.5':
     'Bypass addresses (optional), e.g. .corp.local, 10.0.0.5',
+  '内置浏览器不支持需要用户名或密码的 SOCKS5 代理，请改用 HTTP(S) 代理或无认证 SOCKS5 代理':
+    'The built-in browser does not support SOCKS5 authentication. Use an HTTP(S) proxy or an unauthenticated SOCKS5 proxy instead.',
+  'SOCKS5 仅支持无认证代理；需要用户名或密码时请使用 HTTP(S) 代理':
+    'SOCKS5 proxies must not require authentication. Use HTTP(S) when a username or password is required.',
   '支持 http://、https://、socks5://；本机回环（localhost / 127.0.0.1 / ::1）始终直连；地址列表用逗号或换行分隔':
     'Supports http://, https://, and socks5://. Loopback (localhost / 127.0.0.1 / ::1) always connects directly. Separate addresses with commas or newlines.',
   '代理连接正常': 'Proxy connection OK',

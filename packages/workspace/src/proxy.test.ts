@@ -1,6 +1,7 @@
 /**
  * 防回归：代理地址校验 / 绕过清单 / 子进程环境变量 / Playwright 选项必须彼此一致。
  *
+ * 认证 SOCKS5 必须在交给内置浏览器前拒绝，不能静默丢凭据或回落直连。
  * 这里冻结的是「配了代理之后谁能直连、凭据怎么编码、socks 用什么协议」这些容易在后续
  * 改动里悄悄漂掉的口径（例如回环被代理、密码没转义、socks5 写成 socks5h 给 undici）。
  */
@@ -145,5 +146,23 @@ describe('生效快照', () => {
     )
     setActiveProxy(resolved)
     expect(getActiveProxy()).toBe(resolved)
+  })
+})
+
+describe('浏览器 SOCKS5 兼容性', () => {
+  it('拒绝需要用户名的 SOCKS5 代理', () => {
+    const resolved = resolveProxyConfig({ mode: 'manual', url: 'socks5://proxy.example:1080', username: 'alice', noProxy: '' }, '')
+    expect(() => playwrightProxyOption(resolved)).toThrow('SOCKS5')
+  })
+
+  it('拒绝仅设置密码的 SOCKS5 代理', () => {
+    const resolved = resolveProxyConfig({ mode: 'manual', url: 'socks5://proxy.example:1080', username: '', noProxy: '' }, 'secret')
+    expect(() => playwrightProxyOption(resolved)).toThrow('SOCKS5')
+  })
+
+  it('仍允许无认证 SOCKS5 代理', () => {
+    const resolved = resolveProxyConfig({ mode: 'manual', url: 'socks5://proxy.example:1080', username: '', noProxy: '' }, '')
+    expect(playwrightProxyOption(resolved)).toMatchObject({ server: 'socks5://proxy.example:1080' })
+    expect(playwrightProxyOption(resolved)).not.toHaveProperty('username')
   })
 })

@@ -6,6 +6,7 @@
  * （手动直接用，自动检测现探测），拿临时 Dispatcher 经代理发一次轻量请求。返回
  * `ProxyTestResult`（`{ ok, message, latencyMs? }`），错误信息里的凭据已打码。
  */
+import { browserProxyCompatibilityError } from '@fizz/workspace/proxy'
 import { domain } from '@/lib/server/state'
 import { resolveProxyRuntime, testOutboundProxy } from '@/lib/server/outbound-proxy'
 import { parseProxyPatch } from '@/lib/server/proxy-settings'
@@ -25,6 +26,11 @@ export async function POST(request: Request): Promise<Response> {
     }
     return jsonError(400, '请先选择手动代理并填写有效的代理地址')
   }
+
+  const compatibilityError = browserProxyCompatibilityError(
+    resolved.protocol, Boolean(resolved.username || resolved.password)
+  )
+  if (compatibilityError) return jsonError(400, compatibilityError)
 
   return Response.json(await testOutboundProxy(resolved))
 }
